@@ -19,8 +19,7 @@ export type Phase =
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
   | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession };
 
-const fresh = (history: readonly LoggedSession[]): InProgress =>
-  startWorkout(nextSession(history, activePlan, today()), activePlan);
+const fresh = (history: readonly LoggedSession[]): InProgress => startWorkout(nextSession(history, activePlan, today()), activePlan);
 
 /**
  * Where the app is on load: a saved workout resumes; with none, a session already finished

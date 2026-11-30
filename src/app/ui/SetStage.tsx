@@ -1,10 +1,4 @@
-import {
-  NumberInput,
-  NumberInputControl,
-  NumberInputDecrement,
-  NumberInputGroup,
-  NumberInputIncrement,
-} from "@ui-sdk/react/number-input";
+import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { useId, useRef, useState } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
@@ -87,19 +81,16 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
             } else typed.current = null;
             setWeight(value);
           }}
-          min={increment} max={500} step={increment} largeStep={increment * 4}>
+          min={increment}
+          max={500}
+          step={increment}
+          largeStep={increment * 4}
+        >
           <NumberInputGroup className="big-field" data-primary="">
             <NumberInputDecrement className="step" aria-label="Decrease weight">
               −
             </NumberInputDecrement>
-            <NumberInputControl
-              id={ids.weight}
-              className="big-num"
-              inputMode="decimal"
-              placeholder="kg"
-              autoFocus={next.weight === null}
-              enterKeyHint="next"
-            />
+            <NumberInputControl id={ids.weight} className="big-num" inputMode="decimal" placeholder="kg" autoFocus={next.weight === null} enterKeyHint="next" />
             <NumberInputIncrement className="step" aria-label="Increase weight">
               +
             </NumberInputIncrement>
@@ -111,9 +102,7 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
             Reps
           </label>
           <span className="last">
-            {last
-              ? `last ${last.reps}${last.reps === next.exercise.targetReps ? "" : ` · target ${next.exercise.targetReps}`}`
-              : `target ${next.exercise.targetReps}`}
+            {last ? `last ${last.reps}${last.reps === next.exercise.targetReps ? "" : ` · target ${next.exercise.targetReps}`}` : `target ${next.exercise.targetReps}`}
           </span>
         </div>
         <NumberInput value={reps} onValueChange={setReps} min={0} max={100} step={1}>
@@ -146,7 +135,10 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
           className="log-btn"
           type="submit"
           // The second click of a fast double tap lands on the next set's fresh button: ignore it.
-          onClick={(e) => e.detail > 1 && e.preventDefault()} disabled={missing !== null || saving} aria-describedby={missing ? ids.hint : undefined}>
+          onClick={(e) => e.detail > 1 && e.preventDefault()}
+          disabled={missing !== null || saving}
+          aria-describedby={missing ? ids.hint : undefined}
+        >
           {saving ? "Saving…" : "Log set"}
         </button>
         {missing && (

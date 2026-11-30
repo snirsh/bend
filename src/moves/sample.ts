@@ -33,12 +33,7 @@ export const periodic = (ts: readonly number[], vs: readonly number[], t: number
   if (s === 0) return value(k);
   const s2 = s * s;
   const s3 = s2 * s;
-  return (
-    (2 * s3 - 3 * s2 + 1) * value(k) +
-    (s3 - 2 * s2 + s) * h * tangent(k) +
-    (-2 * s3 + 3 * s2) * value(k + 1) +
-    (s3 - s2) * h * tangent(k + 1)
-  );
+  return (2 * s3 - 3 * s2 + 1) * value(k) + (s3 - 2 * s2 + s) * h * tangent(k) + (-2 * s3 + 3 * s2) * value(k + 1) + (s3 - s2) * h * tangent(k + 1);
 };
 
 /** One keyframe of a move file: the pelvis, body joint angles, and where the bar or handles are. */

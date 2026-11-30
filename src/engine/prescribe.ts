@@ -1,17 +1,7 @@
 import { INCREMENTS_KG, MODE } from "./config.ts";
 import { classifyModes } from "./mode.ts";
 import { atLeastOneStep, progression, type CountedSession, type Progression } from "./progression.ts";
-import type {
-  CalendarDate,
-  Exercise,
-  LoggedSession,
-  Mode,
-  Plan,
-  PlanDay,
-  PrescribedExercise,
-  Prescription,
-  SessionLetter,
-} from "./types.ts";
+import type { CalendarDate, Exercise, LoggedSession, Mode, Plan, PlanDay, PrescribedExercise, Prescription, SessionLetter } from "./types.ts";
 import { validateHistory } from "./validate.ts";
 
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
@@ -64,7 +54,10 @@ export const nextSession = (history: readonly LoggedSession[], plan: Plan, today
   validateHistory(history);
   // Array.prototype.sort is stable, so same-date sessions keep their input order.
   const sessions = [...history].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const modes = classifyModes(sessions.map((s) => s.date), today);
+  const modes = classifyModes(
+    sessions.map((s) => s.date),
+    today,
+  );
   const counted: CountedSession[] = sessions.map((session, i) => ({
     session,
     counted: modes.history[i] === "normal" && !session.tags.includes("rough-night"),

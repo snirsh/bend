@@ -1,12 +1,4 @@
-import type {
-  ExerciseId,
-  LoggedSession,
-  LoggedSet,
-  Plan,
-  PrescribedExercise,
-  Prescription,
-  SessionTag,
-} from "../engine/types.ts";
+import type { ExerciseId, LoggedSession, LoggedSet, Plan, PrescribedExercise, Prescription, SessionTag } from "../engine/types.ts";
 import { setProblem } from "../engine/validate.ts";
 
 export type SetSlot = {
@@ -44,9 +36,7 @@ const ROUGH_NIGHT: SessionTag = "rough-night";
 export const startWorkout = (prescription: Prescription, plan: Plan): InProgress => {
   const blocks = plan.days[prescription.letter].blocks
     .map((b) =>
-      (b.kind === "superset" ? b.exercises : [b.exercise]).flatMap((id) =>
-        prescription.exercises.filter((e) => e.exerciseId === id || e.substitutedFrom === id),
-      ),
+      (b.kind === "superset" ? b.exercises : [b.exercise]).flatMap((id) => prescription.exercises.filter((e) => e.exerciseId === id || e.substitutedFrom === id)),
     )
     .filter((exercises) => exercises.length > 0);
   const order = blocks.flatMap((exercises, block) =>
@@ -69,8 +59,7 @@ export const setRoughNight = (s: InProgress, on: boolean): InProgress => ({
   tags: [...s.tags.filter((t) => t !== ROUGH_NIGHT), ...(on ? [ROUGH_NIGHT] : [])],
 });
 
-const loggedFor = (s: InProgress, id: ExerciseId): LoggedSet[] =>
-  s.logged.filter((_, i) => s.order[i]?.exerciseId === id);
+const loggedFor = (s: InProgress, id: ExerciseId): LoggedSet[] => s.logged.filter((_, i) => s.order[i]?.exerciseId === id);
 
 /** The sets from the latest-dated session that logged `id`; on a tie, the later one in `history`. */
 const lastTime = (history: readonly LoggedSession[], id: ExerciseId): readonly LoggedSet[] | undefined => {

@@ -32,12 +32,7 @@ const committed = (tx: IDBTransaction): Promise<void> =>
   });
 
 /** Runs `work` in one transaction and resolves with its result once the transaction commits. */
-const transact = async <T>(
-  db: IDBDatabase,
-  stores: string[],
-  mode: IDBTransactionMode,
-  work: (tx: IDBTransaction) => Promise<T> | T,
-): Promise<T> => {
+const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T> | T): Promise<T> => {
   // "strict": a write counts as committed only once it is on disk, so a killed app keeps it.
   const tx = db.transaction(stores, mode, { durability: mode === "readwrite" ? "strict" : "default" });
   const finished = committed(tx);
@@ -64,8 +59,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
   };
   const db = await done(request);
 
-  const loadHistory = () =>
-    transact(db, [SESSIONS], "readonly", (tx) => done(tx.objectStore(SESSIONS).getAll() as IDBRequest<LoggedSession[]>));
+  const loadHistory = () => transact(db, [SESSIONS], "readonly", (tx) => done(tx.objectStore(SESSIONS).getAll() as IDBRequest<LoggedSession[]>));
 
   return {
     loadHistory,

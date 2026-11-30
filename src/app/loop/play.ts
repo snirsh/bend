@@ -8,9 +8,7 @@ import { parseMove } from "../../moves/validate.ts";
 import { mountLoop } from "./render.ts";
 
 /** What the slot shows: the loop moving, or a still at one of the move's labelled steps. */
-export type LoopView =
-  | { readonly kind: "playing" }
-  | { readonly kind: "still"; readonly step: number; readonly steps: number; readonly label: string };
+export type LoopView = { readonly kind: "playing" } | { readonly kind: "still"; readonly step: number; readonly steps: number; readonly label: string };
 
 export type Loop = {
   readonly pause: () => void;

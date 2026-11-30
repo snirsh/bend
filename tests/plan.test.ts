@@ -18,9 +18,25 @@ describe("plan.ts integrity", () => {
   test("catalog is exactly the 19 moves of the source plan", () => {
     expect(catalog.map((e) => e.name).sort()).toEqual(
       [
-        "Leg curl", "Smith squat", "Romanian deadlift", "Leg extensions", "Hips superset", "Calf raises",
-        "Bench press", "Shoulder press", "Flies", "Lat raises", "Overhead triceps", "Cable kickback",
-        "Close grip lat pulldown", "Chest supported row", "Close grip row", "Cable flies", "Shrugs", "EZ curl", "Preacher curls",
+        "Leg curl",
+        "Smith squat",
+        "Romanian deadlift",
+        "Leg extensions",
+        "Hips superset",
+        "Calf raises",
+        "Bench press",
+        "Shoulder press",
+        "Flies",
+        "Lat raises",
+        "Overhead triceps",
+        "Cable kickback",
+        "Close grip lat pulldown",
+        "Chest supported row",
+        "Close grip row",
+        "Cable flies",
+        "Shrugs",
+        "EZ curl",
+        "Preacher curls",
       ].sort(),
     );
   });
@@ -34,7 +50,9 @@ describe("plan.ts integrity", () => {
 
   test("PPL days, A/B/C days and supersets only reference catalog ids", () => {
     const referenced = [
-      ...pplDays.push, ...pplDays.pull, ...pplDays.legs,
+      ...pplDays.push,
+      ...pplDays.pull,
+      ...pplDays.legs,
       ...Object.values(abcSplit).flatMap((d) => d.blocks.flatMap((b) => (b.kind === "superset" ? [...b.exercises] : [b.exercise]))),
       ...supersets.flatMap((s) => [...s.exercises]),
     ];

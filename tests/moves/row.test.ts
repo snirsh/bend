@@ -49,9 +49,9 @@ describe("Chest-supported row loop, sampled 360 times", () => {
   test("the machine stands: every box is joined to the floor through boxes that touch", () => {
     const all = boxes(move);
     const held = new Set(all.filter((b) => onFloor(b, floorY)));
-    for (let grew = true; grew; ) {
+    for (let grew = true; grew;) {
       grew = false;
-      for (const b of all) if (!held.has(b) && [...held].some((h) => touch(b, h))) held.add(b), (grew = true);
+      for (const b of all) if (!held.has(b) && [...held].some((h) => touch(b, h))) (held.add(b), (grew = true));
     }
     expect(all.filter((b) => !held.has(b))).toEqual([]);
   });
@@ -71,7 +71,11 @@ describe("Chest-supported row loop, sampled 360 times", () => {
     const along = (a: Vec3, b: Vec3, k: number): Vec3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
     for (const { body } of loop)
       for (const l of [body.near, body.far])
-        for (const [a, b] of [[l.shoulder, l.elbow], [l.elbow, l.wrist], [l.wrist, fist(l)]] as const)
+        for (const [a, b] of [
+          [l.shoulder, l.elbow],
+          [l.elbow, l.wrist],
+          [l.wrist, fist(l)],
+        ] as const)
           for (let k = 0; k <= 10; k++) expect(sdBox(along(a, b, k / 10), pad)).toBeGreaterThanOrEqual(5);
   });
 

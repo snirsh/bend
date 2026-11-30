@@ -14,10 +14,7 @@ const step = (state: ModeState, date: CalendarDate): { mode: Mode; state: ModeSt
   return { mode, state: { lastDate: date, bridgeStart } };
 };
 
-export const classifyModes = (
-  dates: readonly CalendarDate[],
-  today: CalendarDate,
-): { history: readonly Mode[]; today: Mode } => {
+export const classifyModes = (dates: readonly CalendarDate[], today: CalendarDate): { history: readonly Mode[]; today: Mode } => {
   let state: ModeState = { lastDate: null, bridgeStart: null };
   const history: Mode[] = [];
   for (const date of dates) {

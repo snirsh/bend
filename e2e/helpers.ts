@@ -30,7 +30,14 @@ export const mockupHistory = (from = new Date()) => ({
       tags: [],
       exercises: [
         { exerciseId: "smith-squat", sets: same(3, 80, 8, 2) },
-        { exerciseId: "chest-supported-row", sets: [{ weight: 60, reps: 10, rir: 2 }, { weight: 60, reps: 10, rir: 2 }, { weight: 60, reps: 9, rir: 1 }] },
+        {
+          exerciseId: "chest-supported-row",
+          sets: [
+            { weight: 60, reps: 10, rir: 2 },
+            { weight: 60, reps: 10, rir: 2 },
+            { weight: 60, reps: 9, rir: 1 },
+          ],
+        },
         { exerciseId: "bench-press", sets: same(3, 60, 8, 2) },
       ],
     },
