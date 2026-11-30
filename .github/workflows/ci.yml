@@ -34,6 +34,14 @@ jobs:
         if: steps.detect.outputs.present == 'true'
         run: bun install
 
+      - name: Lint
+        if: steps.detect.outputs.present == 'true'
+        run: bun run lint
+
+      - name: Format check
+        if: steps.detect.outputs.present == 'true'
+        run: bun run format:check
+
       - name: Test
         if: steps.detect.outputs.present == 'true'
         run: bun test
