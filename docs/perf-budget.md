@@ -9,26 +9,26 @@ The logging screen is opened mid-set, between racks, on a phone. It has to be us
 
 ## Byte caps (production build, gzip)
 
-| Asset | Cap | Why |
-| --- | --- | --- |
-| Initial JS (all `<script>` and modulepreload chunks reachable from `index.html`) | 90 KB | React 19 + react-dom is about 60 KB gzip. The rest covers UI SDK parts, the engine and the app. Preact compat would cut this sharply but only counts if UI SDK works on it. |
-| Lazy JS (every other `dist/assets/*.js`: the loop code and one chunk per move) | 16 KB | Loads after first paint but still crosses a slow gym connection. Today 9.3 KB (renderer and player 7.6 KB, about 0.6 KB per move), so the cap leaves room for about ten more moves. |
-| CSS | 8 KB | One stylesheet, hand-written from the mockup tokens. `@ui-sdk/core/web.css` is not imported wholesale. |
-| Fonts | 60 KB total (raw woff2, already compressed) | The mockup's two variable fonts are 140 KB together. Subset both to Basic Latin plus the glyphs the UI uses (`× − ✓ · ’ …`), keep the weight axis. Preload only fonts that render in the first paint: both do (Geist for the text, Geist Mono for the weight and reps numbers). Measured with applied mobile throttling: without the Mono preload it lands 0.56 s after first paint, so the numbers paint in a fallback face and swap (CLS 0.0003); with it, Mono is ready 0.45 s before first paint at a cost of 43 ms FCP. |
-| Service worker | 3 KB | Hand-written precache, no workbox runtime. |
+| Asset                                                                            | Cap                                         | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Initial JS (all `<script>` and modulepreload chunks reachable from `index.html`) | 90 KB                                       | React 19 + react-dom is about 60 KB gzip. The rest covers UI SDK parts, the engine and the app. Preact compat would cut this sharply but only counts if UI SDK works on it.                                                                                                                                                                                                                                                                                                                                                  |
+| Lazy JS (every other `dist/assets/*.js`: the loop code and one chunk per move)   | 16 KB                                       | Loads after first paint but still crosses a slow gym connection. Today 9.3 KB (renderer and player 7.6 KB, about 0.6 KB per move), so the cap leaves room for about ten more moves.                                                                                                                                                                                                                                                                                                                                          |
+| CSS                                                                              | 8 KB                                        | One stylesheet, hand-written from the mockup tokens. `@ui-sdk/core/web.css` is not imported wholesale.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Fonts                                                                            | 60 KB total (raw woff2, already compressed) | The mockup's two variable fonts are 140 KB together. Subset both to Basic Latin plus the glyphs the UI uses (`× − ✓ · ’ …`), keep the weight axis. Preload only fonts that render in the first paint: both do (Geist for the text, Geist Mono for the weight and reps numbers). Measured with applied mobile throttling: without the Mono preload it lands 0.56 s after first paint, so the numbers paint in a fallback face and swap (CLS 0.0003); with it, Mono is ready 0.45 s before first paint at a cost of 43 ms FCP. |
+| Service worker                                                                   | 3 KB                                        | Hand-written precache, no workbox runtime.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 The size check (`bun run size`) reads `dist/`, gzips each JS and CSS file at level 9, and fails when a cap is exceeded. It also fails on font bytes over the cap.
 
 ## Timing targets (Lighthouse mobile, median of 3)
 
-| Metric | Target | Lighthouse "good" |
-| --- | --- | --- |
-| Performance score | ≥ 95 | 90 |
-| FCP | ≤ 1.8 s | 1.8 s |
-| LCP | ≤ 2.0 s | 2.5 s |
-| TBT | ≤ 100 ms | 200 ms |
-| CLS | 0 (≤ 0.02 hard limit) | 0.1 |
-| Speed Index | ≤ 2.5 s | 3.4 s |
+| Metric            | Target                | Lighthouse "good" |
+| ----------------- | --------------------- | ----------------- |
+| Performance score | ≥ 95                  | 90                |
+| FCP               | ≤ 1.8 s               | 1.8 s             |
+| LCP               | ≤ 2.0 s               | 2.5 s             |
+| TBT               | ≤ 100 ms              | 200 ms            |
+| CLS               | 0 (≤ 0.02 hard limit) | 0.1               |
+| Speed Index       | ≤ 2.5 s               | 3.4 s             |
 
 LCP is the big weight number or the exercise title. Both are text, so LCP is bounded by HTML + JS + CSS + one font. `font-display: swap` with metric-compatible fallbacks keeps text visible while the font loads; the fields reserve their size so the swap moves nothing (CLS 0).
 

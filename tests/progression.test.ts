@@ -27,10 +27,20 @@ describe("double progression (bench, barbell +2.5, 3x8-10)", () => {
     { name: "second miss in a row: step down one increment", history: [b(0, miss(60)), b(2, miss(60))], weight: 57.5, targetReps: 8 },
     { name: "rough night as the second miss: no step-down", history: [b(0, miss(60)), br(2, miss(60))], weight: 60, targetReps: 8 },
     { name: "rough night between two misses: streak continues", history: [b(0, miss(60)), br(2, miss(60)), b(4, miss(60))], weight: 57.5, targetReps: 8 },
-    { name: "rough night at top of range between two misses: neither resets nor progresses", history: [b(0, miss(60)), br(2, top(60)), b(4, miss(60))], weight: 57.5, targetReps: 8 },
+    {
+      name: "rough night at top of range between two misses: neither resets nor progresses",
+      history: [b(0, miss(60)), br(2, top(60)), b(4, miss(60))],
+      weight: 57.5,
+      targetReps: 8,
+    },
     { name: "an in-range session between misses resets the streak", history: [b(0, miss(60)), b(2, inRange(60)), b(4, miss(60))], weight: 60, targetReps: 8 },
     { name: "after a step-down the streak restarts: next miss holds", history: [b(0, miss(60)), b(2, miss(60)), b(4, miss(57.5))], weight: 57.5, targetReps: 8 },
-    { name: "two more misses after a step-down step down again", history: [b(0, miss(60)), b(2, miss(60)), b(4, miss(57.5)), b(6, miss(57.5))], weight: 55, targetReps: 8 },
+    {
+      name: "two more misses after a step-down step down again",
+      history: [b(0, miss(60)), b(2, miss(60)), b(4, miss(57.5)), b(6, miss(57.5))],
+      weight: 55,
+      targetReps: 8,
+    },
     { name: "first miss after a progression holds the new weight", history: [b(0, top(60)), b(2, miss(62.5))], weight: 62.5, targetReps: 8 },
     { name: "step-down never goes below one increment", history: [b(0, miss(3)), b(2, miss(3))], weight: 2.5, targetReps: 8 },
     { name: "step-down from under one increment holds", history: [b(0, miss(2)), b(2, miss(2))], weight: 2, targetReps: 8 },
@@ -42,7 +52,11 @@ describe("double progression (bench, barbell +2.5, 3x8-10)", () => {
 
   for (const c of cases) {
     test(c.name, () => {
-      const last = c.history.map((s) => s.date).sort().at(-1) ?? day(0);
+      const last =
+        c.history
+          .map((s) => s.date)
+          .sort()
+          .at(-1) ?? day(0);
       const today = day(Math.round((Date.parse(last) - Date.parse(day(0))) / 86_400_000) + 2);
       const p = nextSession(c.history, fixturePlan, today);
       expect(p.mode).toBe("normal");
@@ -107,9 +121,7 @@ describe("logged history is validated", () => {
   });
 
   test("the error names the session date and exercise id", () => {
-    expect(() => nextSession([b(0, top(60)), b(2, set({ weight: 0 }))], fixturePlan, day(4))).toThrow(
-      new RegExp(`${day(2)}.*${ids.bench}`),
-    );
+    expect(() => nextSession([b(0, top(60)), b(2, set({ weight: 0 }))], fixturePlan, day(4))).toThrow(new RegExp(`${day(2)}.*${ids.bench}`));
   });
 
   const accepted: ReadonlyArray<{ name: string; sets: LoggedSet[] }> = [

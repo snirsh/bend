@@ -25,11 +25,11 @@ bun run typecheck
 
 **Mode.** The gap is the number of calendar days since the last session.
 
-| Gap | Mode | Sets | Weight |
-| --- | --- | --- | --- |
-| 0–6 | normal | plan | progression |
-| 7–13 | deload | plan − 1, min 1 | 90%, rounded down to the increment |
-| ≥ 14 | bridge | min(2, plan) | compounds 80% at RPE 5, isolations 90%, rounded down |
+| Gap  | Mode   | Sets            | Weight                                               |
+| ---- | ------ | --------------- | ---------------------------------------------------- |
+| 0–6  | normal | plan            | progression                                          |
+| 7–13 | deload | plan − 1, min 1 | 90%, rounded down to the increment                   |
+| ≥ 14 | bridge | min(2, plan)    | compounds 80% at RPE 5, isolations 90%, rounded down |
 
 A bridge lasts 14 days from the first session after the gap, and a return inside that window stays in bridge mode. In bridge mode, `plan.bridgeSwaps` applies (Romanian deadlift → leg curl). A new gap of 14 days or more restarts the bridge. Modes come from dates and are never stored.
 

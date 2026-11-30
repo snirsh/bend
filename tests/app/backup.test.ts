@@ -99,7 +99,11 @@ describe("mergeHistory", () => {
   });
 
   test("a rough-night tag makes a session distinct", () => {
-    const sameButRough = rough(day(0), "A", a0.exercises.map((e) => ({ ...e })));
+    const sameButRough = rough(
+      day(0),
+      "A",
+      a0.exercises.map((e) => ({ ...e })),
+    );
     expect(mergeHistory([a0], [sameButRough]).added).toEqual([sameButRough]);
   });
 
@@ -109,7 +113,22 @@ describe("mergeHistory", () => {
 
   test("a duplicate is found even when the file lists fields in another order", () => {
     const reordered = JSON.stringify({
-      sessions: [{ tags: [], exercises: [{ sets: [{ rir: 0, reps: 12, weight: 30 }, { rir: 0, weight: 30, reps: 12 }], exerciseId: "curl" }], letter: "C", date: day(4) }],
+      sessions: [
+        {
+          tags: [],
+          exercises: [
+            {
+              sets: [
+                { rir: 0, reps: 12, weight: 30 },
+                { rir: 0, weight: 30, reps: 12 },
+              ],
+              exerciseId: "curl",
+            },
+          ],
+          letter: "C",
+          date: day(4),
+        },
+      ],
       exportedAt: AT,
       schemaVersion: 1,
       app: "bend",

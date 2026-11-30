@@ -41,7 +41,10 @@ const states: Record<string, (page: Page) => Promise<void>> = {
 };
 
 for (const [state, reach] of Object.entries(states)) {
-  for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+  ]) {
     for (const colorScheme of ["dark", "light"] as const) {
       const name = `${state}-${viewport.width}x${viewport.height}-${colorScheme}`;
       test(`axe: no serious or critical violations, ${name}`, async ({ page }) => {

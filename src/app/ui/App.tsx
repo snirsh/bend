@@ -11,8 +11,7 @@ import { SetStage } from "./SetStage.tsx";
 import { activePlan, useSession, usingFixture } from "./useSession.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 
-const cueFor = (id: ExerciseId, name: string): Cue =>
-  devFixtureCues[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+const cueFor = (id: ExerciseId, name: string): Cue => devFixtureCues[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
 
 const nameOf = (id: ExerciseId) => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
 
@@ -105,8 +104,7 @@ const blockMeta = (workout: InProgress, slot: SetSlot | undefined): string => {
   return `superset ${n} of ${supersets.size}`;
 };
 
-const isSuperset = (workout: InProgress, block: number) =>
-  new Set(workout.order.filter((o) => o.block === block).map((o) => o.exerciseId)).size > 1;
+const isSuperset = (workout: InProgress, block: number) => new Set(workout.order.filter((o) => o.block === block).map((o) => o.exerciseId)).size > 1;
 
 const Active = ({
   workout,
@@ -136,10 +134,7 @@ const Active = ({
       : `Straight sets · ${next?.exercise.name ?? ""}`;
   return (
     <>
-      <AppBar
-        meta={`session ${letter}${mode === "normal" ? "" : ` · ${mode}`} · ${blockMeta(workout, slot)}`}
-        session={session}
-      />
+      <AppBar meta={`session ${letter}${mode === "normal" ? "" : ` · ${mode}`} · ${blockMeta(workout, slot)}`} session={session} />
       <main className="main">
         {next && current ? (
           <>
@@ -148,14 +143,7 @@ const Active = ({
               <div className="sub">{sub}</div>
             </div>
             <LoopAndCue exercise={next.exercise} cue={current} />
-            <SetStage
-              key={`${workout.logged.length}:${JSON.stringify(next)}`}
-              next={next}
-              label={current.label}
-              mode={mode}
-              onLog={onLog}
-              saving={session.saving}
-            />
+            <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} label={current.label} mode={mode} onLog={onLog} saving={session.saving} />
           </>
         ) : (
           <section className="now done-card" aria-labelledby="all-logged">
@@ -372,17 +360,7 @@ const TimerCards = ({ timers }: { timers: TimersApi }) => (
   </div>
 );
 
-const TimerCard = ({
-  name,
-  total,
-  view,
-  act,
-}: {
-  name: string;
-  total: number;
-  view: TimerView;
-  act: (a: TimerAction) => void;
-}) => {
+const TimerCard = ({ name, total, view, act }: { name: string; total: number; view: TimerView; act: (a: TimerAction) => void }) => {
   const id = useId();
   const state = view.done ? "done" : STATE[view.kind];
   const status = view.done ? "done" : view.kind === "idle" ? "ready" : view.kind === "paused" ? "paused" : clock(total);

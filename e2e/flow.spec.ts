@@ -132,7 +132,10 @@ test("a workout left unfinished on an earlier day is saved under that day and to
   await page.reload();
   await expect(page.getByText(/^session C/)).toBeVisible();
   const history = await savedHistory(page);
-  expect(history.map((s) => [s.letter, s.exercises.reduce((n, e) => n + e.sets.length, 0)])).toEqual([["A", 9], ["B", 2]]);
+  expect(history.map((s) => [s.letter, s.exercises.reduce((n, e) => n + e.sets.length, 0)])).toEqual([
+    ["A", 9],
+    ["B", 2],
+  ]);
   expect(history[1]!.date).toBe(localDate(0, new Date(then)));
 });
 

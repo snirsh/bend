@@ -4,7 +4,12 @@ const ASSETS = __ASSETS__;
 const CACHE = `bend-${VERSION}`;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((cache) => cache.addAll(ASSETS))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -13,7 +18,14 @@ self.addEventListener("activate", (event) => {
       .keys()
       // Keep the previous build's cache one more version: a page opened on it may still
       // lazy-load its movement loop from there. Caches list in creation order.
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("bend-") && k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("bend-") && k !== CACHE)
+            .slice(0, -1)
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });

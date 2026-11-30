@@ -5,8 +5,7 @@ import { type InProgress, logSet, setRoughNight, startWorkout, toLoggedSession, 
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 
-const start = (history: readonly LoggedSession[], today: number): InProgress =>
-  startWorkout(nextSession(history, fixturePlan, day(today)), fixturePlan);
+const start = (history: readonly LoggedSession[], today: number): InProgress => startWorkout(nextSession(history, fixturePlan, day(today)), fixturePlan);
 
 /** Each slot as "<exercise><set number>", e.g. "bench1". */
 const slots = (s: InProgress): string[] => s.order.map(({ exerciseId, setIndex }) => `${exerciseId}${setIndex + 1}`);
@@ -107,11 +106,7 @@ describe("prefill and last values", () => {
   });
 
   test("a set past last time's set count aims for the target reps and shows last time's final set", () => {
-    const short: LoggedSession[] = [
-      session(day(0), "A", [ex(ids.bench, sets([60, 9, 2], [60, 8, 1]))]),
-      session(day(2), "B"),
-      session(day(4), "C"),
-    ];
+    const short: LoggedSession[] = [session(day(0), "A", [ex(ids.bench, sets([60, 9, 2], [60, 8, 1]))]), session(day(2), "B"), session(day(4), "C")];
     const benchSet3 = logAll(start(short, 6), set(60, 9, 2), set(40, 8, 2), set(60, 8, 1), set(40, 8, 2));
     expect(upNext(benchSet3, short)).toMatchObject({
       slot: { exerciseId: ids.bench, setIndex: 2 },

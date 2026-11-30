@@ -55,7 +55,8 @@ describe("Smith squat loop, sampled 360 times", () => {
   const inTorso = (body: (typeof loop)[number]["body"], p: readonly number[]) => {
     const t = Math.atan2(body.chest[0] - body.pelvis[0], body.chest[1] - body.pelvis[1]);
     const [ax, ay, fx, fy] = [Math.sin(t), Math.cos(t), Math.cos(t), -Math.sin(t)];
-    const dx = p[0]! - body.pelvis[0], dy = p[1]! - body.pelvis[1];
+    const dx = p[0]! - body.pelvis[0],
+      dy = p[1]! - body.pelvis[1];
     return { along: dx * ax + dy * ay, front: dx * fx + dy * fy };
   };
 

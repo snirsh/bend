@@ -48,7 +48,6 @@ const FLOOR = { x0: -50, x1: 42, z: RAIL_Z + 6, margin: 12 };
 
 type Rgb = [number, number, number];
 
-
 const rad = (d: number) => (d * Math.PI) / 180;
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 const unit = (a: Vec3): Vec3 => {
@@ -119,7 +118,12 @@ const floorQuad = (move: Move): Vec3[] => {
     x1 = Math.max(x1, p.at[0] + half);
     z = Math.max(z, Math.abs(p.at[2]) + p.size[2] / 2 + FLOOR.margin);
   }
-  return [[x0, floor.y, -z], [x1, floor.y, -z], [x1, floor.y, z], [x0, floor.y, z]];
+  return [
+    [x0, floor.y, -z],
+    [x1, floor.y, -z],
+    [x1, floor.y, z],
+    [x0, floor.y, z],
+  ];
 };
 
 const parse = (hex: string): Rgb => {
@@ -137,12 +141,8 @@ const palette = (el: Element) => {
   const v = (name: string) => parse(style.getPropertyValue(name));
   const [fg, muted, line, surface] = [v("--fg"), v("--muted"), v("--line"), v("--surface")];
   const dark = luma(fg) > luma(muted);
-  const [lo, hi] =
-    dark
-      ? [mix(muted, surface, VIEW.spread), fg]
-      : [mix(muted, surface, VIEW.lightRamp[0]), mix(muted, surface, VIEW.lightRamp[1])];
-  const ramp = (a: Rgb, b: Rgb, toward = 0) =>
-    Array.from({ length: VIEW.levels + 1 }, (_, i) => css(mix(mix(a, b, i / VIEW.levels), surface, toward)));
+  const [lo, hi] = dark ? [mix(muted, surface, VIEW.spread), fg] : [mix(muted, surface, VIEW.lightRamp[0]), mix(muted, surface, VIEW.lightRamp[1])];
+  const ramp = (a: Rgb, b: Rgb, toward = 0) => Array.from({ length: VIEW.levels + 1 }, (_, i) => css(mix(mix(a, b, i / VIEW.levels), surface, toward)));
   const ramps: string[][] = [];
   ramps[Tone.Body] = ramp(lo, hi);
   ramps[Tone.Far] = ramp(lo, hi, VIEW.far);
@@ -190,9 +190,12 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
   const project = (t: number, k: number, ox: number, oy: number) => {
     frames(move, t, world);
     for (let i = 0; i < mesh.frames; i++) {
-      const w = i * 12, p = i * 18;
+      const w = i * 12,
+        p = i * 18;
       for (let j = 0; j < 4; j++) {
-        const x = world[w + j * 3]!, y = world[w + j * 3 + 1]!, z = world[w + j * 3 + 2]!;
+        const x = world[w + j * 3]!,
+          y = world[w + j * 3 + 1]!,
+          z = world[w + j * 3 + 2]!;
         const r = x * cam.right[0] + y * cam.right[1] + z * cam.right[2];
         const u = x * cam.up[0] + y * cam.up[1] + z * cam.up[2];
         proj[p + j * 3] = k * r + (j === 0 ? ox : 0);
@@ -205,8 +208,11 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
       }
     }
     for (let v = 0; v < nv; v++) {
-      const p = vf[v]! * 18, t3 = v * 3;
-      const a = lv[t3]!, f = lv[t3 + 1]!, s = lv[t3 + 2]!;
+      const p = vf[v]! * 18,
+        t3 = v * 3;
+      const a = lv[t3]!,
+        f = lv[t3 + 1]!,
+        s = lv[t3 + 2]!;
       px[v] = proj[p]! + a * proj[p + 3]! + f * proj[p + 6]! + s * proj[p + 9]!;
       py[v] = proj[p + 1]! + a * proj[p + 4]! + f * proj[p + 7]! + s * proj[p + 10]!;
       pz[v] = proj[p + 2]! + a * proj[p + 5]! + f * proj[p + 8]! + s * proj[p + 11]!;
@@ -214,9 +220,12 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
   };
 
   // Framing: the union of the projected bounds over the whole loop, so nothing swims.
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
   const grow = (x: number, y: number) => {
-    minX = Math.min(minX, x), maxX = Math.max(maxX, x), minY = Math.min(minY, y), maxY = Math.max(maxY, y);
+    ((minX = Math.min(minX, x)), (maxX = Math.max(maxX, x)), (minY = Math.min(minY, y)), (maxY = Math.max(maxY, y)));
   };
   for (const t of VIEW.fitAt === null ? Array.from({ length: 24 }, (_, i) => i / 24) : [VIEW.fitAt]) {
     project(t, 1, 0, 0);
@@ -227,7 +236,9 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
 
   const ctx = canvas.getContext("2d")!;
   let colours = palette(canvas);
-  let scale = 1, ox = 0, oy = 0;
+  let scale = 1,
+    ox = 0,
+    oy = 0;
 
   const resize = () => {
     const dpr = window.devicePixelRatio || 1;
@@ -247,8 +258,11 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
     project(t, scale, ox, oy);
     let n = 0;
     for (let i = 0; i < nf; i++) {
-      const p = ff[i]! * 18, n3 = i * 3;
-      const a = fn[n3]!, f = fn[n3 + 1]!, s = fn[n3 + 2]!;
+      const p = ff[i]! * 18,
+        n3 = i * 3;
+      const a = fn[n3]!,
+        f = fn[n3 + 1]!,
+        s = fn[n3 + 2]!;
       if (a * proj[p + 5]! + f * proj[p + 8]! + s * proj[p + 11]! <= 1e-3) continue;
       const lit = Math.max(0, a * proj[p + 12]! + f * proj[p + 13]! + s * proj[p + 14]!) ** VIEW.gamma;
       const back = Math.max(0, a * proj[p + 15]! + f * proj[p + 16]! + s * proj[p + 17]!) ** 2;
@@ -268,7 +282,8 @@ export const mountLoop = (canvas: HTMLCanvasElement, move: Move, area?: Area) =>
 
     ctx.beginPath();
     for (const [j, c] of floor.entries()) {
-      const x = dot(c, cam.right) * scale + ox, y = -dot(c, cam.up) * scale + oy;
+      const x = dot(c, cam.right) * scale + ox,
+        y = -dot(c, cam.up) * scale + oy;
       j ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
     }
     ctx.fillStyle = colours.floor;

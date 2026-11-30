@@ -63,20 +63,9 @@ export const Menu = ({ session }: Props) => {
           <button className="tbtn" type="button" onClick={() => file.current?.click()}>
             Import backup
           </button>
-          <input
-            ref={file}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            data-testid="import-file"
-            onChange={(e) => void importNow(e.target.files?.[0])}
-          />
+          <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-file" onChange={(e) => void importNow(e.target.files?.[0])} />
           {permission === "default" && (
-            <button
-              className="tbtn"
-              type="button"
-              onClick={() => void Notification.requestPermission().then(setPermission)}
-            >
+            <button className="tbtn" type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
               Notify me when rest ends
             </button>
           )}
@@ -88,15 +77,9 @@ export const Menu = ({ session }: Props) => {
               className="tbtn danger"
               type="button"
               disabled={logged === 0}
-              onClick={() =>
-                confirming ? void session.finish().then((ok) => ok && dialog.current?.close()) : setConfirming(true)
-              }
+              onClick={() => (confirming ? void session.finish().then((ok) => ok && dialog.current?.close()) : setConfirming(true))}
             >
-              {logged === 0
-                ? "Finish early (log a set first)"
-                : confirming
-                  ? `Tap again to save ${logged} set${logged === 1 ? "" : "s"} and finish`
-                  : "Finish early"}
+              {logged === 0 ? "Finish early (log a set first)" : confirming ? `Tap again to save ${logged} set${logged === 1 ? "" : "s"} and finish` : "Finish early"}
             </button>
           )}
         </div>

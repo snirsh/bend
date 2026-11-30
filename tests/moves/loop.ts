@@ -41,7 +41,8 @@ export const onHead = (body: Skeleton, { along, front }: { along: number; front:
 /** A world point in the torso's frame. */
 export const inTorso = (body: Skeleton, p: Vec2 | Vec3) => {
   const [ax, ay, fx, fy] = torsoAxes(body);
-  const dx = p[0] - body.pelvis[0], dy = p[1] - body.pelvis[1];
+  const dx = p[0] - body.pelvis[0],
+    dy = p[1] - body.pelvis[1];
   return { along: dx * ax + dy * ay, front: dx * fx + dy * fy };
 };
 
@@ -75,8 +76,7 @@ export const touch = (a: Box, b: Box) => pointsIn(a).some((p) => sdBox(p, b) <= 
 export const onFloor = (b: Box, y: number) => Math.abs(Math.min(...pointsIn(b, 2).map((p) => p[1])) - y) <= 0.5;
 
 /** The box whose surface is nearest `p`. */
-export const nearestBox = (move: Move, p: Vec3) =>
-  boxes(move).reduce((a, b) => (Math.abs(sdBox(p, b)) < Math.abs(sdBox(p, a)) ? b : a));
+export const nearestBox = (move: Move, p: Vec3) => boxes(move).reduce((a, b) => (Math.abs(sdBox(p, b)) < Math.abs(sdBox(p, a)) ? b : a));
 
 export const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, (a[2] ?? 0) - (b[2] ?? 0));
 
@@ -89,8 +89,7 @@ export const fist = ({ elbow, wrist }: Skeleton["near"]): Vec3 => {
 export const handsOff = (body: Skeleton) => Math.max(dist(fist(body.near), body.near.grip), dist(fist(body.far), body.far.grip));
 
 /** Side-view angle of a segment from vertical, degrees. */
-export const fromVertical = (a: readonly number[], b: readonly number[]) =>
-  (Math.atan2(Math.abs(b[0]! - a[0]!), Math.abs(b[1]! - a[1]!)) * 180) / Math.PI;
+export const fromVertical = (a: readonly number[], b: readonly number[]) => (Math.atan2(Math.abs(b[0]! - a[0]!), Math.abs(b[1]! - a[1]!)) * 180) / Math.PI;
 
 /** The frame where `score` is largest. */
 export const most = (loop: Frame[], score: (f: Frame) => number) => loop.reduce((a, b) => (score(b) > score(a) ? b : a));

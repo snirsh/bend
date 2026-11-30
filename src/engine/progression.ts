@@ -10,14 +10,10 @@ export type Progression = { readonly weight: number | null; readonly targetReps:
 
 type State = Progression & { readonly missStreak: number };
 
-type Outcome =
-  | { readonly kind: "progress" }
-  | { readonly kind: "miss" }
-  | { readonly kind: "in-range"; readonly weakestReps: number };
+type Outcome = { readonly kind: "progress" } | { readonly kind: "miss" } | { readonly kind: "in-range"; readonly weakestReps: number };
 
 /** A lighter prescription never drops below one increment, or below `from` when `from` is already lighter. */
-export const atLeastOneStep = (kg: number, from: number, increment: number): number =>
-  Math.max(kg, Math.min(from, increment));
+export const atLeastOneStep = (kg: number, from: number, increment: number): number => Math.max(kg, Math.min(from, increment));
 
 const heaviest = (sets: readonly LoggedSet[]): number => Math.max(...sets.map((s) => s.weight));
 
@@ -57,8 +53,6 @@ export const progression = (exercise: Exercise, history: readonly CountedSession
     targetReps: exercise.repRange.min,
     missStreak: 0,
   };
-  const { weight, targetReps } = logs
-    .filter((log) => log.counted)
-    .reduce((state, log) => fold(exercise, state, log.sets), start);
+  const { weight, targetReps } = logs.filter((log) => log.counted).reduce((state, log) => fold(exercise, state, log.sets), start);
   return { weight, targetReps };
 };

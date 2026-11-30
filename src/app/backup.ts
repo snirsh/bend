@@ -1,13 +1,5 @@
 import { calendarDate } from "../engine/dates.ts";
-import {
-  exerciseId,
-  type CalendarDate,
-  type LoggedExercise,
-  type LoggedSession,
-  type LoggedSet,
-  type SessionLetter,
-  type SessionTag,
-} from "../engine/types.ts";
+import { exerciseId, type CalendarDate, type LoggedExercise, type LoggedSession, type LoggedSet, type SessionLetter, type SessionTag } from "../engine/types.ts";
 import { setProblem } from "../engine/validate.ts";
 
 export type BackupV1 = {
@@ -107,7 +99,13 @@ export const parseBackup = (text: string, today: CalendarDate): ParsedBackup => 
     if (typeof raw.exportedAt !== "string" || !Array.isArray(raw.sessions)) {
       throw new BackupError("Not a bend backup: expected exportedAt and a sessions list");
     }
-    return { ok: true, backup: toBackup(raw.sessions.map((session: unknown, i: number) => parseSession(session, i, today)), raw.exportedAt) };
+    return {
+      ok: true,
+      backup: toBackup(
+        raw.sessions.map((session: unknown, i: number) => parseSession(session, i, today)),
+        raw.exportedAt,
+      ),
+    };
   } catch (e) {
     if (e instanceof BackupError) return { ok: false, error: e.message };
     throw e;
@@ -116,12 +114,7 @@ export const parseBackup = (text: string, today: CalendarDate): ParsedBackup => 
 
 /** Equal keys mean the same date, letter, exercises, sets and tags, whatever the field order. */
 export const sessionKey = (s: LoggedSession): string =>
-  JSON.stringify([
-    s.date,
-    s.letter,
-    s.exercises.map((e) => [e.exerciseId, e.sets.map((x) => [x.weight, x.reps, x.rir])]),
-    [...s.tags].sort(),
-  ]);
+  JSON.stringify([s.date, s.letter, s.exercises.map((e) => [e.exerciseId, e.sets.map((x) => [x.weight, x.reps, x.rir])]), [...s.tags].sort()]);
 
 /** Import never replaces: it appends every incoming session that is not an exact duplicate. */
 export const mergeHistory = (existing: readonly LoggedSession[], incoming: readonly LoggedSession[]): Merge => {

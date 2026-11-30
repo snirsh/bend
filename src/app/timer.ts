@@ -78,8 +78,7 @@ export const pause = (s: TimerState, now: number): TimerState => {
   return remainingMs === 0 ? s : { kind: "paused", durationMs: s.durationMs, remainingMs };
 };
 
-export const resume = (s: TimerState, now: number): TimerState =>
-  s.kind === "paused" ? running(s.durationMs, now, s.remainingMs) : s;
+export const resume = (s: TimerState, now: number): TimerState => (s.kind === "paused" ? running(s.durationMs, now, s.remainingMs) : s);
 
 export const skip = (s: TimerState): TimerState => idle(s.durationMs);
 
@@ -104,18 +103,11 @@ const parseTimer = (raw: unknown, fallbackMs: number): TimerState => {
     case "done":
       return { kind, durationMs };
     case "running":
-      return isTime(startedAt) &&
-        isTime(endsAt) &&
-        isTime(seenAt) &&
-        startedAt <= endsAt &&
-        endsAt - startedAt <= durationMs &&
-        seenAt >= startedAt
+      return isTime(startedAt) && isTime(endsAt) && isTime(seenAt) && startedAt <= endsAt && endsAt - startedAt <= durationMs && seenAt >= startedAt
         ? { kind, durationMs, startedAt, endsAt, seenAt }
         : idle(fallbackMs);
     case "paused":
-      return isTime(remainingMs) && remainingMs > 0 && remainingMs <= durationMs
-        ? { kind, durationMs, remainingMs }
-        : idle(fallbackMs);
+      return isTime(remainingMs) && remainingMs > 0 && remainingMs <= durationMs ? { kind, durationMs, remainingMs } : idle(fallbackMs);
     default:
       return idle(fallbackMs);
   }

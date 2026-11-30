@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    // The render and geometry loops use comma and ternary statements on purpose
+    // (src/app/loop/render.ts, src/moves/figure.ts, tests/moves/row.test.ts).
+    "no-unused-expressions": "off"
+  }
+}
