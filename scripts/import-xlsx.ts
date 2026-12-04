@@ -453,10 +453,12 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   const resolved = sheetParts(workbookXml, targets);
   const isSheet = (name: string) => /^xl\/worksheets\/[^/]+\.xml$/.test(name);
   // What the reader uses and nothing more: the package index, the workbook, its relationships, the two sheets, and the
-  // styles and shared strings, at the paths the relationships give and at their usual paths. Other sheets, chart sheets,
+  // styles and shared strings, at the paths the relationships give, or at their usual paths when a relationship is missing. Other sheets, chart sheets,
   // images and drawings are never unpacked, so damage there changes nothing.
-  const used = targets.filter((t) => t.type === "styles" || t.type === "sharedStrings").map((t) => t.path);
-  const packageParts = ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/sharedStrings.xml"];
+  const used = Object.entries({ styles: "xl/styles.xml", sharedStrings: "xl/sharedStrings.xml" }).map(
+    ([type, usual]) => targets.find((t) => t.type === type)?.path ?? usual,
+  );
+  const packageParts = ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"];
   const keep = resolved && new Set([...packageParts, ...used, ...resolved]);
   const parts = unzipSync(bytes, { filter: (file) => keep === null || keep.has(file.name) });
   const checked = resolved ?? Object.keys(parts).filter(isSheet);

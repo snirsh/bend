@@ -810,13 +810,13 @@ describe("a dry run", () => {
     expect(await run([corrupt, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
   });
 
-  test("styles at their usual path are still read when the workbook has lost its relationship to them", async () => {
+  test.each(["styles", "sharedStrings"])("%s at the usual path are still read when the workbook has lost its relationship to them", async (type) => {
     const files = unzipSync(readFileSync(book));
     const rels = strFromU8(files["xl/_rels/workbook.xml.rels"]!);
-    const unlinked = rels.replace(/<Relationship [^>]*\/styles"[^>]*\/>/, "");
+    const unlinked = rels.replace(new RegExp(`<Relationship [^>]*/${type}"[^>]*/>`), "");
     expect(unlinked).not.toBe(rels);
     files["xl/_rels/workbook.xml.rels"] = strToU8(unlinked);
-    const marked = join(dir, "styles-unlinked.xlsx");
+    const marked = join(dir, `${type}-unlinked.xlsx`);
     writeFileSync(marked, zipSync(files));
     expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
   });
