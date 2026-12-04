@@ -74,6 +74,41 @@ bun run e2e        # Playwright against the preview build
 
 **Dev fixture.** The real A/B/C split in `src/plan/plan.ts` is still empty, so every day runs `src/app/dev-fixture.ts`: Smith squat + chest supported row, then bench press, with fixture cue texts. The app shows a "dev fixture" chip while it is in use. It is not the real split.
 
+## Server (not provisioned yet)
+
+No database exists yet. Until the operator provisions one, every `/api` endpoint except `GET /api/health` returns 503 `{"error":"not provisioned"}`. `GET /api/health` always returns 200 with `db` set to `unprovisioned`, `ok` or `error`. It reports `error` when the database has not answered within 3 seconds. The app keeps working offline from IndexedDB either way, and the service worker never caches or intercepts `/api/*`.
+
+`api/index.ts` is the Vercel function. It hands every `/api/*` request to `server/app.ts`, which talks to Neon Postgres over HTTP.
+
+**Endpoints.** `POST /api/auth/register/options` and `/verify` add the one passkey. They need the `x-bend-setup-token` header and work only while no active passkey exists. `POST /api/auth/login/options` and `/verify` sign in. `POST /api/auth/logout` signs out. `GET /api/me` says who is signed in. `POST /api/sessions` takes a backup file (`app: "bend"`, `schemaVersion: 1`), checks it with the same rules as import, and stores the sessions it does not have yet. Challenges and the login session are signed, short-lived `HttpOnly` cookies, so they need no table.
+
+**Known limits of stateless cookies.** Logout clears the cookie only in that browser. A copied session cookie works for up to 12 hours unless its passkey is revoked, and every signed-in request checks for a revocation. A login challenge is not marked as used, so a captured challenge cookie and passkey response can sign in again within 5 minutes. Two registrations at the same instant can both succeed. Both need the setup token, so both passkeys are the operator's, and the operator can revoke one.
+
+**Vercel environment.** Set these, and nothing else, in Vercel:
+
+| Variable              | Value                                                                         |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `DATABASE_URL`        | Connection string for the `bend_app` role                                     |
+| `BEND_RP_ID`          | Passkey relying party id, the bare host: `bend.snirsh.codes`                  |
+| `BEND_ORIGIN`         | `https://bend.snirsh.codes`                                                   |
+| `BEND_SESSION_SECRET` | Random string of at least 32 characters. It signs the cookies.                |
+| `BEND_SETUP_TOKEN`    | Random string of at least 16 characters, needed once to register the passkey. |
+
+The trainer, backup and owner connection strings stay on the operator's machine. They never go into Vercel.
+
+**Schema.** `db/migrations/0001_init.sql` creates the tables. Every table is append-only: triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for every role, the owner included, and every insert writes a row to `audit_log`. The owner can still disable a trigger, so the grants are what limit the app and the trainer. A session's sets must be inserted in the same transaction as the session, so a stored session never changes. `db/grants.sql` gives `bend_app` and `bend_trainer` `SELECT` and `INSERT` only. Nothing in this repo runs either file against a real database. `bun test` runs both against an in-memory Postgres (PGlite).
+
+**Two kinds of sessions.** App sessions (`source` is `app`, `sync` or `import`) have a `client_key` from `sessionKey()`, so a repeated sync or import adds nothing. Every set has an exercise id, weight, reps and RIR. Spreadsheet history (`source` is `import_xlsx`, imported in slice 2) has no `client_key`. It dedupes on `source_ref`, the sheet's session id. Its `label` keeps the sheet's workout label, and `letter` is set only when the label is A, B or C. Its sets keep the exercise name as written, may have no exercise id and no RIR, and a set that was not done may have no weight or reps. The slice 2 importer decides how history without RIR feeds `nextSession`. The engine's rules for sets logged in the app are unchanged.
+
+**Provisioning (operator only).**
+
+1. As the database owner, run `db/migrations/0001_init.sql`.
+2. As the owner, create the two login roles with SQL: `create role bend_app login password '...'` and the same for `bend_trainer`. Do not create them in the Neon Console. Neon makes console roles members of `neon_superuser`, which can write every table, and `db/grants.sql` refuses to run for them.
+3. As the owner, run `db/grants.sql`.
+4. Set the Vercel variables above and redeploy.
+
+**Backup.** `bun scripts/backup.ts --out <file>` writes every table to a JSON file in one read-only transaction. It reads `BEND_BACKUP_DATABASE_URL`, then `DATABASE_URL`. It refuses a path inside the repo and an existing file. The file's `sessions` list is a normal backup, so the app's Import accepts it.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
