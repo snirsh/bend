@@ -152,9 +152,12 @@ describe("the CLI", () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  test("refuses an --out with the name an unfinished backup has, and writes nothing", () => {
+  test.each([
+    ["as written", ""],
+    ["behind a trailing slash", "/"],
+  ])("refuses an --out with the name an unfinished backup has, %s, and writes nothing", (_label, suffix) => {
     const out = join(dir, "backup.json.partial-deadbeef");
-    expect(run(out)).toEqual({ code: 2, stderr: expect.stringContaining("under a .partial- name") });
+    expect(run(out + suffix)).toEqual({ code: 2, stderr: expect.stringContaining("under a .partial- name") });
     expect(existsSync(out)).toBe(false);
   });
 

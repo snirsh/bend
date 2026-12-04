@@ -88,11 +88,12 @@ const main = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     // An unknown flag gets the usage line below.
   }
   if (!out) return refuse(USAGE);
-  if (isPartialBackup(out)) return refuse("Refusing to write a backup under a .partial- name: the importer reads that name as an unfinished backup.");
   const url = env.BEND_BACKUP_DATABASE_URL || env.DATABASE_URL;
   if (!url) return refuse("Set BEND_BACKUP_DATABASE_URL (or DATABASE_URL) to the database to back up.");
   const target = await outsideRepo(out, "backups");
   if ("refused" in target) return refuse(target.refused);
+  // The resolved name, so a trailing slash cannot hide the suffix.
+  if (isPartialBackup(target.path)) return refuse("Refusing to write a backup under a .partial- name: the importer reads that name as an unfinished backup.");
 
   const existing = `Refusing to overwrite ${target.path}: it already exists.`;
   if (await lstat(target.path).catch(() => null)) return refuse(existing);
