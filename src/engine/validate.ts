@@ -1,4 +1,16 @@
-import type { LoggedSession, LoggedSet } from "./types.ts";
+import {
+  exerciseId,
+  type Block,
+  type Category,
+  type EquipmentKind,
+  type Exercise,
+  type ExerciseId,
+  type LoggedSession,
+  type LoggedSet,
+  type Plan,
+  type PlanDay,
+  type SessionLetter,
+} from "./types.ts";
 
 const MAX_RIR = 10;
 
@@ -19,5 +31,117 @@ export const validateHistory = (history: readonly LoggedSession[]): void => {
         if (problem) throw new RangeError(`${where}, set ${i + 1}: ${problem}`);
       }
     }
+  }
+};
+
+/** Raw JSON that is not what it should be. `path` names the field, e.g. `days.B.blocks[2].exercise`; "" is the whole value. */
+export class ParseError extends Error {
+  override readonly name = "ParseError";
+  constructor(
+    readonly path: string,
+    reason: string,
+  ) {
+    super(path ? `${path}: ${reason}` : reason);
+  }
+}
+
+type Obj = Readonly<Record<string, unknown>>;
+
+export const bad = (path: string, reason: string): never => {
+  throw new ParseError(path, reason);
+};
+
+export const at = (path: string, key: string | number): string => (typeof key === "number" ? `${path}[${key}]` : path ? `${path}.${key}` : key);
+
+/** An object with every `required` key, any of `optional`, and nothing else. */
+export const object = (v: unknown, path: string, required: readonly string[], optional: readonly string[] = []): Obj => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return bad(path, `must be an object with ${[...required, ...optional].join(", ")}`);
+  for (const key of required) if (!Object.hasOwn(v, key)) bad(at(path, key), "missing");
+  for (const key of Object.keys(v)) if (!required.includes(key) && !optional.includes(key)) bad(at(path, key), "unknown key");
+  return v as Obj;
+};
+
+export const list = (v: unknown, path: string): readonly unknown[] => (Array.isArray(v) ? v : bad(path, "must be a list"));
+
+export const text = (v: unknown, path: string): string =>
+  typeof v === "string" && v.trim() !== "" ? v : bad(path, `must be a non-empty string, got ${JSON.stringify(v)}`);
+
+export const integer = (v: unknown, path: string, min: number, max = Number.MAX_SAFE_INTEGER): number =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max
+    ? v
+    : bad(path, `must be an integer ${max === Number.MAX_SAFE_INTEGER ? `>= ${min}` : `from ${min} to ${max}`}, got ${JSON.stringify(v)}`);
+
+export const oneOf = <T extends string>(v: unknown, path: string, options: readonly T[]): T =>
+  options.includes(v as T) ? (v as T) : bad(path, `must be one of ${options.join(", ")}, got ${JSON.stringify(v)}`);
+
+const EQUIPMENT: readonly EquipmentKind[] = ["barbell", "smith", "dumbbell", "cable", "machine"];
+const CATEGORIES: readonly Category[] = ["compound", "isolation"];
+const LETTERS: readonly SessionLetter[] = ["A", "B", "C"];
+
+const exercise = (v: unknown, path: string): Exercise => {
+  const o = object(v, path, ["id", "name", "equipment", "category", "repRange", "sets"]);
+  const range = object(o.repRange, at(path, "repRange"), ["min", "max"]);
+  const min = integer(range.min, at(at(path, "repRange"), "min"), 1);
+  return {
+    id: exerciseId(text(o.id, at(path, "id"))),
+    name: text(o.name, at(path, "name")),
+    equipment: oneOf(o.equipment, at(path, "equipment"), EQUIPMENT),
+    category: oneOf(o.category, at(path, "category"), CATEGORIES),
+    repRange: { min, max: integer(range.max, at(at(path, "repRange"), "max"), min) },
+    sets: integer(o.sets, at(path, "sets"), 1),
+  };
+};
+
+const catalogId = (v: unknown, path: string, ids: ReadonlySet<string>): ExerciseId =>
+  typeof v === "string" && ids.has(v) ? exerciseId(v) : bad(path, `must be a catalog id, got ${JSON.stringify(v)}`);
+
+const block = (v: unknown, path: string, ids: ReadonlySet<string>): Block => {
+  const kind = oneOf(object(v, path, ["kind"], ["exercise", "exercises"]).kind, at(path, "kind"), ["straight", "superset"] as const);
+  if (kind === "straight") return { kind, exercise: catalogId(object(v, path, ["kind", "exercise"]).exercise, at(path, "exercise"), ids) };
+  const where = at(path, "exercises");
+  const pair = list(object(v, path, ["kind", "exercises"]).exercises, where).map((id, i) => catalogId(id, at(where, i), ids));
+  const [first, second] = pair;
+  if (pair.length !== 2 || !first || !second) return bad(where, "must hold exactly two catalog ids");
+  if (first === second) bad(where, "must name two different exercises");
+  return { kind, exercises: [first, second] };
+};
+
+const day = (v: unknown, path: string, letter: SessionLetter, ids: ReadonlySet<string>): PlanDay => {
+  const o = object(v, path, ["letter", "blocks"]);
+  if (o.letter !== letter) bad(at(path, "letter"), `must be ${letter}, got ${JSON.stringify(o.letter)}`);
+  return { letter, blocks: list(o.blocks, at(path, "blocks")).map((b, i) => block(b, at(at(path, "blocks"), i), ids)) };
+};
+
+/** The engine `Plan` in `v`, built afresh, or a ParseError naming the first field that is wrong. */
+export const readPlan = (v: unknown, path: string): Plan => {
+  const o = object(v, path, ["catalog", "days", "bridgeSwaps"]);
+  const catalog = list(o.catalog, at(path, "catalog")).map((e, i) => exercise(e, at(at(path, "catalog"), i)));
+  const ids = new Set<string>();
+  for (const [i, { id }] of catalog.entries()) {
+    if (ids.has(id)) bad(at(at(at(path, "catalog"), i), "id"), `duplicate id ${JSON.stringify(id)}`);
+    ids.add(id);
+  }
+  const days = object(o.days, at(path, "days"), LETTERS);
+  const dayAt = (letter: SessionLetter) => day(days[letter], at(at(path, "days"), letter), letter, ids);
+  const bridgeSwaps = list(o.bridgeSwaps, at(path, "bridgeSwaps")).map((s, i) => {
+    const where = at(at(path, "bridgeSwaps"), i);
+    const swap = object(s, where, ["from", "to"]);
+    const from = catalogId(swap.from, at(where, "from"), ids);
+    const to = catalogId(swap.to, at(where, "to"), ids);
+    if (from === to) bad(where, "from and to must differ");
+    return { from, to };
+  });
+  return { catalog, days: { A: dayAt("A"), B: dayAt("B"), C: dayAt("C") }, bridgeSwaps };
+};
+
+export type ParsedPlan = { readonly ok: true; readonly plan: Plan } | { readonly ok: false; readonly error: string };
+
+/** The single plan validator: a strict structural parse of the engine `Plan`. */
+export const parsePlan = (value: unknown): ParsedPlan => {
+  try {
+    return { ok: true, plan: readPlan(value, "") };
+  } catch (e) {
+    if (e instanceof ParseError) return { ok: false, error: e.message };
+    throw e;
   }
 };
