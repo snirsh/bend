@@ -1,3 +1,4 @@
+import { slots } from "../engine/slots.ts";
 import type { CalendarDate, Plan } from "../engine/types.ts";
 import { at, bad, date, integer, list, object, ParseError, readPlan, text } from "../engine/validate.ts";
 import { weekStart, type TrainingDay } from "./week.ts";
@@ -32,8 +33,10 @@ const readProposal = (v: unknown): Proposal => {
   if (effectiveWeek && weekStart(effectiveWeek) !== effectiveWeek) bad("effectiveWeek", `must be a Sunday, got ${effectiveWeek}`);
   const plan = readPlan(engine, "plan");
   // The shipped plan may leave a day empty while it is being written; a plan Snir is asked to adopt may not.
-  for (const [letter, { blocks }] of Object.entries(plan.days)) {
-    if (blocks.length === 0) bad(at(at("plan.days", letter), "blocks"), "must hold at least one block");
+  for (const [letter, day] of Object.entries(plan.days)) {
+    const blocks = at(at("plan.days", letter), "blocks");
+    if (day.blocks.length === 0) bad(blocks, "must hold at least one block");
+    if (slots(day, "bridge", plan).length === 0) bad(blocks, "must keep at least one exercise in a bridge");
   }
   return {
     rationale: text(o.rationale, "rationale"),

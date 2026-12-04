@@ -246,6 +246,12 @@ describe("bad input exits 2 before any connection", () => {
     ],
     ["an unknown plan key", ["propose-plan"], proposal((p) => (p.plan.extra = 1)), /^plan\.extra: unknown key/],
     ["a day with no blocks", ["propose-plan"], proposal((p) => (p.plan.days.B.blocks = [])), /^plan\.days\.B\.blocks: must hold at least one block/],
+    [
+      "a day whose bridge drops every exercise",
+      ["propose-plan"],
+      proposal((p) => p.plan.bridgeSwaps.push({ from: "curl", to: "rdl" })),
+      /^plan\.days\.C\.blocks: must keep at least one exercise in a bridge/,
+    ],
     ["21 sets of an exercise", ["propose-plan"], proposal((p) => (p.plan.catalog[0].sets = 21)), /^plan\.catalog\[0\]\.sets: must be an integer from 1 to 20/],
     ["training day 5 (Friday)", ["propose-plan"], proposal((p) => (p.trainingDays = [0, 5])), /^trainingDays\[1\]: must be an integer from 0 to 4, got 5/],
     ["no training days", ["propose-plan"], proposal((p) => (p.trainingDays = [])), /^trainingDays: must name at least one day/],
