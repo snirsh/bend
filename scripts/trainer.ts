@@ -164,7 +164,7 @@ const USAGE = `usage: bun scripts/trainer.ts <${Object.keys(COMMANDS).join(" | "
 
 const fail = (code: 1 | 2, error: string, extra: Row = {}): Outcome => ({ code, output: { error, ...extra } });
 
-/** A SQLSTATE is five digits or capitals. Node's errno codes (EPIPE) have none of the digits. */
+/** A SQLSTATE is five digits or capitals with at least one digit, which tells it from a Node errno code such as EPIPE. */
 const SQLSTATE = /^(?=.*\d)[0-9A-Z]{5}$/;
 
 /** Postgres's messages name no part of the connection string; a driver's can quote all of it, so only the former print. */
