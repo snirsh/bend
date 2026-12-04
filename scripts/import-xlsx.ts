@@ -417,6 +417,28 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const catalogId = (value: unknown): value is string => typeof value === "string" && value !== "" && !unstorableText(value);
 
 /**
+ * The keys of the top-level object in JSON `text`, repeats included. JSON.parse keeps only the last of a repeated key,
+ * so a name mapped twice would silently lose its first entry.
+ */
+const topLevelKeys = (text: string): string[] => {
+  const keys: string[] = [];
+  const colon = /\s*:/y;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      colon.lastIndex = end + 1;
+      if (depth === 1 && colon.test(text)) keys.push(JSON.parse(text.slice(i, end + 1)) as string);
+      i = end;
+    } else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") depth--;
+  }
+  return keys;
+};
+
+/**
  * The --map file's entries, or null when any entry is not a catalog id or { id?, dumbbell? }, or two names are one
  * once trimmed. Names are trimmed, like the exercise names read from the sheet.
  */
@@ -489,7 +511,9 @@ const STALE_BACKUP = "Refusing to apply: the backup was not written in the last 
  * Why `path` is not a fresh backup from scripts/backup.ts, or null when it is one: a file written and exported in the
  * last 60 minutes, with every table. Whether it is a backup of the database to import into is not checked.
  */
-const staleBackup = async (path: string, now: Date): Promise<string | null> => {
+const staleBackup = async (given: string, now: Date): Promise<string | null> => {
+  // The file a link points at is the backup, so its own name is the one that must not be a .partial- name.
+  const path = await realpath(given).catch(() => given);
   if (isPartialBackup(path)) return "Refusing to apply: the backup is a .partial- file that bun scripts/backup.ts never finished. Take a new one.";
   const info = await stat(path).catch(() => null);
   if (!info?.isFile()) return "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first.";
@@ -621,7 +645,11 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   let map: ExerciseMap = new Map();
   if (parsed.map !== null) {
     const read = await readFile(parsed.map, "utf8")
-      .then((text) => parseMap(JSON.parse(text)))
+      .then((text) => {
+        const json: unknown = JSON.parse(text);
+        const names = topLevelKeys(text).map((name) => name.trim());
+        return new Set(names).size === names.length ? parseMap(json) : null;
+      })
       .catch(() => null);
     if (read === null) return refuse('--map must be a JSON file that maps each exercise name to a catalog id or to { "id"?: string, "dumbbell"?: boolean }.');
     map = read;

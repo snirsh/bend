@@ -195,6 +195,21 @@ describe("planImport", () => {
   const suspects = (plan: Plan) => plan.flags.flatMap((f) => (f.kind === "possible_per_hand" ? [[f.row, f.rule, f.against]] : []));
   const bases = (plan: Plan) => plan.sessions.map((s) => s.sets.map((x) => x.weightBasis));
 
+  test("sessions on the same date keep their sheet order, whatever their ids", () => {
+    const [late, early] = [ref(9), ref(1)];
+    const plan = planImport(
+      {
+        Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", null, null, null, null, late], [null, at("2026-03-01"), "B", null, null, null, null, early]],
+        Sets: [SET_HEADER],
+      },
+      new Map(),
+    );
+    expect(plan.sessions.map((s) => [s.row, s.ref])).toEqual([
+      [2, late],
+      [3, early],
+    ]);
+  });
+
   test("finds each sheet's header by its labels at any row, maps columns by label, and orders sessions by date then row", () => {
     const plan = planImport(fixture(at) as unknown as Workbook, new Map());
     expect(plan.errors).toEqual([]);
@@ -698,6 +713,13 @@ describe("a dry run", () => {
     const spaced = join(dir, "map-spaced.json");
     writeFileSync(spaced, JSON.stringify({ [`  ${PRESS} `]: "synthetic-press", [CURL]: { id: "synthetic-curl" } }));
     expect(await run([book, "--offline", "--map", spaced])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+    // JSON.parse would keep only the second entry of a repeated name.
+    const repeated = join(dir, "map-repeated.json");
+    writeFileSync(repeated, `{"${CURL}": {"id": "synthetic-curl", "dumbbell": true}, "${PRESS}": "synthetic-press", "${CURL}": "synthetic-other"}`);
+    expect(await run([book, "--offline", "--map", repeated])).toMatchObject({ code: 2, out: [] });
+    const nested = join(dir, "map-nested.json");
+    writeFileSync(nested, `{"${CURL}": {"id": "synthetic-curl", "dumbbell": true}, "${PRESS}": {"id": "synthetic-press", "dumbbell": false}}`);
+    expect(await run([book, "--offline", "--map", nested])).toMatchObject({ code: 0 });
     const clash = join(dir, "map-clash.json");
     writeFileSync(clash, JSON.stringify({ [PRESS]: "synthetic-press", [` ${PRESS}`]: "synthetic-other" }));
     expect(await run([book, "--offline", "--map", clash])).toMatchObject({ code: 2, out: [] });
@@ -998,6 +1020,17 @@ describe("--apply refuses and inserts nothing", () => {
     ],
     ["when a backup table is not a list", () => [book, "--apply", "--backup", backupWith({ tables: { ...realBackup.tables, sessions: {} } })], "not one written"],
     ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not one written"],
+    [
+      "when the backup is a link to a .partial- file that backup.ts never finished",
+      () => {
+        const partial = join(dir, `linked.json.partial-89abcdef`);
+        writeFileSync(partial, JSON.stringify(realBackup));
+        const link = join(dir, `latest-backup-${++reports}.json`);
+        symlinkSync(partial, link);
+        return [book, "--apply", "--backup", link];
+      },
+      "never finished",
+    ],
     [
       "when the backup is a .partial- file that backup.ts never finished",
       () => {
