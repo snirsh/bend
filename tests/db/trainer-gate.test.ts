@@ -119,7 +119,7 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
 
     test("a later reject supersedes an earlier accept", async () => {
       const proposal = await answered(trainer, app, "accept", "reject");
-      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+      expect(await refusal(activate(trainer, proposal))).toEqual({ code: "P0001", message: expect.stringMatching(/^rejected: /) });
     });
 
     test("a later accept supersedes an earlier reject", async () => {
@@ -129,7 +129,7 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
 
     test("accepting another proposal does not let this one through", async () => {
       await answered(trainer, app, "accept");
-      const proposal = await answered(trainer, app, "reject");
+      const proposal = await answered(trainer, app);
       expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
     });
 
@@ -247,6 +247,15 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       const refused = await refusal(activate(db, proposal));
       await fresh.close();
       expect(refused).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("a proposal Snir last rejected stays blocked", async () => {
+      const fresh = await trainerSince(grantsAfter, 15);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await answered(db, pgliteDb(fresh, "bend_app"), "accept", "reject");
+      const refused = await refusal(activate(db, proposal));
+      await fresh.close();
+      expect(refused).toEqual({ code: "P0001", message: expect.stringMatching(/^rejected: /) });
     });
 
     test("an active row must still copy its proposal", async () => {

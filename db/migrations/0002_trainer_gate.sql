@@ -20,8 +20,9 @@ alter table profile_facts add column status text not null default 'confirmed'
 
 -- The window starts at the trainer's first write in audit_log. created_at would not do: the writer sets it, so
 -- the trainer could backdate it, while audit_log is written only by the SECURITY DEFINER audit trigger.
--- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. A later 'reject'
--- supersedes an earlier 'accept'.
+-- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Snir's latest answer
+-- on a proposal decides it: 'accept' lets it through at any time, 'reject' blocks it for good, even after the
+-- window, and a later answer supersedes an earlier one.
 create function bend_trainer_plan_gate() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 declare
@@ -46,17 +47,20 @@ begin
     is distinct from (proposal.plan, proposal.training_days, proposal.slots_per_week, proposal.week_starts_on, proposal.effective_week) then
     raise exception 'an active revision by the trainer must copy proposal % exactly', proposal.id;
   end if;
-  select min(at) into first_write from public.audit_log
-  where actor = 'bend_trainer' and table_name in ('plan_revisions', 'session_notes', 'trainer_questions', 'profile_facts');
-  if first_write is not null and first_write + interval '14 days' <= now() then
-    return new;
-  end if;
   select a.body into verdict from public.trainer_answers a
   join public.trainer_questions q on q.id = a.question_id
   where q.proposal_id = proposal.id
   order by a.created_at desc, a.id desc
   limit 1;
   if verdict = 'accept' then
+    return new;
+  end if;
+  if verdict = 'reject' then
+    raise exception 'rejected: Snir last answered reject to proposal %; propose again instead', proposal.id;
+  end if;
+  select min(at) into first_write from public.audit_log
+  where actor = 'bend_trainer' and table_name in ('plan_revisions', 'session_notes', 'trainer_questions', 'profile_facts');
+  if first_write is not null and first_write + interval '14 days' <= now() then
     return new;
   end if;
   raise exception 'propose-only: within 14 days of its first write the trainer may activate proposal % only after Snir accepts it; ask a plan-approval question for it and wait for the answer accept', proposal.id;
