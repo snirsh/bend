@@ -69,3 +69,8 @@ test("the API handler compiles file by file, as Vercel builds it, and runs under
     { status: 503, body: { error: "not provisioned" } },
   ]);
 });
+
+// The database is Neon in AWS eu-central-1 (Frankfurt); a function elsewhere pays a long round trip per query.
+test("the API function runs in Frankfurt, next to the database", () => {
+  expect(JSON.parse(readFileSync(join(ROOT, "vercel.json"), "utf8")).regions).toEqual(["fra1"]);
+});
