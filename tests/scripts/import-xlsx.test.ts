@@ -1118,12 +1118,12 @@ test("Notes are stored as written, outer spaces and line breaks included, and a 
 });
 
 test.each([
-  ["with no code", new Error("Synthetic network failure")],
-  ["with a socket error code", Object.assign(new Error("Synthetic network failure"), { code: "ECONNRESET" })],
-  ["with a five-letter socket error code", Object.assign(new Error("Synthetic network failure"), { code: "EPIPE" })],
-  ["with SQLSTATE 08007, transaction resolution unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "08007" })],
-  ["with SQLSTATE 40003, statement completion unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "40003" })],
-])("a reply lost after the commit (%s) stops the run without saying the session was not stored, and a rerun skips it", async (_label, lost) => {
+  ["with no code", new Error("Synthetic network failure"), "no SQLSTATE"],
+  ["with a socket error code", Object.assign(new Error("Synthetic network failure"), { code: "ECONNRESET" }), "no SQLSTATE"],
+  ["with a five-letter socket error code", Object.assign(new Error("Synthetic network failure"), { code: "EPIPE" }), "no SQLSTATE"],
+  ["with SQLSTATE 08007, transaction resolution unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "08007" }), "SQLSTATE 08007"],
+  ["with SQLSTATE 40003, statement completion unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "40003" }), "SQLSTATE 40003"],
+])("a reply lost after the commit (%s) stops the run without saying the session was not stored, and a rerun skips it", async (_label, lost, diagnostic) => {
   const pg = await migratedPglite();
   const app = pgliteDb(pg, "bend_app");
   // The third session in insert order (sheet row 9) is stored, then its reply is lost on the way back.
@@ -1138,8 +1138,8 @@ test.each([
   const args = [book, "--apply", "--backup", goodBackup(), "--map", mapFile];
   const first = await run(args, { db: lossy });
   expect(first).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 2", "skipped (already present): 0"] });
-  expect(first.err.at(-1)).toMatch(
-    /^Stopped at Sessions row 9: no answer from the database \((?:no SQLSTATE|SQLSTATE \w{5})\), so whether that session was stored is unknown\. A rerun skips it if it was\. Rerun to continue\.$/,
+  expect(first.err.at(-1)).toBe(
+    `Stopped at Sessions row 9: no answer from the database (${diagnostic}), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.`,
   );
   expect(await counts(pg)).toEqual({ sessions: 3, sets: 11 });
 
