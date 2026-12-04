@@ -784,9 +784,18 @@ describe("a dry run", () => {
   test.each([
     ["a Progress sheet", "xl/worksheets/sheet3.xml"],
     ["an embedded image", "xl/media/image1.png"],
+    ["a chart sheet the workbook names", "xl/chartsheets/sheet1.xml"],
   ])("%s whose compressed data is corrupt changes nothing, since it is never unpacked", async (_label, entry) => {
     const files = unzipSync(readFileSync(book));
     files["xl/media/image1.png"] = new Uint8Array(4096).fill(7);
+    files["xl/chartsheets/sheet1.xml"] = strToU8(`<chartsheet>${"<sheetPr/>".repeat(200)}</chartsheet>`);
+    const rels = strFromU8(files["xl/_rels/workbook.xml.rels"]!);
+    files["xl/_rels/workbook.xml.rels"] = strToU8(
+      rels.replace(
+        "</Relationships>",
+        '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>',
+      ),
+    );
     const archive = zipSync(files);
     // Find the entry and break its deflate data: a first byte of 0xFF is a block type deflate does not have.
     const name = new TextEncoder().encode(entry);
@@ -799,6 +808,17 @@ describe("a dry run", () => {
     writeFileSync(corrupt, archive);
     expect(() => unzipSync(archive)).toThrow();
     expect(await run([corrupt, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  test("styles at their usual path are still read when the workbook has lost its relationship to them", async () => {
+    const files = unzipSync(readFileSync(book));
+    const rels = strFromU8(files["xl/_rels/workbook.xml.rels"]!);
+    const unlinked = rels.replace(/<Relationship [^>]*\/styles"[^>]*\/>/, "");
+    expect(unlinked).not.toBe(rels);
+    files["xl/_rels/workbook.xml.rels"] = strToU8(unlinked);
+    const marked = join(dir, "styles-unlinked.xlsx");
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
   });
 
   test("a formula error in Done sets blocks, rather than reading as a count of 0", async () => {

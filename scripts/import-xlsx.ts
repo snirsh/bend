@@ -386,23 +386,24 @@ const decodeXml = (text: string): string =>
 /** The value of attribute `name` (a pattern) in the start tag `tag`. */
 const attribute = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1];
 
-/** The archive path of each part the workbook's relationships name, by relationship id: sheets, styles, shared strings. */
-const workbookTargets = (relsXml: string): Map<string | undefined, string> =>
-  new Map(
-    [...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].flatMap(([tag]) => {
-      const target = attribute(tag, "Target");
-      return target === undefined ? [] : [[attribute(tag, "Id"), target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`] as const];
-    }),
-  );
+type Target = { readonly id: string | undefined; readonly type: string; readonly path: string };
+/** Each part the workbook's relationships name: its id, its type (the end of the Type URI) and its archive path. */
+const workbookTargets = (relsXml: string): Target[] =>
+  [...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].flatMap(([tag]) => {
+    const target = attribute(tag, "Target");
+    const path = target === undefined ? null : target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+    return path === null ? [] : [{ id: attribute(tag, "Id"), type: (attribute(tag, "Type") ?? "").split("/").at(-1)!, path }];
+  });
 
 /**
  * The archive paths of the Sessions and Sets worksheets, found through the workbook's sheet list and its relationships.
  * Null when either cannot be found, so the caller checks every worksheet instead.
  */
-const sheetParts = (workbookXml: string, targets: ReadonlyMap<string | undefined, string>): string[] | null => {
+const sheetParts = (workbookXml: string, targets: readonly Target[]): string[] | null => {
   const paths = (Object.keys(COLUMNS) as SheetName[]).map((sheet) => {
     const tag = [...workbookXml.matchAll(/<(?:[^\s<>:/]+:)?sheet\b[^>]*>/g)].find(([t]) => decodeXml(attribute(t, "name") ?? "") === sheet)?.[0];
-    return (tag ? targets.get(attribute(tag, "[\\w.-]+:id")) : undefined) ?? null;
+    const id = tag ? attribute(tag, "[\\w.-]+:id") : undefined;
+    return (tag && targets.find((t) => t.id === id)?.path) ?? null;
   });
   return paths.every((path): path is string => path !== null) ? paths : null;
 };
@@ -451,17 +452,12 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   const targets = workbookTargets(strFromU8(index["xl/_rels/workbook.xml.rels"] ?? new Uint8Array()));
   const resolved = sheetParts(workbookXml, targets);
   const isSheet = (name: string) => /^xl\/worksheets\/[^/]+\.xml$/.test(name);
-  // The package index, the workbook and the parts it names (styles, shared strings), with only the two sheets of all
-  // its sheets. Images, drawings and other sheets are never unpacked, so damage there changes nothing.
-  const keep =
-    resolved &&
-    new Set([
-      "[Content_Types].xml",
-      "_rels/.rels",
-      "xl/workbook.xml",
-      "xl/_rels/workbook.xml.rels",
-      ...[...targets.values()].filter((t) => !isSheet(t) || resolved.includes(t)),
-    ]);
+  // What the reader uses and nothing more: the package index, the workbook, its relationships, the two sheets, and the
+  // styles and shared strings, at the paths the relationships give and at their usual paths. Other sheets, chart sheets,
+  // images and drawings are never unpacked, so damage there changes nothing.
+  const used = targets.filter((t) => t.type === "styles" || t.type === "sharedStrings").map((t) => t.path);
+  const packageParts = ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/sharedStrings.xml"];
+  const keep = resolved && new Set([...packageParts, ...used, ...resolved]);
   const parts = unzipSync(bytes, { filter: (file) => keep === null || keep.has(file.name) });
   const checked = resolved ?? Object.keys(parts).filter(isSheet);
   const sheetXml = checked.flatMap((name) => (parts[name] ? [strFromU8(parts[name])] : []));
