@@ -1,6 +1,6 @@
 import { readConfig, type AuthConfig, type Env } from "./config.ts";
 import { open, readCookies, SESSION_COOKIE } from "./cookies.ts";
-import type { Db } from "./db.ts";
+import type { Db, Row } from "./db.ts";
 import { isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
 import { syncSessions } from "./sync.ts";
 
@@ -33,6 +33,22 @@ type Route =
 /** Vercel stops the function at 10 s (vercel.json), so health stops waiting on a stalled database well before. */
 const HEALTH_DEADLINE_MS = 3_000;
 
+/**
+ * A DATABASE_URL for the owner or the trainer answers too, and would run the API with rights it must not have.
+ * So health is ok only for bend_app, and only while no table lets it update, delete or truncate.
+ */
+const HEALTH_SQL = `
+  select current_user::text as role, exists (
+    select 1 from pg_tables t
+    where t.schemaname = 'public' and has_table_privilege(format('%I.%I', t.schemaname, t.tablename), 'UPDATE, DELETE, TRUNCATE')
+  ) as rewrites`;
+
+/** What is wrong with the connection's role, or null. Role names are not secret, so the log may carry them. */
+const roleProblem = ({ role, rewrites }: Row): string | null => {
+  if (role !== "bend_app") return `connected as ${JSON.stringify(role)}, not bend_app`;
+  return rewrites === false ? null : "bend_app has a table it can update, delete or truncate";
+};
+
 const health = async ({ env, db }: Deps): Promise<Reply> => {
   const { databaseUrl } = readConfig(env);
   if (!databaseUrl) return { status: 200, body: { db: "unprovisioned" } };
@@ -41,8 +57,10 @@ const health = async ({ env, db }: Deps): Promise<Reply> => {
     timer = setTimeout(() => reject(new Error("no answer in time")), HEALTH_DEADLINE_MS);
   });
   try {
-    await Promise.race([db(databaseUrl).query("select 1"), deadline]);
-    return { status: 200, body: { db: "ok" } };
+    const [row = {}] = await Promise.race([db(databaseUrl).query(HEALTH_SQL), deadline]);
+    const problem = roleProblem(row);
+    if (problem) console.error(`GET /api/health: ${problem}`);
+    return { status: 200, body: { db: problem ? "error" : "ok" } };
   } catch {
     return { status: 200, body: { db: "error" } };
   } finally {

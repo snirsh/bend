@@ -1,6 +1,7 @@
 import { describe, expect, jest, spyOn, test } from "bun:test";
 import { handle, type Deps } from "../../server/app.ts";
 import type { Db } from "../../server/db.ts";
+import { migratedPglite, pgliteDb } from "../db/harness.ts";
 import { browser, ENV, NOON, ORIGIN, provisioned } from "./harness.ts";
 
 const ROUTES = [
@@ -67,9 +68,33 @@ describe("health", () => {
     expect(opened).toEqual([]);
   });
 
-  test("is ok when the database answers, even before auth is configured", async () => {
+  test("is ok as bend_app with only its grants, even before auth is configured", async () => {
     const { deps } = await provisioned({ DATABASE_URL: ENV.DATABASE_URL });
     expect(await browser(deps).get("/api/health")).toMatchObject({ status: 200, body: { db: "ok" } });
+  });
+
+  // A DATABASE_URL for the wrong role would run the API with more than INSERT and SELECT.
+  test.each([
+    ["the owner", undefined, "", 'GET /api/health: connected as "postgres", not bend_app'],
+    ["bend_trainer", "bend_trainer", "", 'GET /api/health: connected as "bend_trainer", not bend_app'],
+    ["bend_app with UPDATE on a table", "bend_app", "grant update on checkins to bend_app", "GET /api/health: bend_app has a table it can update, delete or truncate"],
+    [
+      "bend_app with TRUNCATE on a table",
+      "bend_app",
+      "grant truncate on audit_log to bend_app",
+      "GET /api/health: bend_app has a table it can update, delete or truncate",
+    ],
+  ] as const)("is error when connected as %s, and logs only the role", async (_, role, grant, line) => {
+    const pg = await migratedPglite();
+    await pg.exec(grant);
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await browser(withEnv(ENV, () => pgliteDb(pg, role))).get("/api/health")).toMatchObject({ status: 200, body: { db: "error" } });
+      expect(log.mock.calls).toEqual([[line]]);
+    } finally {
+      log.mockRestore();
+      await pg.close();
+    }
   });
 
   test("is error when the database fails, without its message", async () => {

@@ -5,7 +5,8 @@ import type { Reply, SignedIn } from "./app.ts";
 
 /**
  * Every session and all its sets in one statement, so a sync lands whole or not at all. A session whose
- * client_key is stored already is skipped with its sets. Sessions go in in request order, so seq (the insertion
+ * client_key is stored already is skipped with its sets; the database dedupes on the key's SHA-256, which it
+ * sets itself, as the key can be too long to index. Sessions go in in request order, so seq (the insertion
  * order) keeps same-date sessions in the order the engine saw them.
  */
 const INSERT_SESSIONS = `
@@ -16,7 +17,7 @@ const INSERT_SESSIONS = `
   inserted as (
     insert into sessions (client_key, date, label, letter, tags, source)
     select client_key, date, letter, letter, tags, 'sync' from incoming order by ordinality
-    on conflict (client_key) do nothing
+    on conflict (client_key_sha256) do nothing
     returning id, client_key
   ),
   sets as (

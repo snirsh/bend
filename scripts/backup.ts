@@ -1,6 +1,7 @@
 // Writes the whole database to one JSON file: the app's BackupV1 sessions plus every table's rows.
 // Usage: bun scripts/backup.ts --out <file>   (connects to BEND_BACKUP_DATABASE_URL, else DATABASE_URL)
-import { open, realpath, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, lstat, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,6 +23,7 @@ const ORDER = {
   passkey_credentials: "created_at, credential_id",
   passkey_counter_events: "at, id",
   passkey_revocations: "at, id",
+  passkey_challenge_uses: "at, challenge",
   audit_log: "at, id",
 } as const;
 
@@ -103,23 +105,31 @@ const main = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
   const target = await outsideRepo(out);
   if ("refused" in target) return refuse(target.refused);
 
-  // wx fails if the file exists, so an earlier backup is never overwritten; 0600 because it holds personal data.
-  const file = await open(target.path, "wx", 0o600).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === "EEXIST") return null;
-    throw e;
-  });
-  if (!file) return refuse(`Refusing to overwrite ${target.path}: it already exists.`);
+  const existing = `Refusing to overwrite ${target.path}: it already exists.`;
+  if (await lstat(target.path).catch(() => null)) return refuse(existing);
+  // The backup is written beside --out and gets its name only once complete, so a file at --out is always a whole
+  // backup; a killed run leaves only the .partial- file. wx: the name is this run's alone. 0600: personal data.
+  const partial = `${target.path}.partial-${randomBytes(4).toString("hex")}`;
+  const file = await open(partial, "wx", 0o600);
   try {
     const result = await backup(neonDb(url), new Date().toISOString());
     await file.writeFile(`${JSON.stringify(result, null, 2)}\n`);
+    await file.sync();
+    // Unlike rename, link fails rather than replace a file that appeared at --out while the backup ran.
+    const placed = await link(partial, target.path).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => {
+        if (e.code === "EEXIST") return false;
+        throw e;
+      },
+    );
+    if (!placed) return refuse(existing);
     console.log(`Wrote ${result.sessions.length} app sessions and ${TABLES.length} tables to ${target.path}`);
     return 0;
-  } catch (e) {
-    // wx created this file, so it is ours to remove; a half-written backup is worse than none.
-    await rm(target.path);
-    throw e;
   } finally {
     await file.close();
+    // Once linked, --out holds the backup and this is only a second name for it.
+    await rm(partial, { force: true });
   }
 };
 

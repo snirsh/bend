@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +52,7 @@ const seed = async (pg: PGlite): Promise<void> => {
     insert into passkey_credentials (credential_id, public_key) values ('synthetic-credential', '\\x0102');
     insert into passkey_counter_events (credential_id, counter) values ('synthetic-credential', 0);
     insert into passkey_revocations (credential_id, reason) values ('synthetic-credential', 'Synthetic loss');
+    insert into passkey_challenge_uses (challenge, credential_id) values ('synthetic-challenge', 'synthetic-credential');
 
     -- A spreadsheet session: label M, no letter, a set not done and a set with no RIR.
     with s as (
@@ -161,5 +164,86 @@ describe("the CLI", () => {
     writeFileSync(out, "earlier backup");
     expect(run(out)).toEqual({ code: 2, stderr: expect.stringContaining("already exists") });
     expect(readFileSync(out, "utf8")).toBe("earlier backup");
+  });
+
+  /** A local stand-in for Neon's HTTP endpoint, on the first free port of ours, that `answer`s each query batch. */
+  const localDatabase = async (answer: (request: IncomingMessage, response: ServerResponse) => void) => {
+    const { promise: asked, resolve } = Promise.withResolvers<void>();
+    const server = createServer((request, response) => {
+      resolve();
+      answer(request, response);
+    });
+    const sockets = new Set<Socket>();
+    server.on("connection", (socket: Socket) => sockets.add(socket));
+    const listen = (port: number) => new Promise<number>((ok, fail) => server.once("error", fail).listen(port, "127.0.0.1", () => ok(port)));
+    let port: number | undefined;
+    for (let candidate = 47420; candidate <= 47429 && port === undefined; candidate++) port = await listen(candidate).catch(() => undefined);
+    if (port === undefined) throw new Error("no free port in 47420-47429");
+    const close = () => {
+      for (const socket of sockets) socket.destroy();
+      return new Promise<void>((ok) => server.close(() => ok()));
+    };
+    return { port, asked, close };
+  };
+
+  /** An empty database: every query in the batch answers one row whose jsonb (type 3802) `rows` and `sessions` are []. */
+  const empty = (request: IncomingMessage, response: ServerResponse) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      const { queries } = JSON.parse(body) as { queries: unknown[] };
+      const result = { fields: ["rows", "sessions"].map((name) => ({ name, dataTypeID: 3802 })), rows: [["[]", "[]"]] };
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ results: queries.map(() => result) }));
+    });
+  };
+
+  // The preload sends the driver's queries to the URL's own host and port, so they reach the stand-in.
+  const backupTo = (out: string, port: number) =>
+    Bun.spawn({
+      cmd: [process.execPath, "--preload", "./tests/scripts/local-neon.ts", "scripts/backup.ts", "--out", out],
+      cwd: ROOT,
+      env: { PATH: process.env.PATH ?? "", BEND_BACKUP_DATABASE_URL: `postgres://bend:none@127.0.0.1:${port}/bend` },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+
+  test("a finished backup is at --out, readable by its owner only, with no .partial- file left", async () => {
+    const db = await localDatabase(empty);
+    const folder = mkdtempSync(join(dir, "done-"));
+    const out = join(folder, "b.json");
+    const code = await backupTo(out, db.port).exited;
+    await db.close();
+    expect(code).toBe(0);
+    expect(readdirSync(folder)).toEqual(["b.json"]);
+    expect(statSync(out).mode & 0o777).toBe(0o600);
+    const text = readFileSync(out, "utf8");
+    expect(parseBackup(text, TODAY)).toMatchObject({ ok: true, backup: { sessions: [] } });
+    expect(Object.keys(JSON.parse(text).tables).sort()).toEqual([...TABLES].sort());
+  });
+
+  test("killed mid-backup, it leaves no file at --out, only its .partial- file", async () => {
+    const db = await localDatabase(() => {});
+    const folder = mkdtempSync(join(dir, "killed-"));
+    const out = join(folder, "b.json");
+    const cli = backupTo(out, db.port);
+    try {
+      expect(await Promise.race([db.asked.then(() => "waiting on the database"), cli.exited.then((code) => `exited ${code}`)])).toBe("waiting on the database");
+    } finally {
+      cli.kill("SIGKILL");
+      await cli.exited;
+      await db.close();
+    }
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(folder)).toEqual([expect.stringMatching(/^b\.json\.partial-[0-9a-f]{8}$/)]);
+  });
+
+  test("when the database hangs up, it fails and leaves no file", async () => {
+    const db = await localDatabase((request) => request.socket.destroy());
+    const folder = mkdtempSync(join(dir, "failed-"));
+    const code = await backupTo(join(folder, "b.json"), db.port).exited;
+    await db.close();
+    expect(code).not.toBe(0);
+    expect(readdirSync(folder)).toEqual([]);
   });
 });

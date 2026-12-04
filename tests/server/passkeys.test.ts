@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { expiresIn, SESSION_SECONDS, sign } from "../../server/cookies.ts";
 import { softAuthenticator } from "./authenticator.ts";
-import { HERE, login, provisioned, register, revoke } from "./harness.ts";
+import { ENV, HERE, login, provisioned, register, revoke } from "./harness.ts";
 
 const SESSION = "__Host-bend_session";
 const CHALLENGE = "__Host-bend_challenge";
+
+/** The cookie with one bit of its signature flipped. Editing the base64url text instead can leave the bytes as they were. */
+const tamper = (cookie: string): string => {
+  const [body, signature] = cookie.split(".");
+  const bytes = Buffer.from(signature!, "base64url");
+  bytes[0]! ^= 1;
+  return `${body}.${bytes.toString("base64url")}`;
+};
 
 const counterEvents = async (pg: Awaited<ReturnType<typeof provisioned>>["pg"], credentialId: string) =>
   (await pg.query<{ counter: string }>("select counter::text from passkey_counter_events where credential_id = $1 order by at, counter", [credentialId])).rows.map((r) =>
@@ -148,6 +157,40 @@ describe("login", () => {
     expect(await counterEvents(pg, key.id)).toEqual([0]);
   });
 
+  test("a login challenge signs in once, even for a passkey that always reports 0", async () => {
+    const { pg, browser } = await provisioned();
+    const key = softAuthenticator();
+    await register(browser(), key);
+    const tab = browser();
+    const options = await tab.post("/api/auth/login/options");
+    const challenge = tab.jar.get(CHALLENGE)!;
+    const response = key.login(options.body, HERE, 0);
+    expect((await tab.post("/api/auth/login/verify", response)).status).toBe(200);
+    // Whoever captured that request sends it again, challenge cookie and all.
+    const replay = browser();
+    replay.jar.set(CHALLENGE, challenge);
+    const replayed = await replay.post("/api/auth/login/verify", response);
+    expect(replayed).toMatchObject({ status: 401, body: { error: "this sign-in was already used; start again" } });
+    expect(replayed.cookies.some((c) => c.startsWith(`${SESSION}=`))).toBe(false);
+    expect(replay.jar.has(SESSION)).toBe(false);
+    expect((await login(browser(), key, HERE, 0)).status).toBe(200);
+    expect(await counterEvents(pg, key.id)).toEqual([0]);
+  });
+
+  test("two verifies of one challenge at once sign in once and record the counter rise once", async () => {
+    const { pg, browser } = await provisioned();
+    const key = softAuthenticator();
+    await register(browser(), key);
+    const tab = browser();
+    const options = await tab.post("/api/auth/login/options");
+    const twin = browser();
+    twin.jar.set(CHALLENGE, tab.jar.get(CHALLENGE)!);
+    const response = key.login(options.body, HERE);
+    const replies = await Promise.all([tab, twin].map((t) => t.post("/api/auth/login/verify", response)));
+    expect(replies.map((r) => r.status).sort()).toEqual([200, 401]);
+    expect(await counterEvents(pg, key.id)).toEqual([0, 1]);
+  });
+
   test("a counter that goes backwards is rejected", async () => {
     const { pg, browser } = await provisioned();
     const key = softAuthenticator();
@@ -197,11 +240,24 @@ describe("cookies", () => {
 
   test("a tampered session cookie is rejected", async () => {
     const { tab } = await signedIn();
-    const [body, signature] = tab.jar.get(SESSION)!.split(".");
+    const cookie = tab.jar.get(SESSION)!;
+    const [, signature] = cookie.split(".");
     const forged = Buffer.from(JSON.stringify({ purpose: "session", credentialId: "someone-else", exp: 9_999_999_999 })).toString("base64url");
     tab.jar.set(SESSION, `${forged}.${signature}`);
     expect((await tab.get("/api/me")).status).toBe(401);
-    tab.jar.set(SESSION, `${body}.${signature!.slice(0, -2)}AA`);
+    tab.jar.set(SESSION, tamper(cookie));
+    expect((await tab.get("/api/me")).status).toBe(401);
+  });
+
+  // About one signature in 1024 ends in "AA"; tampering must change it all the same.
+  test("a tampered session cookie is rejected when its signature ends in AA", async () => {
+    const { tab, key, clock } = await signedIn();
+    let exp = expiresIn(clock.now, SESSION_SECONDS);
+    while (!sign(ENV.BEND_SESSION_SECRET, { purpose: "session", credentialId: key.id, exp }).endsWith("AA")) exp -= 1;
+    const cookie = sign(ENV.BEND_SESSION_SECRET, { purpose: "session", credentialId: key.id, exp });
+    tab.jar.set(SESSION, cookie);
+    expect((await tab.get("/api/me")).status).toBe(200);
+    tab.jar.set(SESSION, tamper(cookie));
     expect((await tab.get("/api/me")).status).toBe(401);
   });
 

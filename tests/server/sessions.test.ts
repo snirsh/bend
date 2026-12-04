@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import { parseBackup, sessionKey, toBackup } from "../../src/app/backup.ts";
 import { calendarDate } from "../../src/engine/dates.ts";
@@ -155,6 +156,15 @@ describe("POST /api/sessions", () => {
     expect(parseBackup(text, calendarDate("2026-12-05")).ok).toBe(true);
     expect(await tab.post("/api/sessions", text)).toMatchObject({ status: 400, body: { error: `session 2 (${day(323)}), ${error}` } });
     expect(await stored(pg)).toEqual([]);
+  });
+
+  test("a session with a 12000-character exercise id syncs, and syncs once", async () => {
+    const { tab, pg } = await signedIn();
+    // Random, so the database cannot compress it below what one index entry may hold.
+    const long = session(day(323), "C", [ex(exerciseId(randomBytes(9000).toString("base64url")), same(1, 100, 6, 3))]);
+    expect(await tab.post("/api/sessions", file([long]))).toMatchObject({ status: 200, body: { inserted: 1, duplicates: 0 } });
+    expect(await tab.post("/api/sessions", file([long]))).toMatchObject({ status: 200, body: { inserted: 0, duplicates: 1 } });
+    expect((await stored(pg)).map((r) => r.logged)).toEqual([long]);
   });
 
   test("reps of 2^31 - 1 still store", async () => {

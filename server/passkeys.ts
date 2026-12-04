@@ -41,6 +41,22 @@ const STORED_CREDENTIAL = `
   where c.credential_id = $1 and ${ACTIVE}
   group by c.credential_id`;
 
+/**
+ * Marks the login challenge used and records a counter rise ($4) in one statement. The primary key on the
+ * challenge lets only one of two requests carrying it through, however close together they arrive.
+ */
+const USE_CHALLENGE = `
+  with used as (
+    insert into passkey_challenge_uses (challenge, credential_id) values ($1, $2)
+    on conflict do nothing
+    returning credential_id
+  ),
+  counter as (
+    insert into passkey_counter_events (credential_id, counter)
+    select credential_id, $3 from used where $4
+  )
+  select count(*)::int as used from used`;
+
 export const isActive = async (db: Db, credentialId: string): Promise<boolean> =>
   (await db.query(`select 1 from passkey_credentials c where c.credential_id = $1 and ${ACTIVE}`, [credentialId])).length > 0;
 
@@ -158,8 +174,9 @@ export const loginVerify = async (ctx: Ctx): Promise<Reply> => {
   } catch (error) {
     return { status: 401, body: { error: reason(error) } };
   }
-  // Many passkeys always report 0, so only a rise is worth a row.
-  if (newCounter > counter) await ctx.db.query("insert into passkey_counter_events (credential_id, counter) values ($1, $2)", [response.id, newCounter]);
+  // Many passkeys always report 0, so only a rise is worth a row, and the counter check never stops their replays.
+  const [use] = await ctx.db.query(USE_CHALLENGE, [challenge.challenge, response.id, newCounter, newCounter > counter]);
+  if (use?.used !== 1) return { status: 401, body: { error: "this sign-in was already used; start again" } };
   return signedIn(ctx, response.id);
 };
 

@@ -36,9 +36,10 @@ create table plan_revisions (
 
 -- Sessions come from the app (source 'app', 'sync', or 'import' of a BackupV1 file) or from the
 -- spreadsheet history (source 'import_xlsx').
--- App sessions: client_key is sessionKey() from src/app/backup.ts, so sync and import are idempotent with
--- INSERT ... ON CONFLICT (client_key) DO NOTHING. letter is required and label repeats it. A BackupV1
--- session fits as-is: revision_id, started_at and finished_at stay null.
+-- App sessions: client_key is sessionKey() from src/app/backup.ts. It has no index of its own: it repeats every
+-- exercise id, so it can outgrow what one B-tree entry holds. The trigger below sets client_key_sha256 from it,
+-- and sync and import are idempotent with INSERT ... ON CONFLICT (client_key_sha256) DO NOTHING. letter is
+-- required and label repeats it. A BackupV1 session fits as-is: revision_id, started_at and finished_at stay null.
 -- Spreadsheet sessions: client_key is null, because sessionKey() needs a letter and RIR the sheet does not
 -- have. source_ref holds the sheet's session id and dedupes with ON CONFLICT (source, source_ref) DO NOTHING.
 -- label keeps the sheet's workout label (A, B, C or another, such as a one-off intro workout); letter is
@@ -48,7 +49,8 @@ create table plan_revisions (
 create table sessions (
   id uuid primary key default gen_random_uuid(),
   seq bigint not null generated always as identity,
-  client_key text unique check (client_key <> ''),
+  client_key text check (client_key <> ''),
+  client_key_sha256 bytea unique,
   source_ref text check (source_ref <> ''),
   date date not null,
   label text not null check (label <> ''),
@@ -139,7 +141,8 @@ create table profile_facts (
 );
 
 -- Passkeys. A credential is active until a revocation row names it. Its sign counter is the largest
--- counter event. Challenges and login sessions are signed cookies, so they need no table.
+-- counter event. Challenges and login sessions are signed cookies; a login challenge that signed in is
+-- recorded in passkey_challenge_uses, so it signs in once.
 create table passkey_credentials (
   credential_id text primary key check (credential_id <> ''), -- base64url
   public_key bytea not null,
@@ -158,6 +161,12 @@ create table passkey_revocations (
   id uuid primary key default gen_random_uuid(),
   credential_id text not null references passkey_credentials (credential_id),
   reason text not null check (reason <> ''),
+  at timestamptz not null default now()
+);
+
+create table passkey_challenge_uses (
+  challenge text primary key check (challenge <> ''),
+  credential_id text not null references passkey_credentials (credential_id),
   at timestamptz not null default now()
 );
 
@@ -185,7 +194,7 @@ begin
     tg_op,
     tg_table_name,
     -- The trainer may read audit_log but not passkey_*, so passkey rows are logged without their columns or
-    -- credential id. passkey_credentials has no id column, so its row_id is empty.
+    -- credential id. passkey_credentials and passkey_challenge_uses have no id column, so their row_id is empty.
     case when tg_table_name like 'passkey\_%' then coalesce(r ->> 'id', '') else r ->> 'id' end,
     case when tg_table_name like 'passkey\_%' then '{}'::jsonb else r end
   );
@@ -193,16 +202,31 @@ begin
 end
 $$;
 
--- A session's sets arrive with it, in the same transaction (sessions.created_at is that transaction's now()),
--- so later inserts cannot change a stored session or make an app session differ from its client_key.
+-- Overwrites whatever the insert gave, so the hash always matches the key. sha256() and convert_to() are not
+-- immutable enough for a generated column.
+create function bend_client_key_sha256() returns trigger
+language plpgsql set search_path = pg_catalog, public as $$
+begin
+  new.client_key_sha256 := case when new.client_key is null then null else sha256(convert_to(new.client_key, 'UTF8')) end;
+  return new;
+end
+$$;
+
+create trigger sessions_client_key_sha256 before insert on sessions
+  for each row execute function bend_client_key_sha256();
+
+-- A session's sets arrive with it, in the same transaction, so later inserts cannot change a stored session or
+-- make an app session differ from its client_key. The session row's xmin is the id of the transaction that
+-- inserted it; created_at would not do, as the writer may set it. A savepoint inserts under an id of its own, so
+-- a session and its sets go in one transaction with no savepoint between them.
 -- An app session's sets also carry everything the engine needs.
 create function bend_sets_with_session() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 declare
   parent record;
 begin
-  select source, created_at into parent from public.sessions where id = new.session_id;
-  if parent.created_at is distinct from now() then
+  select source, xmin into parent from public.sessions where id = new.session_id;
+  if parent.xmin is distinct from pg_current_xact_id()::xid then
     raise exception 'session % is already stored; its sets must be inserted with it', new.session_id;
   end if;
   if parent.source <> 'import_xlsx'
@@ -230,7 +254,7 @@ begin
   foreach t in array array[
     'exercises', 'plan_revisions', 'sessions', 'session_sets', 'checkins', 'session_notes',
     'trainer_questions', 'trainer_answers', 'profile_facts', 'passkey_credentials',
-    'passkey_counter_events', 'passkey_revocations', 'audit_log'
+    'passkey_counter_events', 'passkey_revocations', 'passkey_challenge_uses', 'audit_log'
   ] loop
     execute format('create trigger %I before update or delete on %I for each row execute function bend_append_only()', t || '_append_only', t);
     execute format('create trigger %I before truncate on %I for each statement execute function bend_append_only()', t || '_no_truncate', t);

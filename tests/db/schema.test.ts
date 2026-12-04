@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { sessionKey } from "../../src/app/backup.ts";
 import type { Db, Row } from "../../server/db.ts";
@@ -24,6 +25,7 @@ const ROWS: Record<string, (n: number) => Row> = {
   passkey_credentials: (n) => ({ credential_id: `credential-${n}`, public_key: new Uint8Array([1, 2]) }),
   passkey_counter_events: (n) => ({ credential_id: CREDENTIAL, counter: n }),
   passkey_revocations: () => ({ credential_id: CREDENTIAL, reason: "Synthetic loss" }),
+  passkey_challenge_uses: (n) => ({ challenge: `challenge-${n}`, credential_id: CREDENTIAL }),
   audit_log: (n) => ({ actor: "test", action: "INSERT", table_name: "synthetic", row_id: `${n}`, payload: {} }),
 };
 
@@ -41,6 +43,7 @@ const GRANTS: Record<string, Record<Role, string>> = {
   passkey_credentials: { bend_app: "select insert", bend_trainer: "" },
   passkey_counter_events: { bend_app: "select insert", bend_trainer: "" },
   passkey_revocations: { bend_app: "select insert", bend_trainer: "" },
+  passkey_challenge_uses: { bend_app: "select insert", bend_trainer: "" },
   audit_log: { bend_app: "select", bend_trainer: "select" },
 };
 
@@ -100,7 +103,9 @@ const catalogTables = async (pg: PGlite): Promise<string[]> =>
 
 const rowCount = async (pg: PGlite, table: string): Promise<number> => (await pg.query<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0]!.n;
 
-const key = (table: string) => (table === "passkey_credentials" ? "credential_id" : "id");
+/** The primary key column, where it is not id. */
+const KEYS: Record<string, string> = { passkey_credentials: "credential_id", passkey_challenge_uses: "challenge" };
+const key = (table: string) => KEYS[table] ?? "id";
 const ATTEMPTS = {
   select: (db: Db, table: string) => db.query(`select count(*) from ${table}`),
   insert: insertValid,
@@ -137,9 +142,13 @@ describe("the migration", () => {
       [fn, type & 2 ? "before" : "after", type & 1 ? "row" : "statement", ...["insert", "delete", "update", "truncate"].filter((_, i) => type & (4 << i))].join(" ");
     const appendOnly = ["bend_append_only before row delete update", "bend_append_only before statement truncate"];
     const audited = [...appendOnly, "bend_audit_insert after row insert"];
+    const own: Record<string, readonly string[]> = {
+      sessions: ["bend_client_key_sha256 before row insert"],
+      session_sets: ["bend_sets_with_session before row insert"],
+    };
     for (const table of await catalogTables(pg)) {
       const found = rows.filter((r) => r.table === table).map((r) => label(r.fn, r.type));
-      const expected = table === "audit_log" ? appendOnly : table === "session_sets" ? [...audited, "bend_sets_with_session before row insert"] : audited;
+      const expected = table === "audit_log" ? appendOnly : [...audited, ...(own[table] ?? [])];
       expect({ table, triggers: found.sort() }).toEqual({ table, triggers: expected.sort() });
     }
   });
@@ -209,9 +218,11 @@ describe("audit_log", () => {
     await insert(db, "passkey_credentials", { ...ROWS.passkey_credentials!(0), credential_id: CREDENTIAL });
     const [event] = await insert(db, "passkey_counter_events", ROWS.passkey_counter_events!(7), "returning id::text");
     const [revocation] = await insert(db, "passkey_revocations", ROWS.passkey_revocations!(0), "returning id::text");
+    await insert(db, "passkey_challenge_uses", ROWS.passkey_challenge_uses!(0));
     const { rows } = await fresh.query<Row>("select actor, table_name, row_id, payload from audit_log order by table_name");
     await fresh.close();
     expect(rows).toEqual([
+      { actor: "bend_app", table_name: "passkey_challenge_uses", row_id: "", payload: {} },
       { actor: "bend_app", table_name: "passkey_counter_events", row_id: event!.id, payload: {} },
       { actor: "bend_app", table_name: "passkey_credentials", row_id: "", payload: {} },
       { actor: "bend_app", table_name: "passkey_revocations", row_id: revocation!.id, payload: {} },
@@ -292,24 +303,34 @@ describe("CHECK constraints", () => {
 
 describe("a session's sets go in with it", () => {
   const set = (fields: Row = {}) => ({ ...ROWS.session_sets!(0), ...fields });
+  const inOneTransaction = (work: (db: Pick<Db, "query">) => Promise<unknown>) =>
+    pg.transaction((tx) => work({ query: async (text, params = []) => (await tx.query<Row>(text, [...params])).rows }));
 
-  test.each(["bend_app", "owner"] as const)("a set for a session stored earlier fails, as %s", async (who) => {
+  test.each(["bend_app", "owner"] as const)("a set for a session stored by an earlier transaction fails, as %s", async (who) => {
     const db = who === "owner" ? owner(pg) : pgliteDb(pg, who);
     const [session] = await insert(db, "sessions", appSession(), "returning id");
-    // PGlite's clock ticks in milliseconds; let it move past the session's transaction, as any later sync would.
-    await Bun.sleep(5);
     expect(await outcome(insert(db, "session_sets", set({ session_id: session!.id })))).toBe("P0001");
   });
 
-  test("a set may follow its session in a later statement of the same transaction", async () => {
-    const work = pg.transaction(async (tx) => {
-      const db = { query: async (text: string, params: readonly unknown[] = []) => (await tx.query<Row>(text, [...params])).rows };
-      const [session] = await insert(db, "sessions", appSession(), "returning id");
-      // The clock moves on, but now() stays at the transaction's start.
-      await tx.query("select pg_sleep(0.005)");
+  // created_at is the writer's to set, so it cannot be what ties a set to its session's transaction.
+  test("a set may follow its session in a later statement of the same transaction, whatever created_at the session gave", async () => {
+    const work = inOneTransaction(async (db) => {
+      await db.query("set local role bend_app");
+      const [session] = await insert(db, "sessions", appSession({ created_at: "2026-01-04T00:00:00Z" }), "returning id");
       await insert(db, "session_sets", set({ session_id: session!.id }));
     });
     expect(await outcome(work)).toBe("ok");
+  });
+
+  // A savepoint inserts under a transaction id of its own, so its session no longer counts as this transaction's.
+  test("a set after a savepoint that inserted its session fails", async () => {
+    const work = inOneTransaction(async (db) => {
+      await db.query("savepoint session");
+      const [session] = await insert(db, "sessions", appSession(), "returning id");
+      await db.query("release savepoint session");
+      await insert(db, "session_sets", set({ session_id: session!.id }));
+    });
+    expect(await outcome(work)).toBe("P0001");
   });
 
   test.each([
@@ -339,8 +360,23 @@ describe("idempotent inserts", () => {
     return [first.length, second.length];
   };
 
-  test("ON CONFLICT (client_key) DO NOTHING inserts an app session once", async () => {
-    expect(await twice(ROWS.sessions!(++counter), "(client_key)")).toEqual([1, 0]);
+  test("ON CONFLICT (client_key_sha256) DO NOTHING inserts an app session once", async () => {
+    expect(await twice(ROWS.sessions!(++counter), "(client_key_sha256)")).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["an app session", () => appSession({ client_key: `key-é-${++counter}` })],
+    ["a spreadsheet session", () => sheetSession()],
+  ])("%s gets the SHA-256 of its UTF-8 client_key, whatever client_key_sha256 the insert gave", async (_, row) => {
+    const given = row();
+    const [stored] = await insert(
+      pgliteDb(pg, "bend_app"),
+      "sessions",
+      { ...given, client_key_sha256: Buffer.alloc(32, 7) },
+      "returning encode(client_key_sha256, 'hex') as hash",
+    );
+    const key = given.client_key as string | null;
+    expect(stored!.hash).toBe(key === null ? null : createHash("sha256").update(key, "utf8").digest("hex"));
   });
 
   test("ON CONFLICT (source, source_ref) DO NOTHING inserts a spreadsheet session once", async () => {

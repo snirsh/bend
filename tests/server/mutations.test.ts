@@ -37,8 +37,8 @@ test.each([
   "ALTER TABLE sessions DISABLE TRIGGER ALL",
   "alter role bend_app superuser",
   "MERGE INTO sessions USING incoming ON sessions.client_key = incoming.client_key",
-  "INSERT INTO sessions (client_key) VALUES ($1) ON CONFLICT (client_key) DO UPDATE SET letter = excluded.letter",
-  "insert into sessions (client_key) values ($1)\n  on conflict on constraint sessions_client_key_key\n  do update set letter = $2",
+  "INSERT INTO sessions (client_key) VALUES ($1) ON CONFLICT (client_key_sha256) DO UPDATE SET letter = excluded.letter",
+  "insert into sessions (client_key) values ($1)\n  on conflict on constraint sessions_client_key_sha256_key\n  do update set letter = $2",
 ])("the scanner flags %p", (sql) => {
   expect(sql).toMatch(MUTATION);
 });
@@ -47,7 +47,7 @@ test.each([
   "updates the cache",
   "// Import never replaces: it appends every incoming session",
   "const { merged, added } = mergeHistory(existing, incoming);",
-  "INSERT INTO sessions (client_key) VALUES ($1) ON CONFLICT (client_key) DO NOTHING",
+  "INSERT INTO sessions (client_key) VALUES ($1) ON CONFLICT (client_key_sha256) DO NOTHING",
   "insert into sessions (source, source_ref) values ($1, $2) on conflict (source, source_ref) do nothing; update(state);",
   "select id from sessions for update",
   "tx.objectStore(STATE).delete(IN_PROGRESS)",

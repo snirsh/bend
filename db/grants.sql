@@ -43,10 +43,10 @@ revoke all on all tables in schema public from bend_app, bend_trainer;
 
 grant usage on schema public to bend_app, bend_trainer;
 
--- The app: reads everything, writes what the lifter logs and its own passkeys.
+-- The app: reads everything, writes what the lifter logs, its own passkeys and the login challenges they used.
 grant select on all tables in schema public to bend_app;
 grant insert on sessions, session_sets, checkins, trainer_answers,
-  passkey_credentials, passkey_counter_events, passkey_revocations to bend_app;
+  passkey_credentials, passkey_counter_events, passkey_revocations, passkey_challenge_uses to bend_app;
 
 -- The trainer bot: reads everything but passkeys, writes plans, notes, questions, facts and the catalog.
 grant select on exercises, plan_revisions, sessions, session_sets, checkins, session_notes,
