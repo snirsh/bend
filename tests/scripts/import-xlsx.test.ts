@@ -821,6 +821,17 @@ describe("a dry run", () => {
     expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
   });
 
+  test("a relationship target written with a character reference still names its part", async () => {
+    const files = unzipSync(readFileSync(book));
+    const rels = strFromU8(files["xl/_rels/workbook.xml.rels"]!);
+    const encoded = rels.replace('Target="sharedStrings.xml"', 'Target="shared&#83;trings.xml"');
+    expect(encoded).not.toBe(rels);
+    files["xl/_rels/workbook.xml.rels"] = strToU8(encoded);
+    const marked = join(dir, "encoded-target.xlsx");
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
   test("a formula error in Done sets blocks, rather than reading as a count of 0", async () => {
     const files = unzipSync(readFileSync(book));
     const sessionsXml = strFromU8(files["xl/worksheets/sheet1.xml"]!);

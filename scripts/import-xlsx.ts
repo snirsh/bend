@@ -390,7 +390,9 @@ type Target = { readonly id: string | undefined; readonly type: string; readonly
 /** Each part the workbook's relationships name: its id, its type (the end of the Type URI) and its archive path. */
 const workbookTargets = (relsXml: string): Target[] =>
   [...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].flatMap(([tag]) => {
-    const target = attribute(tag, "Target");
+    // Attribute values may hold character references (shared&#83;trings.xml); the archive names the decoded path.
+    const raw = attribute(tag, "Target");
+    const target = raw === undefined ? undefined : decodeXml(raw);
     const path = target === undefined ? null : target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
     return path === null ? [] : [{ id: attribute(tag, "Id"), type: (attribute(tag, "Type") ?? "").split("/").at(-1)!, path }];
   });
