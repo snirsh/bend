@@ -40,7 +40,8 @@ const PENDING_PROPOSALS: Query = {
 
 /** A plan-approval question carries its proposal, which may no longer be pending, so Snir sees what he answers. */
 const QUESTION = `json_build_object('id', q.id, 'kind', case when q.proposal_id is null then 'question' else 'plan-approval' end,
-  'proposalId', q.proposal_id, 'proposal', (select ${revision("p")} from plan_revisions p where p.id = q.proposal_id), 'body', q.body, 'options', q.options, 'context', q.context, 'createdAt', ${iso("q.created_at")},
+  'proposalId', q.proposal_id, 'proposal', (select ${revision("p")} from plan_revisions p where p.id = q.proposal_id),
+  'body', q.body, 'options', q.options, 'context', q.context, 'createdAt', ${iso("q.created_at")},
   'answers', coalesce((
     select json_agg(json_build_object('id', a.id, 'body', a.body, 'createdAt', ${iso("a.created_at")}) order by a.created_at, a.id)
     from trainer_answers a where a.question_id = q.id

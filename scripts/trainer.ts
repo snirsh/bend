@@ -36,7 +36,10 @@ const RETURNING = `returning id::text as id, ${iso("created_at")} as "createdAt"
 /** jsonb columns get their value as JSON text: both drivers would send a JS array as a Postgres array. */
 const JSONB = new Set(["plan", "options", "value"]);
 
-/** Refuses JSON that jsonb would not store as given: JSON.stringify writes Infinity as null, and jsonb refuses U+0000 and lone surrogates. */
+/**
+ * Refuses JSON that jsonb would not store as given: JSON.stringify writes Infinity as null, and jsonb refuses U+0000
+ * and lone surrogates.
+ */
 const storable = (v: unknown, path: string): void => {
   if (typeof v === "number" && !Number.isFinite(v)) bad(path, `must be a finite number, got ${v}`);
   if (typeof v === "string" && unstorableText(v)) bad(path, "has a character the database cannot store");
