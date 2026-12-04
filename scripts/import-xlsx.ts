@@ -9,7 +9,7 @@ import { readSheet, SheetNotFoundError, type CellValue } from "read-excel-file/n
 import { neonDb, type Db } from "../server/db.ts";
 import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
 import { TABLES } from "./backup.ts";
-import { insideRepo, newFilePath } from "./repo-path.ts";
+import { insideRepo, newFilePath, UNCHECKED } from "./repo-path.ts";
 
 /**
  * A done dumbbell set may have been logged per hand (half the combined weight) when its weight is at most this share
@@ -68,7 +68,7 @@ export type Problem =
   | "sheet missing"
   | "header row missing"
   | "header label repeated"
-  | "has no done sets in Sets"
+  | "more than the done rows in Sets"
   | "empty"
   | "not a date"
   | "not a uuid"
@@ -220,9 +220,12 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
   const sessionLines = linesOf(workbook, "Sessions", errors);
   const sheetErrors = errors.length;
   const setLines = linesOf(workbook, "Sets", errors);
-  // Only a Sets sheet that was read can show that a session has no done sets.
-  const doneRefs =
-    errors.length === sheetErrors ? new Set(setLines.filter((line) => DONE.get(text(line.cells.done).toLowerCase())).map((line) => refOf(line.cells.ref))) : null;
+  // How many done rows each Session ID has in Sets. Only a Sets sheet that was read can show that rows are missing.
+  const doneRows = errors.length === sheetErrors ? new Map<string, number>() : null;
+  for (const line of doneRows ? setLines : []) {
+    const ref = refOf(line.cells.ref);
+    if (DONE.get(text(line.cells.done).toLowerCase())) doneRows!.set(ref, (doneRows!.get(ref) ?? 0) + 1);
+  }
 
   const refs = new Set<string>(); // every Session ID in Sessions, including rows with errors
   const heads = new Map<string, Head>();
@@ -239,8 +242,9 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     if (date === null) report("date", "not a date");
     const label = text(cells.workout);
     if (!label) report("workout", "empty");
-    // A stored session is sealed, so its sets can never be added later.
-    if (doneRefs && Number(text(cells.doneSets)) > 0 && !doneRefs.has(ref)) report("doneSets", "has no done sets in Sets");
+    // A stored session is sealed, so a done set missing from Sets could never be added later. More done rows than
+    // Done sets says, and Total reps, are only cross-checked (derived_total_mismatch).
+    if (doneRows && Number(text(cells.doneSets)) > (doneRows.get(ref) ?? 0)) report("doneSets", "more than the done rows in Sets");
     const recovery = cells.recovery === null ? null : str(cells.recovery);
     const note = cells.notes === null ? null : str(cells.notes);
     for (const [key, value] of [
@@ -350,7 +354,16 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
         throw error;
       },
     );
-  return { workbook: Object.fromEntries((await Promise.all((Object.keys(COLUMNS) as SheetName[]).map(read))).flat()) };
+  // A date typed as text with no zone (t="d", "2026-01-05T00:30:00") is read in the machine's zone, so the read runs in
+  // UTC: the same file gives the same dates on every machine. Serial dates are UTC already.
+  const zone = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    return { workbook: Object.fromEntries((await Promise.all((Object.keys(COLUMNS) as SheetName[]).map(read))).flat()) };
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -545,12 +558,16 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   // No message names a path: a spreadsheet, report or backup is often named after a person and a date.
   const input = await realpath(file).catch(() => null);
   if (input === null) return refuse("Cannot find the input file.");
-  if (await insideRepo(input)) return refuse("Refusing to read the input file: it is inside the repository. Keep the spreadsheet outside it.");
+  const inputInside = await insideRepo(input);
+  if (inputInside === null) return refuse(`Refusing to read the input file: ${UNCHECKED}`);
+  if (inputInside) return refuse("Refusing to read the input file: it is inside the repository. Keep the spreadsheet outside it.");
   let report: string | null = null;
   if (parsed.report !== null) {
     report = await newFilePath(parsed.report);
     if (report === null) return refuse("The folder for the report does not exist.");
-    if (await insideRepo(report)) return refuse("Refusing to write the report: it is inside the repository. Write reports outside it.");
+    const reportInside = await insideRepo(report);
+    if (reportInside === null) return refuse(`Refusing to write the report: ${UNCHECKED}`);
+    if (reportInside) return refuse("Refusing to write the report: it is inside the repository. Write reports outside it.");
     if (await lstat(report).catch(() => null)) return refuse("Refusing to overwrite the report: it already exists.");
   }
   let map: ExerciseMap = new Map();
@@ -620,8 +637,10 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
       else skipped++;
     } catch (error) {
       // Only Postgres gives a SQLSTATE, and then the statement, so the whole session, was rolled back. Without one the
-      // reply may have been lost after the commit.
-      const refused = postgresCode(error) !== null;
+      // reply may have been lost after the commit. Class 08 (connection exception) and 40003 (statement completion
+      // unknown) say outright that the outcome is unknown.
+      const code = postgresCode(error);
+      const refused = code !== null && !code.startsWith("08") && code !== "40003";
       failed = refused
         ? `Stopped at Sessions row ${session.row}: the database refused it (${sqlState(error)}). Nothing from that session was stored. Rerun to continue.`
         : `Stopped at Sessions row ${session.row}: no answer from the database (${sqlState(error)}), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.`;

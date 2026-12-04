@@ -47,7 +47,27 @@ test("the roots include every linked worktree git lists, even one whose folder n
     git("-C", main, "worktree", "add", "-q", "--detach", linked);
     const roots = await repoRoots(main);
     expect(roots).toEqual(expect.arrayContaining([main, linked]));
-    expect(insideAny(join(linked, "report.json"), roots)).toBe(true);
+    expect(insideAny(join(linked, "report.json"), roots ?? [])).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("without git, no path can be shown to be outside the repository, so every one is refused", () => {
+  const script = [
+    `import { insideRepo, outsideRepo } from ${JSON.stringify(join(ROOT, "scripts", "repo-path.ts"))};`,
+    `console.log(JSON.stringify([await insideRepo(${JSON.stringify(tmpdir())}), await outsideRepo(${JSON.stringify(join(tmpdir(), "backup.json"))}, "backups")]));`,
+  ].join("\n");
+  const child = Bun.spawnSync({ cmd: [process.execPath, "-e", script], env: { PATH: "/nonexistent" } });
+  const [inside, outside] = JSON.parse(child.stdout.toString());
+  expect(inside).toBeNull();
+  expect(outside).toEqual({ refused: expect.stringContaining("git could not list this repository's worktrees") });
+});
+
+test("a folder git does not know as a checkout has no roots to compare against", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bend-not-a-repo-"));
+  try {
+    expect(await repoRoots(dir)).toBeNull();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

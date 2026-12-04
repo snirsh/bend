@@ -350,8 +350,8 @@ describe("planImport", () => {
       [["Sessions", 3, "Session ID", "duplicate"]],
     ],
     ["a set whose Session ID is its session's in capitals", (_, x) => (x[1]![8] = R.toUpperCase()), []],
-    ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "has no done sets in Sets"]]],
-    ["Done sets typed as text above 0 and no rows in Sets", (s, x) => ((s[1]![3] = "2"), x.splice(1)), [["Sessions", 2, "Done sets", "has no done sets in Sets"]]],
+    ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "more than the done rows in Sets"]]],
+    ["Done sets typed as text above 0 and no rows in Sets", (s, x) => ((s[1]![3] = "2"), x.splice(1)), [["Sessions", 2, "Done sets", "more than the done rows in Sets"]]],
     [
       "a repeated Sets header label, without also blaming every session for having no sets",
       (s, x) => ((s[1]![3] = 1), (x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)),
@@ -360,7 +360,7 @@ describe("planImport", () => {
     [
       "Done sets above 0 and only a not-done row in Sets",
       (s, x) => ((s[1]![3] = 1), (x[1]![5] = null), (x[1]![6] = null), (x[1]![7] = "No")),
-      [["Sessions", 2, "Done sets", "has no done sets in Sets"]],
+      [["Sessions", 2, "Done sets", "more than the done rows in Sets"]],
     ],
     ["Done sets 0 and no rows in Sets", (s, x) => ((s[1]![3] = 0), x.splice(1)), []],
     ["blank Done sets and no rows in Sets", (_, x) => x.splice(1), []],
@@ -415,7 +415,7 @@ describe("planImport", () => {
     expect(plan.sessions.map((s) => [s.ref, s.sets.length])).toEqual([[R, 1]]);
   });
 
-  test("Done sets is checked against the count of done sets, and Total reps against their reps alone", () => {
+  test("Done sets above the done rows blocks, below them is flagged, and Total reps counts done reps alone", () => {
     const sheets = (doneSets: number): Workbook => ({
       Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", doneSets, 10, null, null, R]],
       Sets: [
@@ -426,9 +426,15 @@ describe("planImport", () => {
       ],
     });
     const mismatches = (plan: Plan) => plan.flags.filter((f) => f.kind === "derived_total_mismatch");
-    expect(mismatches(planImport(sheets(2), new Map()))).toEqual([]);
-    expect(mismatches(planImport(sheets(3), new Map()))).toEqual([
-      { kind: "derived_total_mismatch", sheet: "Sessions", row: 2, ref: R, doneSets: 3, derivedDoneSets: 2, totalReps: 10, derivedTotalReps: 10 },
+    const matching = planImport(sheets(2), new Map());
+    expect([matching.errors, mismatches(matching)]).toEqual([[], []]);
+    // A done set missing from Sets would be missing for good once the session is sealed.
+    const short = planImport(sheets(3), new Map());
+    expect(short.errors.map((e) => [e.row, e.column, e.problem])).toEqual([[2, "Done sets", "more than the done rows in Sets"]]);
+    const over = planImport(sheets(1), new Map());
+    expect(over.errors).toEqual([]);
+    expect(mismatches(over)).toEqual([
+      { kind: "derived_total_mismatch", sheet: "Sessions", row: 2, ref: R, doneSets: 1, derivedDoneSets: 2, totalReps: 10, derivedTotalReps: 10 },
     ]);
   });
 
@@ -601,6 +607,29 @@ describe("a dry run", () => {
     const marked = join(dir, `date1904-${value}.xlsx`);
     writeFileSync(marked, zipSync(files));
     expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject(expected);
+  });
+
+  // A date typed as zone-less text (t="d") is read in the machine's zone unless the read runs in UTC. 00:30 on
+  // 5 January in Jerusalem is 4 January in UTC, which would put the session a day before its sets.
+  test("a date typed as text gives the same date in every time zone", async () => {
+    const files = unzipSync(readFileSync(book));
+    const sessionsXml = strFromU8(files["xl/worksheets/sheet1.xml"]!);
+    const typed = sessionsXml.replace(/<c r="(\w+)" s="\d+"><v>46027\.5<\/v><\/c>/, '<c r="$1" t="d"><v>2026-01-05T00:30:00</v></c>');
+    expect(typed).not.toBe(sessionsXml);
+    files["xl/worksheets/sheet1.xml"] = strToU8(typed);
+    const marked = join(dir, "typed-date.xlsx");
+    writeFileSync(marked, zipSync(files));
+    const zone = process.env.TZ;
+    try {
+      for (const tz of ["Asia/Jerusalem", "America/Los_Angeles", "UTC"]) {
+        process.env.TZ = tz;
+        expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+        expect(process.env.TZ).toBe(tz);
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 
   test("map names are trimmed like the sheet's, and two names that trim to one are refused", async () => {
@@ -923,6 +952,8 @@ test.each([
   ["with no code", new Error("Synthetic network failure")],
   ["with a socket error code", Object.assign(new Error("Synthetic network failure"), { code: "ECONNRESET" })],
   ["with a five-letter socket error code", Object.assign(new Error("Synthetic network failure"), { code: "EPIPE" })],
+  ["with SQLSTATE 08007, transaction resolution unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "08007" })],
+  ["with SQLSTATE 40003, statement completion unknown", Object.assign(new Error("Synthetic"), { severity: "ERROR", code: "40003" })],
 ])("a reply lost after the commit (%s) stops the run without saying the session was not stored, and a rerun skips it", async (_label, lost) => {
   const pg = await migratedPglite();
   const app = pgliteDb(pg, "bend_app");
@@ -938,8 +969,8 @@ test.each([
   const args = [book, "--apply", "--backup", goodBackup(), "--map", mapFile];
   const first = await run(args, { db: lossy });
   expect(first).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 2", "skipped (already present): 0"] });
-  expect(first.err.at(-1)).toBe(
-    "Stopped at Sessions row 9: no answer from the database (no SQLSTATE), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.",
+  expect(first.err.at(-1)).toMatch(
+    /^Stopped at Sessions row 9: no answer from the database \((?:no SQLSTATE|SQLSTATE \w{5})\), so whether that session was stored is unknown\. A rerun skips it if it was\. Rerun to continue\.$/,
   );
   expect(await counts(pg)).toEqual({ sessions: 3, sets: 11 });
 
