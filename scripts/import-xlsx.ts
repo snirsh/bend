@@ -249,7 +249,10 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     if (!label) report("workout", "empty");
     // A stored session is sealed, so a done set missing from Sets could never be added later. More done rows than
     // Done sets says, and Total reps, are only cross-checked (derived_total_mismatch).
-    if (doneRows && Number(text(cells.doneSets)) > (doneRows.get(ref) ?? 0)) report("doneSets", "more than the done rows in Sets");
+    // Done sets decides whether the session is complete, so a count that does not read as one ("2,0") blocks too.
+    const declared = blank(cells.doneSets) ? 0 : Number(text(cells.doneSets));
+    if (!Number.isInteger(declared) || declared < 0 || declared > MAX_INTEGER) report("doneSets", "not a whole number from 0 to 2147483647");
+    else if (doneRows && declared > (doneRows.get(ref) ?? 0)) report("doneSets", "more than the done rows in Sets");
     // Kept exactly as written, spaces and line breaks included. A cell with nothing but spaces is no note.
     const recovery = blank(cells.recovery) ? null : str(cells.recovery!);
     const note = blank(cells.notes) ? null : str(cells.notes!);
@@ -422,25 +425,31 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const catalogId = (value: unknown): value is string => typeof value === "string" && value !== "" && !unstorableText(value);
 
 /**
- * The keys of the top-level object in JSON `text`, repeats included. JSON.parse keeps only the last of a repeated key,
- * so a name mapped twice would silently lose its first entry.
+ * Whether any object in JSON `text` names a key twice. JSON.parse keeps only the last of a repeated key, so a name
+ * mapped twice, or an entry with two "dumbbell" fields, would silently lose the first. Names that match only once
+ * trimmed are parseMap's to refuse.
  */
-const topLevelKeys = (text: string): string[] => {
-  const keys: string[] = [];
+const repeatsKey = (text: string): boolean => {
+  const objects: (Set<string> | null)[] = []; // one entry per open { (a Set of its keys) or [ (null)
   const colon = /\s*:/y;
-  let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '"') {
       let end = i + 1;
       while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
       colon.lastIndex = end + 1;
-      if (depth === 1 && colon.test(text)) keys.push(JSON.parse(text.slice(i, end + 1)) as string);
+      const keys = objects.at(-1);
+      if (keys && colon.test(text)) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (keys.has(key)) return true;
+        keys.add(key);
+      }
       i = end;
-    } else if (c === "{" || c === "[") depth++;
-    else if (c === "}" || c === "]") depth--;
+    } else if (c === "{") objects.push(new Set());
+    else if (c === "[") objects.push(null);
+    else if (c === "}" || c === "]") objects.pop();
   }
-  return keys;
+  return false;
 };
 
 /**
@@ -652,8 +661,7 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
     const read = await readFile(parsed.map, "utf8")
       .then((text) => {
         const json: unknown = JSON.parse(text);
-        const names = topLevelKeys(text).map((name) => name.trim());
-        return new Set(names).size === names.length ? parseMap(json) : null;
+        return repeatsKey(text) ? null : parseMap(json);
       })
       .catch(() => null);
     if (read === null) return refuse('--map must be a JSON file that maps each exercise name to a catalog id or to { "id"?: string, "dumbbell"?: boolean }.');

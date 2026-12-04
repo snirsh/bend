@@ -390,6 +390,7 @@ describe("planImport", () => {
       (s, x) => ((s[1]![3] = 1), (x[1]![5] = null), (x[1]![6] = null), (x[1]![7] = "No")),
       [["Sessions", 2, "Done sets", "more than the done rows in Sets"]],
     ],
+    ["Done sets written with a decimal comma", (s) => (s[1]![3] = "2,0"), [["Sessions", 2, "Done sets", "not a whole number from 0 to 2147483647"]]],
     ["Done sets 0 and no rows in Sets", (s, x) => ((s[1]![3] = 0), x.splice(1)), []],
     ["blank Done sets and no rows in Sets", (_, x) => x.splice(1), []],
     ["a header label repeated", (_, x) => ((x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)), [["Sets", 1, "Weight (kg)", "header label repeated"]]],
@@ -728,6 +729,9 @@ describe("a dry run", () => {
     const nested = join(dir, "map-nested.json");
     writeFileSync(nested, `{"${CURL}": {"id": "synthetic-curl", "dumbbell": true}, "${PRESS}": {"id": "synthetic-press", "dumbbell": false}}`);
     expect(await run([book, "--offline", "--map", nested])).toMatchObject({ code: 0 });
+    const twoFields = join(dir, "map-two-fields.json");
+    writeFileSync(twoFields, `{"${CURL}": {"id": "synthetic-curl", "dumbbell": true, "dumbbell": false}, "${PRESS}": "synthetic-press"}`);
+    expect(await run([book, "--offline", "--map", twoFields])).toMatchObject({ code: 2, out: [] });
     const clash = join(dir, "map-clash.json");
     writeFileSync(clash, JSON.stringify({ [PRESS]: "synthetic-press", [` ${PRESS}`]: "synthetic-other" }));
     expect(await run([book, "--offline", "--map", clash])).toMatchObject({ code: 2, out: [] });
