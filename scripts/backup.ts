@@ -111,26 +111,36 @@ const main = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
   // backup; a killed run leaves only the .partial- file. wx: the name is this run's alone. 0600: personal data.
   const partial = `${target.path}.partial-${randomBytes(4).toString("hex")}`;
   const file = await open(partial, "wx", 0o600);
+  let result: Backup;
+  let placed: boolean;
   try {
-    const result = await backup(neonDb(url), new Date().toISOString());
+    result = await backup(neonDb(url), new Date().toISOString());
     await file.writeFile(`${JSON.stringify(result, null, 2)}\n`);
     await file.sync();
     // Unlike rename, link fails rather than replace a file that appeared at --out while the backup ran.
-    const placed = await link(partial, target.path).then(
+    placed = await link(partial, target.path).then(
       () => true,
       (e: NodeJS.ErrnoException) => {
         if (e.code === "EEXIST") return false;
         throw e;
       },
     );
-    if (!placed) return refuse(existing);
-    console.log(`Wrote ${result.sessions.length} app sessions and ${TABLES.length} tables to ${target.path}`);
-    return 0;
   } finally {
     await file.close();
     // Once linked, --out holds the backup and this is only a second name for it.
     await rm(partial, { force: true });
   }
+  if (!placed) return refuse(existing);
+  // The new name and the removed one live in the folder, not the file, so only syncing the folder keeps them
+  // through a crash.
+  const folder = await open(dirname(target.path), "r");
+  try {
+    await folder.sync();
+  } finally {
+    await folder.close();
+  }
+  console.log(`Wrote ${result.sessions.length} app sessions and ${TABLES.length} tables to ${target.path}`);
+  return 0;
 };
 
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2), process.env);

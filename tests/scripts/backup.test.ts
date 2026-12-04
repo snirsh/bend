@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -69,9 +69,6 @@ const seed = async (pg: PGlite): Promise<void> => {
     )
     insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, reps, rir)
     select id, 1, 'synthetic-press', 'Synthetic press', 1, 40, 10, 2 from s;
-
-    -- An app session the schema allows but the app's import would reject: one with no sets.
-    insert into sessions (client_key, date, label, letter, source) values ('no-sets', '2026-01-03', 'A', 'A', 'sync');
   `);
 };
 
@@ -113,11 +110,7 @@ describe("backup of a seeded database", () => {
   test("sessions the app cannot import stay in the table dump only", () => {
     const backedUp = new Set(result.sessions.map(sessionKey));
     const left = result.tables.sessions.filter((r) => !backedUp.has(String(r.client_key)));
-    expect(left.map((r) => `${r.source} ${r.label} ${r.client_key ?? r.source_ref}`).sort()).toEqual([
-      "import_xlsx A sheet-2",
-      "import_xlsx M sheet-1",
-      "sync A no-sets",
-    ]);
+    expect(left.map((r) => `${r.source} ${r.label} ${r.client_key ?? r.source_ref}`).sort()).toEqual(["import_xlsx A sheet-2", "import_xlsx M sheet-1"]);
   });
 });
 
@@ -198,13 +191,13 @@ describe("the CLI", () => {
     });
   };
 
-  // The preload sends the driver's queries to the URL's own host and port, so they reach the stand-in.
-  const backupTo = (out: string, port: number) =>
+  // The first preload sends the driver's queries to the URL's own host and port, so they reach the stand-in.
+  const backupTo = (out: string, port: number, preloads: readonly string[] = []) =>
     Bun.spawn({
-      cmd: [process.execPath, "--preload", "./tests/scripts/local-neon.ts", "scripts/backup.ts", "--out", out],
+      cmd: [process.execPath, ...["./tests/scripts/local-neon.ts", ...preloads].flatMap((p) => ["--preload", p]), "scripts/backup.ts", "--out", out],
       cwd: ROOT,
       env: { PATH: process.env.PATH ?? "", BEND_BACKUP_DATABASE_URL: `postgres://bend:none@127.0.0.1:${port}/bend` },
-      stdout: "ignore",
+      stdout: "pipe",
       stderr: "ignore",
     });
 
@@ -220,6 +213,22 @@ describe("the CLI", () => {
     const text = readFileSync(out, "utf8");
     expect(parseBackup(text, TODAY)).toMatchObject({ ok: true, backup: { sessions: [] } });
     expect(Object.keys(JSON.parse(text).tables).sort()).toEqual([...TABLES].sort());
+  });
+
+  // Linking and unlinking change the folder, not the file, so a crash after success could lose the name unless
+  // the folder itself is synced first.
+  test("it syncs the folder once the backup has its name and the .partial- file is gone, before it reports success", async () => {
+    const db = await localDatabase(empty);
+    const folder = mkdtempSync(join(dir, "synced-"));
+    const cli = backupTo(join(folder, "b.json"), db.port, ["./tests/scripts/log-syncs.ts"]);
+    const [code, stdout] = await Promise.all([cli.exited, new Response(cli.stdout).text()]);
+    await db.close();
+    expect(code).toBe(0);
+    expect(stdout.trimEnd().split("\n")).toEqual([
+      expect.stringMatching(/^synced a file while the folder held b\.json\.partial-[0-9a-f]{8}$/),
+      "synced a folder while the folder held b.json",
+      `Wrote 0 app sessions and ${TABLES.length} tables to ${realpathSync(folder)}/b.json`,
+    ]);
   });
 
   test("killed mid-backup, it leaves no file at --out, only its .partial- file", async () => {

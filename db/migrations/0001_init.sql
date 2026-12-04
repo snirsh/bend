@@ -240,6 +240,22 @@ $$;
 create trigger session_sets_with_session before insert on session_sets
   for each row execute function bend_sets_with_session();
 
+-- An app session needs a set: once stored, its client_key_sha256 turns away every later sync of that session,
+-- so one stored without sets could never get them. Checked at commit, so the sets may follow in later statements
+-- of the same transaction. Spreadsheet sessions may have none.
+create function bend_session_has_sets() returns trigger
+language plpgsql set search_path = pg_catalog, public as $$
+begin
+  if new.source <> 'import_xlsx' and not exists (select 1 from public.session_sets where session_id = new.id) then
+    raise exception 'app session % has no sets; insert them in the same transaction', new.id;
+  end if;
+  return null;
+end
+$$;
+
+create constraint trigger sessions_have_sets after insert on sessions
+  deferrable initially deferred for each row execute function bend_session_has_sets();
+
 create function bend_append_only() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 begin

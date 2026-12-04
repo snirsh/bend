@@ -15,7 +15,7 @@ const ROWS: Record<string, (n: number) => Row> = {
   exercises: (n) => ({ id: `synthetic-${n}`, name: "Synthetic press", equipment: "barbell", category: "compound" }),
   plan_revisions: () => ({ author: "trainer", status: "proposed", reason: "Synthetic change", plan: {} }),
   sessions: (n) => ({ client_key: `key-${n}`, date: "2026-01-04", label: "A", letter: "A", source: "app" }),
-  // A set goes in with a new session of its own (insertSet), so its keys never clash.
+  // A set goes in with a new session of its own (insertSession), so its keys never clash.
   session_sets: () => ({ exercise_order: 1, exercise_id: "synthetic-press", exercise_name: "Synthetic press", set_no: 1, weight: 60, reps: 8, rir: 2 }),
   checkins: () => ({ date: "2026-01-04", sleep_hours: 8, energy: 3, soreness: 2 }),
   session_notes: () => ({ author: "trainer", kind: "pre", body: "Synthetic note" }),
@@ -68,15 +68,23 @@ const sheetSession = (fields: Row = {}): Row =>
     ...fields,
   });
 
-/** A set and a new session for it in one statement, as the session_sets_with_session trigger requires. */
-const insertSet = (db: Db, set: Row, session: Row = appSession()) =>
+/**
+ * A session and one set in one statement, as the triggers require: a set goes in with its session, and an app
+ * session has a set by commit. Returns the session's `columns`, or no row when `conflict` skipped it.
+ */
+const insertSession = (db: Pick<Db, "query">, session: Row, { set = ROWS.session_sets!(0), conflict = "", columns = "id::text as id" } = {}) =>
   db.query(
-    `with s as (insert into sessions (${Object.keys(session).join(", ")}) values (${placeholders(session).join(", ")}) returning id)
-     insert into session_sets (session_id, ${Object.keys(set).join(", ")}) values ((select id from s), ${placeholders(set, Object.keys(session).length).join(", ")})`,
+    `with s as (insert into sessions (${Object.keys(session).join(", ")}) values (${placeholders(session).join(", ")}) ${conflict} returning *),
+     sets as (insert into session_sets (session_id, ${Object.keys(set).join(", ")}) select id, ${placeholders(set, Object.keys(session).length).join(", ")} from s)
+     select ${columns} from s`,
     [...Object.values(session), ...Object.values(set)],
   );
 
-const insertValid = (db: Db, table: string) => (table === "session_sets" ? insertSet(db, ROWS.session_sets!(0)) : insert(db, table, ROWS[table]!(++counter)));
+const insertValid = (db: Db, table: string) =>
+  table === "sessions" || table === "session_sets" ? insertSession(db, appSession()) : insert(db, table, ROWS[table]!(++counter));
+
+const inOneTransaction = (pg: PGlite, work: (db: Pick<Db, "query">) => Promise<unknown>) =>
+  pg.transaction((tx) => work({ query: async (text, params = []) => (await tx.query<Row>(text, [...params])).rows }));
 
 /** "ok", or the SQLSTATE the statement failed with. */
 const outcome = (work: Promise<unknown>): Promise<string> =>
@@ -143,7 +151,7 @@ describe("the migration", () => {
     const appendOnly = ["bend_append_only before row delete update", "bend_append_only before statement truncate"];
     const audited = [...appendOnly, "bend_audit_insert after row insert"];
     const own: Record<string, readonly string[]> = {
-      sessions: ["bend_client_key_sha256 before row insert"],
+      sessions: ["bend_client_key_sha256 before row insert", "bend_session_has_sets after row insert"],
       session_sets: ["bend_sets_with_session before row insert"],
     };
     for (const table of await catalogTables(pg)) {
@@ -202,8 +210,10 @@ describe("audit_log", () => {
   ] as const)("an insert by %s into %s is logged with the login role as actor", async (role, table, row, column) => {
     const fresh = await migratedPglite();
     await fresh.exec(`set session authorization ${role}`);
-    const [inserted] = await insert(pgliteDb(fresh), table, row, "returning id::text");
-    const { rows } = await fresh.query<Row>("select actor, action, table_name, row_id, payload from audit_log");
+    const db = pgliteDb(fresh);
+    // An app session goes in with a set, whose own audit row is not the one checked here.
+    const [inserted] = table === "sessions" ? await insertSession(db, row) : await insert(db, table, row, "returning id::text");
+    const { rows } = await fresh.query<Row>("select actor, action, table_name, row_id, payload from audit_log where table_name = $1", [table]);
     await fresh.close();
     expect(rows).toEqual([
       { actor: role, action: "INSERT", table_name: table, row_id: inserted!.id, payload: expect.objectContaining({ id: inserted!.id, [column]: (row as Row)[column] }) },
@@ -243,12 +253,12 @@ describe("CHECK constraints", () => {
   const set =
     (fields: Row, session = appSession()): Attempt =>
     (db) =>
-      insertSet(db, { ...ROWS.session_sets!(0), ...fields }, session);
+      insertSession(db, session, { set: { ...ROWS.session_sets!(0), ...fields } });
   const sheetSet = (fields: Row) => set(fields, sheetSession());
   const sessionRow =
     (fields: Row): Attempt =>
     (db) =>
-      insert(db, "sessions", appSession(fields));
+      insertSession(db, appSession(fields));
   const sheet =
     (fields: Row = {}): Attempt =>
     (db) =>
@@ -303,18 +313,16 @@ describe("CHECK constraints", () => {
 
 describe("a session's sets go in with it", () => {
   const set = (fields: Row = {}) => ({ ...ROWS.session_sets!(0), ...fields });
-  const inOneTransaction = (work: (db: Pick<Db, "query">) => Promise<unknown>) =>
-    pg.transaction((tx) => work({ query: async (text, params = []) => (await tx.query<Row>(text, [...params])).rows }));
 
   test.each(["bend_app", "owner"] as const)("a set for a session stored by an earlier transaction fails, as %s", async (who) => {
     const db = who === "owner" ? owner(pg) : pgliteDb(pg, who);
-    const [session] = await insert(db, "sessions", appSession(), "returning id");
-    expect(await outcome(insert(db, "session_sets", set({ session_id: session!.id })))).toBe("P0001");
+    const [session] = await insertSession(db, appSession());
+    expect(await outcome(insert(db, "session_sets", set({ session_id: session!.id, set_no: 2 })))).toBe("P0001");
   });
 
   // created_at is the writer's to set, so it cannot be what ties a set to its session's transaction.
   test("a set may follow its session in a later statement of the same transaction, whatever created_at the session gave", async () => {
-    const work = inOneTransaction(async (db) => {
+    const work = inOneTransaction(pg, async (db) => {
       await db.query("set local role bend_app");
       const [session] = await insert(db, "sessions", appSession({ created_at: "2026-01-04T00:00:00Z" }), "returning id");
       await insert(db, "session_sets", set({ session_id: session!.id }));
@@ -324,7 +332,7 @@ describe("a session's sets go in with it", () => {
 
   // A savepoint inserts under a transaction id of its own, so its session no longer counts as this transaction's.
   test("a set after a savepoint that inserted its session fails", async () => {
-    const work = inOneTransaction(async (db) => {
+    const work = inOneTransaction(pg, async (db) => {
       await db.query("savepoint session");
       const [session] = await insert(db, "sessions", appSession(), "returning id");
       await db.query("release savepoint session");
@@ -340,7 +348,7 @@ describe("a session's sets go in with it", () => {
     ["no rir", { rir: null }],
     ["not done", { done: false }],
   ])("an app set with %s fails, even with its session", async (_, fields) => {
-    expect(await outcome(insertSet(pgliteDb(pg, "bend_app"), set(fields)))).toBe("P0001");
+    expect(await outcome(insertSession(pgliteDb(pg, "bend_app"), appSession(), { set: set(fields) }))).toBe("P0001");
   });
 
   test.each([
@@ -348,15 +356,36 @@ describe("a session's sets go in with it", () => {
     ["no rir", { rir: null }],
     ["not done, with no weight, reps or rir", { done: false, weight: null, reps: null, rir: null }],
   ])("a spreadsheet set with %s goes in with its session", async (_, fields) => {
-    expect(await outcome(insertSet(owner(pg), set(fields), sheetSession()))).toBe("ok");
+    expect(await outcome(insertSession(owner(pg), sheetSession(), { set: set(fields) }))).toBe("ok");
+  });
+});
+
+// A stored app session's client_key_sha256 turns away every later sync of that session, sets and all.
+describe("an app session has a set by commit", () => {
+  test("an app session committed with no set fails at commit, not at its insert", async () => {
+    const row = appSession();
+    let insertedAlone = false;
+    const work = inOneTransaction(pg, async (db) => {
+      await db.query("set local role bend_app");
+      await insert(db, "sessions", row);
+      insertedAlone = true;
+    });
+    expect(await outcome(work)).toBe("P0001");
+    expect(insertedAlone).toBe(true);
+    expect(await outcome(insert(owner(pg), "sessions", appSession()))).toBe("P0001");
+    expect((await pg.query("select 1 from sessions where client_key = $1", [row.client_key])).rows).toEqual([]);
+  });
+
+  test("a spreadsheet session commits with no sets", async () => {
+    expect(await outcome(insert(pgliteDb(pg, "bend_app"), "sessions", sheetSession()))).toBe("ok");
   });
 });
 
 describe("idempotent inserts", () => {
   const twice = async (row: Row, conflict: string) => {
     const app = pgliteDb(pg, "bend_app");
-    const first = await insert(app, "sessions", row, `on conflict ${conflict} do nothing returning id`);
-    const second = await insert(app, "sessions", row, `on conflict ${conflict} do nothing returning id`);
+    const first = await insertSession(app, row, { conflict: `on conflict ${conflict} do nothing` });
+    const second = await insertSession(app, row, { conflict: `on conflict ${conflict} do nothing` });
     return [first.length, second.length];
   };
 
@@ -369,11 +398,10 @@ describe("idempotent inserts", () => {
     ["a spreadsheet session", () => sheetSession()],
   ])("%s gets the SHA-256 of its UTF-8 client_key, whatever client_key_sha256 the insert gave", async (_, row) => {
     const given = row();
-    const [stored] = await insert(
+    const [stored] = await insertSession(
       pgliteDb(pg, "bend_app"),
-      "sessions",
       { ...given, client_key_sha256: Buffer.alloc(32, 7) },
-      "returning encode(client_key_sha256, 'hex') as hash",
+      { columns: "encode(client_key_sha256, 'hex') as hash" },
     );
     const key = given.client_key as string | null;
     expect(stored!.hash).toBe(key === null ? null : createHash("sha256").update(key, "utf8").digest("hex"));
@@ -387,7 +415,7 @@ describe("idempotent inserts", () => {
   test("a BackupV1 session stores as-is, keyed by sessionKey, with no revision or timestamps", async () => {
     const s = rough(day(3), "B", [ex(ids.squat, same(3, 80, 8, 2))]);
     const row = { client_key: sessionKey(s), date: s.date, label: s.letter, letter: s.letter, tags: s.tags, source: "import" };
-    await insert(pgliteDb(pg, "bend_app"), "sessions", row);
+    await insertSession(pgliteDb(pg, "bend_app"), row);
     const { rows } = await pg.query<Row>("select date::text, letter, tags, revision_id, started_at, finished_at from sessions where client_key = $1", [sessionKey(s)]);
     expect(rows).toEqual([{ date: s.date, letter: "B", tags: ["rough-night"], revision_id: null, started_at: null, finished_at: null }]);
   });
