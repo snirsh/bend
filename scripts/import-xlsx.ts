@@ -1,0 +1,542 @@
+// Imports the gym-progress spreadsheet as spreadsheet history: sessions with source 'import_xlsx' and their sets.
+// It only inserts, a rerun adds nothing, and it changes nothing unless given --apply.
+// Usage: bun scripts/import-xlsx.ts <file.xlsx> [--dry-run | --apply --backup <file>] [--map <json>] [--report <path>] [--offline]
+// (connects to BEND_IMPORT_DATABASE_URL)
+import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
+import { parseArgs as parseFlags } from "node:util";
+import readXlsxFile, { type CellValue } from "read-excel-file/node";
+import { neonDb, type Db } from "../server/db.ts";
+import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
+import { insideRepo, outsideRepo } from "./repo-path.ts";
+
+/**
+ * A done dumbbell set may have been logged per hand (half the combined weight) when its weight is at most this share
+ * of the median done weight of its exercise across the file.
+ */
+const PER_HAND_MEDIAN_SHARE = 0.6;
+/**
+ * The same suspicion between two consecutive sessions of an exercise whose top done weights differ by this factor
+ * or more, either way, about the factor of 2 between per hand and combined. The lower session is the suspect.
+ */
+const PER_HAND_JUMP_RATIO = 1.8;
+/** --apply needs a backup written at most this long before now, or at most BACKUP_MAX_AHEAD_MS after it (clock skew). */
+const BACKUP_MAX_AGE_MS = 60 * 60_000;
+const BACKUP_MAX_AHEAD_MS = 5 * 60_000;
+
+export type Cell = CellValue | null;
+/** Each sheet's rows as read: index i is spreadsheet row i + 1, blank rows included. */
+export type Workbook = Readonly<Record<string, readonly (readonly Cell[])[]>>;
+/** Exercise name as written in the sheet, to its catalog id and whether it is a dumbbell exercise. */
+export type ExerciseMap = ReadonlyMap<string, { readonly id: string | null; readonly dumbbell: boolean | null }>;
+
+/** Each sheet's columns, found by these header labels. Progress and any other sheet are ignored. */
+const COLUMNS = {
+  Sessions: { date: "Date", workout: "Workout", doneSets: "Done sets", totalReps: "Total reps", recovery: "Recovery", notes: "Notes", ref: "Session ID" },
+  Sets: { date: "Date", workout: "Workout", exercise: "Exercise", set: "Set", weight: "Weight (kg)", reps: "Reps", done: "Done", ref: "Session ID" },
+} as const;
+type SheetName = keyof typeof COLUMNS;
+type Line<S extends SheetName> = { readonly row: number; readonly cells: Readonly<Record<keyof (typeof COLUMNS)[S], Cell>> };
+
+export type Letter = "A" | "B" | "C";
+export type ImportSet = {
+  readonly row: number;
+  readonly exerciseName: string;
+  readonly exerciseId: string | null;
+  readonly exerciseOrder: number;
+  readonly setNo: number;
+  readonly weight: number | null;
+  readonly reps: number | null;
+  readonly done: boolean;
+  readonly weightBasis: "combined" | null;
+};
+export type ImportSession = {
+  readonly ref: string;
+  readonly row: number;
+  readonly date: string;
+  readonly label: string;
+  readonly letter: Letter | null;
+  readonly recovery: string | null;
+  readonly note: string | null;
+  readonly sets: readonly ImportSet[];
+};
+
+export type Problem =
+  | "sheet missing"
+  | "header row missing"
+  | "empty"
+  | "not a date"
+  | "not a uuid"
+  | "duplicate"
+  | "not in Sessions"
+  | "differs from its session"
+  | "not a whole number from 1"
+  | "not Yes or No"
+  | "not a number above 0"
+  | "not a whole number from 0 to 2147483647"
+  | "blank on a done set"
+  | "has a character the database cannot store";
+/** A row that blocks --apply. `row` and `column` are null when the whole sheet or its header is missing. */
+export type Issue = { readonly sheet: SheetName; readonly row: number | null; readonly column: string | null; readonly problem: Problem; readonly value: Cell };
+export type Flag =
+  | { readonly kind: "non_rotation_label"; readonly sheet: "Sessions"; readonly row: number; readonly ref: string; readonly label: string }
+  | {
+      readonly kind: "possible_per_hand";
+      readonly sheet: "Sets";
+      readonly row: number;
+      readonly ref: string;
+      readonly exercise: string;
+      readonly weight: number;
+      /** median: against the exercise's median done weight. jump: against the top weight of the session next to it. */
+      readonly rule: "median" | "jump";
+      readonly against: number;
+    }
+  | {
+      readonly kind: "derived_total_mismatch";
+      readonly sheet: "Sessions";
+      readonly row: number;
+      readonly ref: string;
+      readonly doneSets: Cell;
+      readonly derivedDoneSets: number;
+      readonly totalReps: Cell;
+      readonly derivedTotalReps: number;
+    };
+export type Plan = {
+  /** Insert order: by date, then sheet row, so seq keeps same-date order. Rows with errors are left out. */
+  readonly sessions: readonly ImportSession[];
+  readonly errors: readonly Issue[];
+  readonly flags: readonly Flag[];
+  readonly unmappedNames: readonly string[];
+  /** Non-blank data rows in each sheet. */
+  readonly rows: Readonly<Record<SheetName, number>>;
+};
+
+// ---- Pure core ----
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DUMBBELL = /\b(?:db|dumbbells?)\b/i;
+const DONE = new Map([
+  ["yes", true],
+  ["no", false],
+]);
+const isLetter = (label: string): label is Letter => label === "A" || label === "B" || label === "C";
+
+const text = (cell: Cell): string => (cell === null ? "" : String(cell).trim());
+const blank = (cell: Cell): boolean => text(cell) === "";
+/** The UTC calendar date of a date cell, or null for anything else. */
+const dateOf = (cell: Cell): string | null => {
+  if (!(cell instanceof Date) || Number.isNaN(cell.getTime())) return null;
+  const iso = cell.toISOString().slice(0, 10);
+  return /^(?!0000)\d{4}-\d\d-\d\d$/.test(iso) ? iso : null;
+};
+const whole = (cell: Cell, min: number): number | null => (typeof cell === "number" && Number.isInteger(cell) && cell >= min && cell <= MAX_INTEGER ? cell : null);
+const positive = (cell: Cell): number | null => (typeof cell === "number" && Number.isFinite(cell) && cell > 0 ? cell : null);
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+};
+
+/** The sheet's data rows below its header, skipping rows blank in every column it reads. */
+const linesOf = <S extends SheetName>(workbook: Workbook, sheet: S, errors: Issue[]): Line<S>[] => {
+  const data = workbook[sheet];
+  const spec: Readonly<Record<string, string>> = COLUMNS[sheet];
+  const labels = Object.values(spec);
+  const headerAt = data?.findIndex((r) => labels.every((label) => r.some((c) => text(c) === label))) ?? -1;
+  if (!data || headerAt < 0) {
+    errors.push({ sheet, row: null, column: null, problem: data ? "header row missing" : "sheet missing", value: null });
+    return [];
+  }
+  const header = data[headerAt]!.map(text);
+  const columns = Object.entries(spec).map(([key, label]) => [key, header.indexOf(label)] as const);
+  return data.flatMap((r, i) => {
+    if (i <= headerAt) return [];
+    const cells = Object.fromEntries(columns.map(([key, j]) => [key, r[j] ?? null])) as Line<S>["cells"];
+    return Object.values<Cell>(cells).every(blank) ? [] : [{ row: i + 1, cells }];
+  });
+};
+
+/** Records a problem with one cell of `line`. */
+const reporter =
+  <S extends SheetName>(errors: Issue[], sheet: S, line: Line<S>) =>
+  (key: keyof (typeof COLUMNS)[S], problem: Problem): void => {
+    errors.push({ sheet, row: line.row, column: COLUMNS[sheet][key] as string, problem, value: line.cells[key] });
+  };
+
+type Head = Omit<ImportSession, "sets"> & { readonly doneSets: Cell; readonly totalReps: Cell };
+type Draft = { readonly ref: string; readonly dumbbell: boolean; readonly set: Omit<ImportSet, "weightBasis"> };
+type Suspect = { readonly weight: number; readonly rule: "median" | "jump"; readonly against: number };
+
+/** The done dumbbell sets that look logged per hand. `sessions` are in date order. A set is caught by one rule only. */
+const perHand = (sessions: readonly (readonly Draft[])[]): Map<Draft, Suspect> => {
+  type Done = { readonly draft: Draft; readonly weight: number };
+  const visits = new Map<string, Done[][]>(); // per exercise, the done sets of each session that has some
+  for (const drafts of sessions) {
+    const here = new Map<string, Done[]>();
+    for (const draft of drafts) {
+      const { exerciseId, exerciseName, done, weight } = draft.set;
+      if (!draft.dumbbell || !done || weight === null) continue;
+      const key = exerciseId ?? exerciseName;
+      here.set(key, [...(here.get(key) ?? []), { draft, weight }]);
+    }
+    for (const [key, done] of here) visits.set(key, [...(visits.get(key) ?? []), done]);
+  }
+  const found = new Map<Draft, Suspect>();
+  for (const exercise of visits.values()) {
+    const middle = median(exercise.flat().map((d) => d.weight));
+    for (const { draft, weight } of exercise.flat()) if (weight <= PER_HAND_MEDIAN_SHARE * middle) found.set(draft, { weight, rule: "median", against: middle });
+    const tops = exercise.map((done) => Math.max(...done.map((d) => d.weight)));
+    for (let i = 1; i < exercise.length; i++) {
+      const [before, after] = [tops[i - 1]!, tops[i]!];
+      if (Math.max(before, after) / Math.min(before, after) < PER_HAND_JUMP_RATIO) continue;
+      const [low, high] = before < after ? [i - 1, after] : [i, before];
+      for (const { draft, weight } of exercise[low]!) if (!found.has(draft)) found.set(draft, { weight, rule: "jump", against: high });
+    }
+  }
+  return found;
+};
+
+/** What importing `workbook` would insert, what blocks it, and what looks wrong. Reads nothing and writes nothing. */
+export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
+  const errors: Issue[] = [];
+  const sessionLines = linesOf(workbook, "Sessions", errors);
+  const setLines = linesOf(workbook, "Sets", errors);
+
+  const refs = new Set<string>(); // every Session ID in Sessions, including rows with errors
+  const heads = new Map<string, Head>();
+  for (const line of sessionLines) {
+    const { row, cells } = line;
+    const report = reporter(errors, "Sessions", line);
+    const before = errors.length;
+    const ref = text(cells.ref);
+    if (!ref) report("ref", "empty");
+    else if (!UUID.test(ref)) report("ref", "not a uuid");
+    else if (refs.has(ref)) report("ref", "duplicate");
+    if (ref) refs.add(ref);
+    const date = dateOf(cells.date);
+    if (date === null) report("date", "not a date");
+    const label = text(cells.workout);
+    if (!label) report("workout", "empty");
+    const recovery = cells.recovery === null ? null : String(cells.recovery);
+    const note = cells.notes === null ? null : String(cells.notes);
+    for (const [key, value] of [
+      ["workout", label],
+      ["recovery", recovery],
+      ["notes", note],
+    ] as const) {
+      if (value !== null && unstorableText(value)) report(key, "has a character the database cannot store");
+    }
+    if (errors.length > before || date === null) continue;
+    heads.set(ref, { ref, row, date, label, letter: isLetter(label) ? label : null, recovery, note, doneSets: cells.doneSets, totalReps: cells.totalReps });
+  }
+
+  const drafts = new Map<string, Draft[]>();
+  const keys = new Set<string>();
+  const unmapped = new Set<string>();
+  for (const line of setLines) {
+    const { row, cells } = line;
+    const report = reporter(errors, "Sets", line);
+    const before = errors.length;
+    const ref = text(cells.ref);
+    const head = heads.get(ref);
+    if (!refs.has(ref)) report("ref", "not in Sessions");
+    const date = dateOf(cells.date);
+    if (date === null) report("date", "not a date");
+    else if (head && date !== head.date) report("date", "differs from its session");
+    const label = text(cells.workout);
+    if (!label) report("workout", "empty");
+    else if (head && label !== head.label) report("workout", "differs from its session");
+    const name = text(cells.exercise);
+    if (!name) report("exercise", "empty");
+    else if (unstorableText(name)) report("exercise", "has a character the database cannot store");
+    const setNo = whole(cells.set, 1);
+    if (setNo === null) report("set", "not a whole number from 1");
+    else if (name && keys.has(JSON.stringify([ref, name, setNo]))) report("set", "duplicate");
+    keys.add(JSON.stringify([ref, name, setNo]));
+    const done = DONE.get(text(cells.done).toLowerCase());
+    if (done === undefined) report("done", "not Yes or No");
+    const weight = positive(cells.weight);
+    if (cells.weight === null) {
+      if (done) report("weight", "blank on a done set");
+    } else if (weight === null) report("weight", "not a number above 0");
+    const reps = whole(cells.reps, 0);
+    if (cells.reps === null) {
+      if (done) report("reps", "blank on a done set");
+    } else if (reps === null) report("reps", "not a whole number from 0 to 2147483647");
+    if (errors.length > before || !head || setNo === null || done === undefined) continue;
+
+    const sets = drafts.get(ref) ?? [];
+    drafts.set(ref, sets);
+    // Exercises are numbered in the order they first appear in the session.
+    const exerciseOrder = sets.find((d) => d.set.exerciseName === name)?.set.exerciseOrder ?? new Set(sets.map((d) => d.set.exerciseName)).size + 1;
+    const mapped = map.get(name);
+    const exerciseId = mapped?.id ?? null;
+    if (exerciseId === null) unmapped.add(name);
+    sets.push({ ref, dumbbell: mapped?.dumbbell ?? DUMBBELL.test(name), set: { row, exerciseName: name, exerciseId, exerciseOrder, setNo, weight, reps, done } });
+  }
+
+  const ordered = [...heads.values()].sort((a, b) => a.date.localeCompare(b.date) || a.row - b.row);
+  const suspects = perHand(ordered.map((h) => drafts.get(h.ref) ?? []));
+  const flags: Flag[] = [];
+  const sessions = ordered.map(({ doneSets, totalReps, ...head }): ImportSession => {
+    const { ref, row, label, letter } = head;
+    if (letter === null) flags.push({ kind: "non_rotation_label", sheet: "Sessions", row, ref, label });
+    const sets = drafts.get(ref) ?? [];
+    const done = sets.filter((d) => d.set.done);
+    const derivedDoneSets = done.length;
+    const derivedTotalReps = done.reduce((sum, d) => sum + (d.set.reps ?? 0), 0);
+    if ((!blank(doneSets) && doneSets !== derivedDoneSets) || (!blank(totalReps) && totalReps !== derivedTotalReps)) {
+      flags.push({ kind: "derived_total_mismatch", sheet: "Sessions", row, ref, doneSets, derivedDoneSets, totalReps, derivedTotalReps });
+    }
+    return {
+      ...head,
+      // A weight is never rewritten. A dumbbell weight is the combined weight unless the set looks logged per hand.
+      sets: sets.map((d) => ({ ...d.set, weightBasis: d.dumbbell && d.set.weight !== null && !suspects.has(d) ? "combined" : null })),
+    };
+  });
+  for (const [{ ref, set }, suspect] of [...suspects].sort(([a], [b]) => a.set.row - b.set.row)) {
+    flags.push({ kind: "possible_per_hand", sheet: "Sets", row: set.row, ref, exercise: set.exerciseName, ...suspect });
+  }
+  return { sessions, errors, flags, unmappedNames: [...unmapped], rows: { Sessions: sessionLines.length, Sets: setLines.length } };
+};
+
+// ---- Boundary ----
+
+const readWorkbook = async (path: string): Promise<Workbook> => Object.fromEntries((await readXlsxFile(path)).map((s) => [s.sheet, s.data]));
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const catalogId = (value: unknown): value is string => typeof value === "string" && value !== "" && !unstorableText(value);
+
+/** The --map file's entries, or null when any entry is not a catalog id or { id?, dumbbell? }. */
+const parseMap = (json: unknown): ExerciseMap | null => {
+  if (!isObject(json)) return null;
+  const map = new Map<string, { id: string | null; dumbbell: boolean | null }>();
+  for (const [name, entry] of Object.entries(json)) {
+    if (catalogId(entry)) map.set(name, { id: entry, dumbbell: null });
+    else if (
+      isObject(entry) &&
+      Object.keys(entry).every((k) => k === "id" || k === "dumbbell") &&
+      (entry.id === undefined || catalogId(entry.id)) &&
+      (entry.dumbbell === undefined || typeof entry.dumbbell === "boolean")
+    ) {
+      map.set(name, { id: entry.id ?? null, dumbbell: entry.dumbbell ?? null });
+    } else return null;
+  }
+  return map;
+};
+
+type Mode = { readonly apply: false } | { readonly apply: true; readonly backup: string };
+type Args = { readonly file: string; readonly mode: Mode; readonly map: string | null; readonly report: string | null; readonly offline: boolean };
+
+const USAGE = "Usage: bun scripts/import-xlsx.ts <file.xlsx> [--dry-run | --apply --backup <file>] [--map <json>] [--report <path>] [--offline]";
+
+const parseArgs = (args: readonly string[]): Args | { refused: string } => {
+  let parsed;
+  try {
+    parsed = parseFlags({
+      args: [...args],
+      allowPositionals: true,
+      options: {
+        "dry-run": { type: "boolean" },
+        apply: { type: "boolean" },
+        backup: { type: "string" },
+        map: { type: "string" },
+        report: { type: "string" },
+        offline: { type: "boolean" },
+      },
+    });
+  } catch {
+    return { refused: USAGE };
+  }
+  const { values, positionals } = parsed;
+  const [file, ...extra] = positionals;
+  if (!file || extra.length > 0 || (values.apply && values["dry-run"])) return { refused: USAGE };
+  if (values.apply && values.offline) return { refused: "--offline checks the file only, so it cannot --apply." };
+  if (values.apply && !values.backup) return { refused: "--apply needs --backup <file>, written by bun scripts/backup.ts in the last 60 minutes." };
+  if (!values.apply && values.backup) return { refused: "--backup goes with --apply." };
+  return {
+    file,
+    mode: values.apply && values.backup ? { apply: true, backup: values.backup } : { apply: false },
+    map: values.map ?? null,
+    report: values.report ?? null,
+    offline: values.offline ?? false,
+  };
+};
+
+/** Why `path` is not a fresh backup from scripts/backup.ts, or null when it is one. */
+const staleBackup = async (path: string, now: Date): Promise<string | null> => {
+  const info = await stat(path).catch(() => null);
+  if (!info?.isFile()) return `Refusing to apply: the backup ${path} is not a file. Run bun scripts/backup.ts --out <file> first.`;
+  const age = now.getTime() - info.mtimeMs;
+  if (age > BACKUP_MAX_AGE_MS || -age > BACKUP_MAX_AHEAD_MS) return `Refusing to apply: the backup ${path} was not written in the last 60 minutes. Take a new one.`;
+  const json: unknown = await readFile(path, "utf8")
+    .then(JSON.parse)
+    .catch(() => null);
+  return isObject(json) && json.app === "bend" && isObject(json.tables) ? null : `Refusing to apply: ${path} is not a backup written by bun scripts/backup.ts.`;
+};
+
+/** The SQLSTATE and constraint of a database error. Never its message: Postgres quotes the failing row's values. */
+const sqlState = (error: unknown): string => {
+  const { code, constraint } = isObject(error) ? error : {};
+  return [typeof code === "string" ? `SQLSTATE ${code}` : "no SQLSTATE", typeof constraint === "string" && constraint ? `constraint ${constraint}` : null]
+    .filter(Boolean)
+    .join(", ");
+};
+
+// ---- Shell ----
+
+const PRESENT = "select source_ref from sessions where source = 'import_xlsx' and source_ref = any($1::text[])";
+
+/**
+ * One session and its sets in one statement, so they share a transaction as the seal trigger requires and a
+ * session lands whole or not at all. A session stored already, by an earlier run or a concurrent one, inserts nothing.
+ */
+const INSERT_SESSION = `
+  with s as (
+    insert into sessions (source, source_ref, date, label, letter, recovery, note)
+    values ('import_xlsx', $1, $2, $3, $4, $5, $6)
+    on conflict (source, source_ref) do nothing
+    returning id
+  ), sets as (
+    insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, weight_basis, reps, rir, done)
+    select s.id, x.exercise_order, x.exercise_id, x.exercise_name, x.set_no, x.weight, x.weight_basis, x.reps, null, x.done
+    from s cross join jsonb_to_recordset($7::jsonb) as x(exercise_order int, exercise_id text, exercise_name text, set_no int, weight numeric, weight_basis text, reps int, done boolean)
+    returning 1
+  )
+  select (select count(*) from s)::int as sessions, (select count(*) from sets)::int as sets`;
+
+const insertParams = (s: ImportSession): unknown[] => [
+  s.ref,
+  s.date,
+  s.label,
+  s.letter,
+  s.recovery,
+  s.note,
+  JSON.stringify(
+    s.sets.map((x) => ({
+      exercise_order: x.exerciseOrder,
+      exercise_id: x.exerciseId,
+      exercise_name: x.exerciseName,
+      set_no: x.setNo,
+      weight: x.weight,
+      weight_basis: x.weightBasis,
+      reps: x.reps,
+      done: x.done,
+    })),
+  ),
+];
+
+const OFFLINE = "not checked (offline)";
+type Tally = { readonly plan: Plan; readonly present: ReadonlySet<string> | null };
+const sets = (plan: Plan) => plan.sessions.flatMap((s) => s.sets);
+const flagged = (plan: Plan, kind: Flag["kind"]) => plan.flags.filter((f) => f.kind === kind).length;
+/** The dry run's summary, in print order. Counts only: names, weights, dates, notes and session ids stay in the report. */
+const SUMMARY: readonly (readonly [string, (t: Tally) => number | string])[] = [
+  ["sessions in file", ({ plan }) => plan.rows.Sessions],
+  ["would insert", ({ plan, present }) => (present ? plan.sessions.filter((s) => !present.has(s.ref)).length : OFFLINE)],
+  ["already present", ({ plan, present }) => (present ? plan.sessions.filter((s) => present.has(s.ref)).length : OFFLINE)],
+  ["sets in file", ({ plan }) => plan.rows.Sets],
+  ["sets done", ({ plan }) => sets(plan).filter((s) => s.done).length],
+  ["sets not done", ({ plan }) => sets(plan).filter((s) => !s.done).length],
+  ["sessions A", ({ plan }) => plan.sessions.filter((s) => s.letter === "A").length],
+  ["sessions B", ({ plan }) => plan.sessions.filter((s) => s.letter === "B").length],
+  ["sessions C", ({ plan }) => plan.sessions.filter((s) => s.letter === "C").length],
+  ["non-rotation sessions", ({ plan }) => flagged(plan, "non_rotation_label")],
+  ["unmapped exercise names", ({ plan }) => plan.unmappedNames.length],
+  ["possible_per_hand flags", ({ plan }) => flagged(plan, "possible_per_hand")],
+  ["derived-total mismatches", ({ plan }) => flagged(plan, "derived_total_mismatch")],
+  ["validation errors", ({ plan }) => plan.errors.length],
+];
+
+export type Io = { connect(url: string): Db; now(): Date; print(line: string): void; warn(line: string): void };
+const defaultIo: Io = { connect: neonDb, now: () => new Date(), print: (line) => console.log(line), warn: (line) => console.error(line) };
+
+export const main = async (args: readonly string[], env: Readonly<Record<string, string | undefined>>, io: Io = defaultIo): Promise<number> => {
+  const refuse = (message: string): number => {
+    io.warn(message);
+    return 2;
+  };
+  const parsed = parseArgs(args);
+  if ("refused" in parsed) return refuse(parsed.refused);
+  const { file, mode, offline } = parsed;
+
+  const input = await realpath(file).catch(() => null);
+  if (input === null) return refuse(`Cannot find ${file}.`);
+  if (await insideRepo(input)) return refuse(`Refusing to read ${input}: it is inside the repository. Keep the spreadsheet outside it.`);
+  let report: string | null = null;
+  if (parsed.report !== null) {
+    const target = await outsideRepo(parsed.report, "reports");
+    if ("refused" in target) return refuse(target.refused);
+    if (await lstat(target.path).catch(() => null)) return refuse(`Refusing to overwrite ${target.path}: it already exists.`);
+    report = target.path;
+  }
+  let map: ExerciseMap = new Map();
+  if (parsed.map !== null) {
+    const read = await readFile(parsed.map, "utf8")
+      .then((text) => parseMap(JSON.parse(text)))
+      .catch(() => null);
+    if (read === null) return refuse('--map must be a JSON file that maps each exercise name to a catalog id or to { "id"?: string, "dumbbell"?: boolean }.');
+    map = read;
+  }
+  const url = env.BEND_IMPORT_DATABASE_URL || null;
+  if (!offline && url === null) return refuse("Set BEND_IMPORT_DATABASE_URL to the database to import into, or pass --offline to check the file only.");
+  if (mode.apply) {
+    const stale = await staleBackup(mode.backup, io.now());
+    if (stale) return refuse(stale);
+  }
+  const workbook = await readWorkbook(input).catch(() => null);
+  if (workbook === null) return refuse(`Cannot read ${input} as an .xlsx workbook.`);
+
+  const plan = planImport(workbook, map);
+  const db = offline || url === null ? null : io.connect(url);
+  let present: ReadonlySet<string> | null = null;
+  if (db) {
+    try {
+      const [rows] = await db.readOnlySnapshot([{ text: PRESENT, params: [plan.sessions.map((s) => s.ref)] }]);
+      present = new Set((rows ?? []).map((r) => String(r.source_ref)));
+    } catch (error) {
+      io.warn(`Could not look up the sessions already imported (${sqlState(error)}).`);
+      return 1;
+    }
+  }
+  const summary = SUMMARY.map(([label, count]) => [label, count({ plan, present })] as const);
+  for (const [label, n] of summary) io.print(`${label}: ${n}`);
+  if (report !== null) {
+    // wx: never replace a file. 0600: the report names exercises and holds weights, dates and notes.
+    const handle = await open(report, "wx", 0o600);
+    try {
+      const status = (ref: string) => (present === null ? "unchecked" : present.has(ref) ? "already_present" : "would_insert");
+      const sessions = plan.sessions.map(({ ref, row }) => ({ ref, sheet: "Sessions", row, status: status(ref) }));
+      const { errors, flags, unmappedNames } = plan;
+      await handle.writeFile(`${JSON.stringify({ summary: Object.fromEntries(summary), errors, flags, unmappedNames, sessions }, null, 2)}\n`);
+    } finally {
+      await handle.close();
+    }
+  } else if (plan.errors.length > 0 || plan.flags.length > 0) {
+    io.warn("Pass --report <file>, outside the repository, to list the rows behind these counts.");
+  }
+  // An offline run is never an apply: parseArgs refuses --offline with --apply.
+  if (!mode.apply || db === null || present === null) return plan.errors.length > 0 ? 1 : 0;
+  if (plan.errors.length > 0) return refuse(`Refusing to apply: the file has ${plan.errors.length} validation errors. Nothing was inserted.`);
+
+  const missing = plan.sessions.filter((s) => !present.has(s.ref));
+  let inserted = 0;
+  let skipped = plan.sessions.length - missing.length;
+  let failed: string | null = null;
+  for (const session of missing) {
+    try {
+      const [result] = await db.query(INSERT_SESSION, insertParams(session));
+      if (Number(result?.sessions ?? 0) === 1) inserted++;
+      else skipped++;
+    } catch (error) {
+      failed = `Stopped at Sessions row ${session.row}: the database refused it (${sqlState(error)}). Nothing from that session was stored. Rerun to continue.`;
+      break;
+    }
+  }
+  io.print(`inserted: ${inserted}`);
+  io.print(`skipped (already present): ${skipped}`);
+  if (failed === null) return 0;
+  io.warn(failed);
+  return 1;
+};
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2), process.env);

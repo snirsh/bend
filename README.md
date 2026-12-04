@@ -98,7 +98,7 @@ The trainer, backup and owner connection strings stay on the operator's machine.
 
 **Schema.** `db/migrations/0001_init.sql` creates the tables. Every table is append-only: triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for every role, the owner included, and every insert writes a row to `audit_log`. The owner can still disable a trigger, so the grants are what limit the app and the trainer. A session's sets must be inserted in the same transaction as the session, with no savepoint between them, so a stored session never changes. An app session must have at least one set by the time that transaction commits, since its stored key would turn away every later sync of it. The database tells by the transaction that inserted the session row, not by `created_at`, which the writer sets. `db/grants.sql` gives `bend_app` and `bend_trainer` `SELECT` and `INSERT` only. Nothing in this repo runs either file against a real database. `bun test` runs both against an in-memory Postgres (PGlite).
 
-**Two kinds of sessions.** App sessions (`source` is `app`, `sync` or `import`) have a `client_key` from `sessionKey()`. The database stores its SHA-256 in `client_key_sha256` and dedupes on that, because a key with long exercise ids is too big to index, so a repeated sync or import adds nothing. Every set has an exercise id, weight, reps and RIR. Spreadsheet history (`source` is `import_xlsx`, imported in slice 2) has no `client_key`. It dedupes on `source_ref`, the sheet's session id. Its `label` keeps the sheet's workout label, and `letter` is set only when the label is A, B or C. Its sets keep the exercise name as written, may have no exercise id and no RIR, and a set that was not done may have no weight or reps. The slice 2 importer decides how history without RIR feeds `nextSession`. The engine's rules for sets logged in the app are unchanged.
+**Two kinds of sessions.** App sessions (`source` is `app`, `sync` or `import`) have a `client_key` from `sessionKey()`. The database stores its SHA-256 in `client_key_sha256` and dedupes on that, because a key with long exercise ids is too big to index, so a repeated sync or import adds nothing. Every set has an exercise id, weight, reps and RIR. Spreadsheet history (`source` is `import_xlsx`, imported in slice 2) has no `client_key`. It dedupes on `source_ref`, the sheet's session id. Its `label` keeps the sheet's workout label, and `letter` is set only when the label is A, B or C. Its sets keep the exercise name as written, may have no exercise id and no RIR, and a set that was not done may have no weight or reps. Spreadsheet history is stored only. It does not feed `nextSession` yet, and the engine and the backup's app-session list leave it out. The engine's rules for sets logged in the app are unchanged.
 
 **Provisioning (operator only).**
 
@@ -109,6 +109,23 @@ The trainer, backup and owner connection strings stay on the operator's machine.
 5. Check that `GET /api/health` returns `{"db":"ok"}`. `error` with a role in the function log means `DATABASE_URL` is not the `bend_app` connection string, or `bend_app` has more rights than `db/grants.sql` gives.
 
 **Backup.** `bun scripts/backup.ts --out <file>` writes every table to a JSON file in one read-only transaction. It reads `BEND_BACKUP_DATABASE_URL`, then `DATABASE_URL`. It refuses a path inside the repo and an existing file. It writes to `<file>.partial-<random hex>` beside it and gives the backup its name only once it is complete, so a file at `<file>` is always a whole backup. It reports success only after the file and its folder are synced to disk, so the backup and its name survive a crash. A run that is killed leaves the `.partial-` file, which is safe to delete. The file's `sessions` list is a normal backup, so the app's Import accepts it.
+
+**Importing spreadsheet history.** `scripts/import-xlsx.ts` reads the gym-progress spreadsheet export and stores its `Sessions` and `Sets` sheets as spreadsheet history. It ignores `Progress`. It finds each sheet's header row by its labels and each column by its label, so title rows and column order do not matter.
+
+```sh
+bun scripts/import-xlsx.ts history.xlsx --offline                      # check the file only
+bun scripts/import-xlsx.ts history.xlsx --map map.json --report r.json # dry run against the database
+bun scripts/import-xlsx.ts history.xlsx --map map.json --apply --backup backup.json
+```
+
+- A dry run is the default. It checks every row, looks up the sessions already stored in one read-only transaction, and prints counts only. No exercise name, weight, date, label, note or session id reaches stdout or stderr. It exits 1 when a row has a validation error.
+- `--offline` checks the file and never connects. Without it the script needs `BEND_IMPORT_DATABASE_URL`, and it reads no other variable.
+- `--report <file>` writes the detail as JSON: each validation error and flag with its sheet and row, the exercise names with no catalog id, and each session's status. The file is new and readable by its owner only (0600). The script refuses a report path inside the repo and an existing file.
+- `--map <file>` maps each exercise name as written to a catalog id: `{"Bench press": "bench"}`, or `{"Curl": {"id": "curl", "dumbbell": true}}`. The script refuses any other shape before it reads the spreadsheet.
+- `--apply --backup <file>` inserts the sessions that are not stored yet. It needs a backup from `bun scripts/backup.ts` written in the last 60 minutes, and it refuses a file with any validation error.
+- It only inserts. Each session goes in with its sets in one statement, so it lands whole or not at all. A database error stops the run and names the sheet row and SQLSTATE, never the database's message. A rerun skips every stored session, so it picks up where the last run stopped.
+- Weights are stored as written. An exercise is a dumbbell exercise when its name has the word `db`, `dumbbell` or `dumbbells`, unless the map's `dumbbell` says otherwise. A dumbbell set's weight is the combined weight (`weight_basis` is `combined`), unless the set looks logged per hand. Those sets keep a null `weight_basis` and are flagged in the report. A set's RIR is null.
+- The spreadsheet holds personal data. The script refuses an input file inside the repo. Never commit a real export or report. The tests build a synthetic spreadsheet in a temp folder.
 
 ## License
 

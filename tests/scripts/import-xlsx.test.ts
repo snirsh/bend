@@ -1,0 +1,679 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { PGlite } from "@electric-sql/pglite";
+import writeXlsxFile from "write-excel-file/node";
+import { main, planImport, type Cell, type Plan, type Workbook } from "../../scripts/import-xlsx.ts";
+import type { Db } from "../../server/db.ts";
+import { migratedPglite, pgliteDb } from "../db/harness.ts";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const NOW = new Date();
+const ENV = { BEND_IMPORT_DATABASE_URL: "postgres://synthetic:none@127.0.0.1:9/none" };
+
+// ---- The synthetic spreadsheet ----
+
+const at = (iso: string) => new Date(`${iso}T12:00:00.000Z`);
+const REF = [1, 2, 3, 4, 5].map((n) => `c0ffee0${n}-5eed-4000-8000-00000000000${n}`) as [string, string, string, string, string];
+const [PRESS, CURL, ROW] = ["Synthetic press", "Synthetic DB curl", "Synthetic row"] as const;
+
+/**
+ * Sessions: two title rows and a blank row above the header in row 4, column A empty, rows out of date order (row 8 is
+ * after row 9), a blank row, an "Intro" session, and a Total reps of 99 where the sets add up to 34.
+ * Sets: the header in row 2 with its columns in another order. Synthetic DB curl is 24, 24, 26 combined, then 12.
+ */
+const fixture = (date: (iso: string) => unknown): Record<string, unknown[][]> => {
+  const set = (ref: string, iso: string, workout: string, exercise: string, setNo: number, reps: number | null, weight: number | null, done: string) => [
+    null,
+    ref,
+    exercise,
+    setNo,
+    reps,
+    weight,
+    done,
+    workout,
+    date(iso),
+  ];
+  const s1 = (exercise: string, setNo: number, reps: number | null, weight: number | null, done = "Yes") =>
+    set(REF[0], "2026-01-05", "A", exercise, setNo, reps, weight, done);
+  const s2 = (exercise: string, setNo: number, reps: number | null, weight: number | null, done = "Yes") =>
+    set(REF[1], "2026-01-07", "B", exercise, setNo, reps, weight, done);
+  const s3 = (exercise: string, setNo: number, reps: number | null, weight: number | null, done = "Yes") =>
+    set(REF[2], "2026-01-09", "C", exercise, setNo, reps, weight, done);
+  const s4 = (exercise: string, setNo: number, reps: number | null, weight: number | null, done = "Yes") =>
+    set(REF[3], "2026-01-12", "Intro", exercise, setNo, reps, weight, done);
+  const s5 = (exercise: string, setNo: number, reps: number | null, weight: number | null, done = "Yes") =>
+    set(REF[4], "2026-01-14", "A", exercise, setNo, reps, weight, done);
+  return {
+    Sessions: [
+      [null, "Synthetic training log"],
+      [null, "Synthetic export notes"],
+      [],
+      [null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session ID"],
+      [null, date("2026-01-05"), "A", 4, 36, "Synthetic recovery good", null, REF[0]],
+      [null, date("2026-01-07"), "B", 3, 99, null, "Synthetic note two", REF[1]],
+      [null, null, null, null, null, null, null, null],
+      [null, date("2026-01-12"), "Intro", null, null, null, null, REF[3]],
+      [null, date("2026-01-09"), "C", 3, 22, null, null, REF[2]],
+      [null, date("2026-01-14"), "A", 2, 19, null, null, REF[4]],
+    ],
+    Sets: [
+      [null, "Synthetic sets"],
+      [null, "Session ID", "Exercise", "Set", "Reps", "Weight (kg)", "Done", "Workout", "Date"],
+      s1(PRESS, 1, 8, 55),
+      s1(PRESS, 2, 8, 55),
+      s1(CURL, 1, 10, 24),
+      s1(CURL, 2, 10, 24),
+      s2(ROW, 1, 12, 12.5),
+      s2(ROW, 2, 12, 12.5),
+      s2(ROW, 3, null, null, "No"),
+      s2(CURL, 1, 10, 24),
+      [],
+      s3(CURL, 1, 8, 26),
+      s3(CURL, 2, 8, 26),
+      s3(PRESS, 1, 6, 57.5),
+      s4(PRESS, 1, 10, 45),
+      s4(PRESS, 2, null, null, "No"),
+      s5(CURL, 1, 10, 12),
+      s5(CURL, 2, 9, 12),
+      s5(CURL, 3, null, 12, "No"),
+    ],
+    Progress: [[null, "Synthetic progress"]],
+  };
+};
+const MAP = { [PRESS]: "synthetic-press", [CURL]: { id: "synthetic-curl" } };
+
+/** A second spreadsheet with six validation errors and nothing else wrong. */
+const BAD_REF = "c0ffee10-5eed-4000-8000-000000000010";
+const invalid = (date: (iso: string) => unknown): Record<string, unknown[][]> => ({
+  Sessions: [
+    [null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session ID"],
+    [null, date("2026-02-02"), "A", null, null, null, null, BAD_REF],
+    [null, "2026-02-04", "B", null, null, null, null, "not-a-uuid"],
+  ],
+  Sets: [
+    [null, "Date", "Workout", "Exercise", "Set", "Weight (kg)", "Reps", "Done", "Session ID"],
+    [null, date("2026-02-02"), "A", PRESS, 1, 50, 5, "Maybe", BAD_REF],
+    [null, date("2026-02-02"), "A", PRESS, 2, null, 5, "Yes", BAD_REF],
+    [null, date("2026-02-02"), "A", PRESS, 3, -5, 5, "Yes", BAD_REF],
+    [null, date("2026-02-02"), "A", PRESS, 1, 50, 5, "Yes", "c0ffee99-5eed-4000-8000-000000000099"],
+  ],
+});
+
+/** Nothing from a spreadsheet may reach stdout or stderr. */
+const FORBIDDEN = ["Synthetic", "synthetic-", "Intro", "not-a-uuid", "2026-01-", "2026-02-", ...REF, BAD_REF, "c0ffee99"];
+const WEIGHTS = ["55", "57.5", "45", "24", "26", "12.5", "12", "50"];
+const SUMMARY_LABELS = [
+  "sessions in file",
+  "would insert",
+  "already present",
+  "sets in file",
+  "sets done",
+  "sets not done",
+  "sessions A",
+  "sessions B",
+  "sessions C",
+  "non-rotation sessions",
+  "unmapped exercise names",
+  "possible_per_hand flags",
+  "derived-total mismatches",
+  "validation errors",
+];
+
+const expectNoLeak = (out: readonly string[], err: readonly string[]): void => {
+  // Every stdout line is a known label and a count.
+  const labels = out.map((line) => line.replace(/: (?:\d+|not checked \(offline\))$/, ""));
+  expect(labels.filter((l) => !SUMMARY_LABELS.includes(l) && l !== "inserted" && l !== "skipped (already present)")).toEqual([]);
+  const text = [...out, ...err].join("\n");
+  for (const s of FORBIDDEN) expect(text).not.toContain(s);
+  for (const w of WEIGHTS) expect(text).not.toMatch(new RegExp(`(?<![\\w.-])${w.replace(".", "\\.")}(?![\\w.])`));
+};
+
+/** The fixture's summary, counted by hand: 16 sets, 13 done; curl rows 17 and 18 look per hand; Intro is not A, B or C. */
+const fixtureSummary = (wouldInsert: number | string, alreadyPresent: number | string) => [
+  "sessions in file: 5",
+  `would insert: ${wouldInsert}`,
+  `already present: ${alreadyPresent}`,
+  "sets in file: 16",
+  "sets done: 13",
+  "sets not done: 3",
+  "sessions A: 2",
+  "sessions B: 1",
+  "sessions C: 1",
+  "non-rotation sessions: 1",
+  "unmapped exercise names: 1",
+  "possible_per_hand flags: 2",
+  "derived-total mismatches: 1",
+  "validation errors: 0",
+];
+const OFFLINE = "not checked (offline)";
+const HINT = "Pass --report <file>, outside the repository, to list the rows behind these counts.";
+
+// ---- planImport ----
+
+describe("planImport", () => {
+  const SESSION_HEADER: Cell[] = [null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session ID"];
+  const SET_HEADER: Cell[] = [null, "Date", "Workout", "Exercise", "Set", "Weight (kg)", "Reps", "Done", "Session ID"];
+  const ref = (n: number) => `c0ffee00-5eed-4000-8000-${String(n).padStart(12, "0")}`;
+  type Entry = readonly [exercise: string, weight: number | null, reps: number | null, done?: string];
+  /** One A session a day from 2026-03-01 per entry, headers in row 1, so the first set is in Sets row 2. */
+  const book = (sessions: readonly (readonly Entry[])[]): Workbook => {
+    const date = (i: number) => at(`2026-03-${String(i + 1).padStart(2, "0")}`);
+    return {
+      Sessions: [SESSION_HEADER, ...sessions.map((_, i): Cell[] => [null, date(i), "A", null, null, null, null, ref(i)])],
+      Sets: [
+        SET_HEADER,
+        ...sessions.flatMap((entries, i) => {
+          const count = new Map<string, number>();
+          return entries.map(([exercise, weight, reps, done = "Yes"]): Cell[] => {
+            count.set(exercise, (count.get(exercise) ?? 0) + 1);
+            return [null, date(i), "A", exercise, count.get(exercise)!, weight, reps, done, ref(i)];
+          });
+        }),
+      ],
+    };
+  };
+  const suspects = (plan: Plan) => plan.flags.flatMap((f) => (f.kind === "possible_per_hand" ? [[f.row, f.rule, f.against]] : []));
+  const bases = (plan: Plan) => plan.sessions.map((s) => s.sets.map((x) => x.weightBasis));
+
+  test("finds each sheet's header by its labels at any row, maps columns by label, and orders sessions by date then row", () => {
+    const plan = planImport(fixture(at) as unknown as Workbook, new Map());
+    expect(plan.errors).toEqual([]);
+    expect(plan.sessions.map((s) => [s.row, s.ref, s.date, s.label, s.letter])).toEqual([
+      [5, REF[0], "2026-01-05", "A", "A"],
+      [6, REF[1], "2026-01-07", "B", "B"],
+      [9, REF[2], "2026-01-09", "C", "C"],
+      [8, REF[3], "2026-01-12", "Intro", null],
+      [10, REF[4], "2026-01-14", "A", "A"],
+    ]);
+    expect(plan.sessions[1]!.sets.map((x) => [x.row, x.exerciseName, x.setNo, x.weight, x.reps, x.done])).toEqual([
+      [7, ROW, 1, 12.5, 12, true],
+      [8, ROW, 2, 12.5, 12, true],
+      [9, ROW, 3, null, null, false],
+      [10, CURL, 1, 24, 10, true],
+    ]);
+    expect(plan.rows).toEqual({ Sessions: 5, Sets: 16 });
+  });
+
+  test("median rule: a done dumbbell set at or under 0.6 of its exercise's median done weight", () => {
+    const plan = planImport(
+      book([
+        [
+          [CURL, 24, 10],
+          [CURL, 24, 10],
+        ],
+        [[CURL, 24, 10]],
+        [
+          [CURL, 26, 8],
+          [CURL, 26, 8],
+        ],
+        [
+          [CURL, 12, 10],
+          [CURL, 12, 9],
+        ],
+      ]),
+      new Map(),
+    );
+    // Median of 12, 12, 24, 24, 24, 26, 26 is 24, and 12 <= 14.4. The jump from 26 to 12 points at the same sets.
+    expect(suspects(plan)).toEqual([
+      [7, "median", 24],
+      [8, "median", 24],
+    ]);
+    expect(bases(plan)).toEqual([["combined", "combined"], ["combined"], ["combined", "combined"], [null, null]]);
+  });
+
+  test("jump rule: the lower of two consecutive sessions whose top weights differ by 1.8 or more, either way", () => {
+    // Median 20, so nothing is at or under 12; 20 to 36 is exactly 1.8, so the second session's set is suspect.
+    expect(suspects(planImport(book([[[CURL, 20, 10]], [[CURL, 20, 10]], [[CURL, 36, 10]]]), new Map()))).toEqual([[3, "jump", 36]]);
+    // Down instead of up: median 28, 0.6 of it is 16.8, and the later, lower session is suspect.
+    expect(
+      suspects(
+        planImport(
+          book([
+            [[CURL, 36, 10]],
+            [
+              [CURL, 20, 10],
+              [CURL, 18, 10],
+            ],
+          ]),
+          new Map(),
+        ),
+      ),
+    ).toEqual([
+      [3, "jump", 36],
+      [4, "jump", 36],
+    ]);
+    // 35 / 20 = 1.75: no suspect.
+    expect(suspects(planImport(book([[[CURL, 20, 10]], [[CURL, 35, 10]]]), new Map()))).toEqual([]);
+  });
+
+  test("only dumbbell exercises are suspected, and a dumbbell set keeps 'combined' unless suspect, done or not", () => {
+    const plan = planImport(book([[[PRESS, 100, 5]], [[PRESS, 40, 5]], [[CURL, 20, null, "No"]]]), new Map());
+    expect(suspects(plan)).toEqual([]);
+    expect(bases(plan)).toEqual([[null], [null], ["combined"]]);
+  });
+
+  test("the map can make a name a dumbbell exercise or not, and gives the catalog id", () => {
+    const map = new Map([
+      ["Synthetic cable fly", { id: null, dumbbell: true }],
+      ["Synthetic DB row", { id: "synthetic-db-row", dumbbell: false }],
+    ]);
+    const plan = planImport(
+      book([
+        [
+          ["Synthetic cable fly", 10, 10],
+          ["Synthetic DB row", 20, 10],
+          ["Synthetic dumbbells press", 30, 10],
+        ],
+      ]),
+      map,
+    );
+    expect(plan.sessions[0]!.sets.map((x) => [x.exerciseName, x.exerciseId, x.weightBasis])).toEqual([
+      ["Synthetic cable fly", null, "combined"],
+      ["Synthetic DB row", "synthetic-db-row", null],
+      ["Synthetic dumbbells press", null, "combined"],
+    ]);
+    expect(plan.unmappedNames).toEqual(["Synthetic cable fly", "Synthetic dumbbells press"]);
+  });
+
+  test("exercise_order is the order each exercise first appears in its session, in Sets row order", () => {
+    const plan = planImport(
+      book([
+        [
+          [CURL, 20, 10],
+          [PRESS, 50, 5],
+          [CURL, 20, 10],
+          [ROW, 30, 10],
+          [PRESS, 50, 5],
+        ],
+        [
+          [PRESS, 50, 5],
+          [CURL, 20, 10],
+        ],
+      ]),
+      new Map(),
+    );
+    expect(plan.sessions.map((s) => s.sets.map((x) => [x.exerciseName, x.exerciseOrder, x.setNo]))).toEqual([
+      [
+        [CURL, 1, 1],
+        [PRESS, 2, 1],
+        [CURL, 1, 2],
+        [ROW, 3, 1],
+        [PRESS, 2, 2],
+      ],
+      [
+        [PRESS, 1, 1],
+        [CURL, 2, 1],
+      ],
+    ]);
+  });
+
+  // One valid session in Sessions row 2 with one valid set in Sets row 2; each case breaks something.
+  const R = ref(1);
+  type Edit = (sessions: Cell[][], sets: Cell[][]) => void;
+  test.each<[string, Edit, [string, number | null, string | null, string][]]>([
+    ["a date that is text", (s) => (s[1]![1] = "2026-03-01"), [["Sessions", 2, "Date", "not a date"]]],
+    [
+      "an empty Session ID",
+      (s) => (s[1]![7] = null),
+      [
+        ["Sessions", 2, "Session ID", "empty"],
+        ["Sets", 2, "Session ID", "not in Sessions"],
+      ],
+    ],
+    ["a Session ID that is not a uuid", (s, x) => ((s[1]![7] = "session-1"), (x[1]![8] = "session-1")), [["Sessions", 2, "Session ID", "not a uuid"]]],
+    ["a duplicate Session ID", (s) => s.push([null, at("2026-03-02"), "B", null, null, null, null, R]), [["Sessions", 3, "Session ID", "duplicate"]]],
+    ["an empty Workout", (s) => (s[1]![2] = " "), [["Sessions", 2, "Workout", "empty"]]],
+    ["a note with a lone surrogate", (s) => (s[1]![6] = "Synthetic \uD800 note"), [["Sessions", 2, "Notes", "has a character the database cannot store"]]],
+    ["a set whose session is not in Sessions", (_, x) => (x[1]![8] = ref(9)), [["Sets", 2, "Session ID", "not in Sessions"]]],
+    ["a set dated off its session", (_, x) => (x[1]![1] = at("2026-03-02")), [["Sets", 2, "Date", "differs from its session"]]],
+    ["a set date that is a number", (_, x) => (x[1]![1] = 46082), [["Sets", 2, "Date", "not a date"]]],
+    ["a set under another Workout", (_, x) => (x[1]![2] = "B"), [["Sets", 2, "Workout", "differs from its session"]]],
+    ["an empty exercise name", (_, x) => (x[1]![3] = null), [["Sets", 2, "Exercise", "empty"]]],
+    ["an exercise name with U+0000", (_, x) => (x[1]![3] = "Synthetic\u0000press"), [["Sets", 2, "Exercise", "has a character the database cannot store"]]],
+    ["Set 0", (_, x) => (x[1]![4] = 0), [["Sets", 2, "Set", "not a whole number from 1"]]],
+    ["Set 1.5", (_, x) => (x[1]![4] = 1.5), [["Sets", 2, "Set", "not a whole number from 1"]]],
+    ["a duplicate set", (_, x) => x.push([...x[1]!]), [["Sets", 3, "Set", "duplicate"]]],
+    ["Done that is not Yes or No", (_, x) => (x[1]![7] = "Done"), [["Sets", 2, "Done", "not Yes or No"]]],
+    ["a done set with no weight", (_, x) => (x[1]![5] = null), [["Sets", 2, "Weight (kg)", "blank on a done set"]]],
+    ["a done set with no reps", (_, x) => (x[1]![6] = null), [["Sets", 2, "Reps", "blank on a done set"]]],
+    ["a weight of 0", (_, x) => (x[1]![5] = 0), [["Sets", 2, "Weight (kg)", "not a number above 0"]]],
+    ["a weight that is text", (_, x) => (x[1]![5] = "50"), [["Sets", 2, "Weight (kg)", "not a number above 0"]]],
+    ["an infinite weight", (_, x) => (x[1]![5] = Infinity), [["Sets", 2, "Weight (kg)", "not a number above 0"]]],
+    ["reps of 5.5", (_, x) => (x[1]![6] = 5.5), [["Sets", 2, "Reps", "not a whole number from 0 to 2147483647"]]],
+    ["reps of 2^31", (_, x) => (x[1]![6] = 2 ** 31), [["Sets", 2, "Reps", "not a whole number from 0 to 2147483647"]]],
+    ["reps of -1", (_, x) => (x[1]![6] = -1), [["Sets", 2, "Reps", "not a whole number from 0 to 2147483647"]]],
+    ["a set not done that keeps its weight and reps", (_, x) => (x[1]![7] = " no "), []],
+    ["Done in capitals", (_, x) => (x[1]![7] = "YES"), []],
+  ])("%s", (_name, edit, expected) => {
+    const sessions: Cell[][] = [SESSION_HEADER, [null, at("2026-03-01"), "A", null, null, null, null, R]];
+    const sets: Cell[][] = [SET_HEADER, [null, at("2026-03-01"), "A", PRESS, 1, 50, 5, "Yes", R]];
+    edit(sessions, sets);
+    expect(planImport({ Sessions: sessions, Sets: sets }, new Map()).errors.map((e) => [e.sheet, e.row, e.column, e.problem])).toEqual(expected);
+  });
+
+  test("a missing sheet or header row is an error", () => {
+    const sessions: Cell[][] = [SESSION_HEADER, [null, at("2026-03-01"), "A", null, null, null, null, R]];
+    expect(planImport({ Sessions: sessions }, new Map()).errors.map((e) => [e.sheet, e.row, e.problem])).toEqual([["Sets", null, "sheet missing"]]);
+    const misnamed = [[null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session id"], ...sessions.slice(1)];
+    expect(planImport({ Sessions: misnamed, Sets: [SET_HEADER] }, new Map()).errors.map((e) => [e.sheet, e.row, e.problem])).toEqual([
+      ["Sessions", null, "header row missing"],
+    ]);
+  });
+});
+
+// ---- The CLI ----
+
+let dir: string;
+let book: string;
+let bad: string;
+let mapFile: string;
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "bend-import-"));
+  const xlsx = (name: string, sheets: Record<string, unknown[][]>) => {
+    const path = join(dir, name);
+    return writeXlsxFile(Object.entries(sheets).map(([sheet, data]) => ({ sheet, data: data as never })))
+      .toFile(path)
+      .then(() => path);
+  };
+  const cell = (iso: string) => ({ value: at(iso), format: "yyyy-mm-dd" });
+  book = await xlsx("history.xlsx", fixture(cell));
+  bad = await xlsx("invalid.xlsx", invalid(cell));
+  mapFile = join(dir, "map.json");
+  writeFileSync(mapFile, JSON.stringify(MAP));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+let reports = 0;
+const freshReport = () => join(dir, `report-${++reports}.json`);
+const backupFile = (content: string, mtime = NOW): string => {
+  const path = join(dir, `backup-${++reports}.json`);
+  writeFileSync(path, content);
+  utimesSync(path, mtime, mtime);
+  return path;
+};
+const goodBackup = () => backupFile(JSON.stringify({ app: "bend", schemaVersion: 1, exportedAt: NOW.toISOString(), sessions: [], tables: {} }));
+
+/** Runs the CLI in-process with `db` behind BEND_IMPORT_DATABASE_URL, and checks its output leaks nothing. */
+const run = async (args: readonly string[], options: { db?: Db; env?: Record<string, string> } = {}) => {
+  const env = options.env ?? ENV;
+  const out: string[] = [];
+  const err: string[] = [];
+  let connected = 0;
+  const code = await main(args, env, {
+    connect: (url) => {
+      connected++;
+      expect(url).toBe(ENV.BEND_IMPORT_DATABASE_URL);
+      if (!options.db) throw new Error("this run has no database");
+      return options.db;
+    },
+    now: () => NOW,
+    print: (line) => out.push(line),
+    warn: (line) => err.push(line),
+  });
+  expectNoLeak(out, err);
+  return { code, out, err, connected };
+};
+
+const counts = async (pg: PGlite) =>
+  (await pg.query<{ sessions: number; sets: number }>("select (select count(*) from sessions)::int as sessions, (select count(*) from session_sets)::int as sets"))
+    .rows[0];
+
+describe("a dry run", () => {
+  test("offline, it prints the counts only and never connects", async () => {
+    expect(await run([book, "--offline", "--map", mapFile])).toEqual({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE), err: [HINT], connected: 0 });
+    // --dry-run is the default, and saying it changes nothing.
+    expect((await run([book, "--dry-run", "--offline", "--map", mapFile])).out).toEqual(fixtureSummary(OFFLINE, OFFLINE));
+  });
+
+  test("as a real process, its stdout holds the counts only", () => {
+    const proc = Bun.spawnSync({
+      cmd: [process.execPath, "scripts/import-xlsx.ts", book, "--offline", "--map", mapFile],
+      cwd: ROOT,
+      env: { PATH: process.env.PATH ?? "" },
+    });
+    const out = proc.stdout.toString().trimEnd().split("\n");
+    const err = proc.stderr.toString().trimEnd().split("\n");
+    expectNoLeak(out, err);
+    expect({ code: proc.exitCode, out, err }).toEqual({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE), err: [HINT] });
+  });
+
+  test("online, it looks the sessions up as bend_app in an empty database", async () => {
+    const pg = await migratedPglite();
+    const result = await run([book, "--map", mapFile], { db: pgliteDb(pg, "bend_app") });
+    expect(await counts(pg)).toEqual({ sessions: 0, sets: 0 });
+    await pg.close();
+    expect(result).toEqual({ code: 0, out: fixtureSummary(5, 0), err: [HINT], connected: 1 });
+  });
+
+  test("without BEND_IMPORT_DATABASE_URL it needs --offline", async () => {
+    expect(await run([book], { env: {} })).toMatchObject({ code: 2, err: [expect.stringContaining("BEND_IMPORT_DATABASE_URL")], connected: 0 });
+  });
+
+  test("--report writes the detail to a new file only its owner can read, with each flag's sheet and row", async () => {
+    const report = freshReport();
+    expect(await run([book, "--offline", "--map", mapFile, "--report", report])).toMatchObject({ code: 0, err: [] });
+    expect(statSync(report).mode & 0o777).toBe(0o600);
+    const json = JSON.parse(readFileSync(report, "utf8"));
+    expect(json.summary).toEqual(
+      Object.fromEntries(
+        fixtureSummary(OFFLINE, OFFLINE)
+          .map((l) => l.split(": "))
+          .map(([k, v]) => [k, /^\d+$/.test(v!) ? Number(v) : v]),
+      ),
+    );
+    expect(json.errors).toEqual([]);
+    expect(json.flags).toEqual([
+      { kind: "derived_total_mismatch", sheet: "Sessions", row: 6, ref: REF[1], doneSets: 3, derivedDoneSets: 3, totalReps: 99, derivedTotalReps: 34 },
+      { kind: "non_rotation_label", sheet: "Sessions", row: 8, ref: REF[3], label: "Intro" },
+      { kind: "possible_per_hand", sheet: "Sets", row: 17, ref: REF[4], exercise: CURL, weight: 12, rule: "median", against: 24 },
+      { kind: "possible_per_hand", sheet: "Sets", row: 18, ref: REF[4], exercise: CURL, weight: 12, rule: "median", against: 24 },
+    ]);
+    expect(json.unmappedNames).toEqual([ROW]);
+    expect(json.sessions).toEqual([5, 6, 9, 8, 10].map((row, i) => ({ ref: [REF[0], REF[1], REF[2], REF[3], REF[4]][i], sheet: "Sessions", row, status: "unchecked" })));
+  });
+
+  test.each([
+    ["in the repository", () => join(ROOT, "import-report.json")],
+    ["in a repository folder", () => join(ROOT, "db", "import-report.json")],
+    ["through a symlink into the repository", () => (symlinkSync(ROOT, join(dir, "repo-link")), join(dir, "repo-link", "import-report.json"))],
+  ])("refuses a --report %s and writes nothing", async (_label, target) => {
+    const report = target();
+    expect(await run([book, "--offline", "--report", report])).toMatchObject({ code: 2, out: [], err: [expect.stringContaining("inside the repository")] });
+    expect(existsSync(report)).toBe(false);
+  });
+
+  test("refuses to overwrite an existing --report", async () => {
+    const report = freshReport();
+    writeFileSync(report, "earlier report");
+    expect(await run([book, "--offline", "--report", report])).toMatchObject({ code: 2, out: [], err: [expect.stringContaining("already exists")] });
+    expect(readFileSync(report, "utf8")).toBe("earlier report");
+  });
+
+  test.each([
+    ["a repository file", () => join(ROOT, "package.json")],
+    ["a symlink to a repository file", () => (symlinkSync(join(ROOT, "package.json"), join(dir, "linked.xlsx")), join(dir, "linked.xlsx"))],
+  ])("refuses an input that is %s", async (_label, input) => {
+    expect(await run([input(), "--offline"])).toMatchObject({ code: 2, out: [], err: [expect.stringContaining("inside the repository")] });
+  });
+
+  test.each([
+    ["an array", "[]"],
+    ["a number for an id", JSON.stringify({ [PRESS]: 5 })],
+    ["an empty id", JSON.stringify({ [PRESS]: "" })],
+    ["a number for an entry's id", JSON.stringify({ [PRESS]: { id: 5 } })],
+    ["an unknown key", JSON.stringify({ [PRESS]: { id: "synthetic-press", barbell: true } })],
+    ["a dumbbell that is not a boolean", JSON.stringify({ [PRESS]: { dumbbell: "yes" } })],
+    ["text that is not JSON", `{ "${PRESS}": `],
+  ])("refuses a --map with %s, naming no exercise", async (_label, content) => {
+    const path = join(dir, `map-${++reports}.json`);
+    writeFileSync(path, content);
+    expect(await run([book, "--offline", "--map", path])).toMatchObject({ code: 2, out: [], err: [expect.stringContaining("--map")] });
+  });
+
+  test("a file with validation errors exits 1, and the report names each error's sheet, row and column", async () => {
+    const report = freshReport();
+    const result = await run([bad, "--offline", "--report", report]);
+    expect(result).toMatchObject({ code: 1, err: [] });
+    expect(result.out.at(-1)).toBe("validation errors: 6");
+    expect(JSON.parse(readFileSync(report, "utf8")).errors.map((e: Record<string, unknown>) => [e.sheet, e.row, e.column, e.problem])).toEqual([
+      ["Sessions", 3, "Session ID", "not a uuid"],
+      ["Sessions", 3, "Date", "not a date"],
+      ["Sets", 2, "Done", "not Yes or No"],
+      ["Sets", 3, "Weight (kg)", "blank on a done set"],
+      ["Sets", 4, "Weight (kg)", "not a number above 0"],
+      ["Sets", 5, "Session ID", "not in Sessions"],
+    ]);
+  });
+});
+
+describe("--apply", () => {
+  let pg: PGlite;
+  beforeAll(async () => {
+    pg = await migratedPglite();
+  });
+  afterAll(() => pg.close());
+
+  test("inserts every session and set as bend_app, stored as the sheet has them", async () => {
+    expect(await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: pgliteDb(pg, "bend_app") })).toEqual({
+      code: 0,
+      out: [...fixtureSummary(5, 0), "inserted: 5", "skipped (already present): 0"],
+      err: [HINT],
+      connected: 1,
+    });
+    // In date order, so seq keeps it, though the sheet has row 8 (2026-01-12) above row 9 (2026-01-09).
+    const sessions = await pg.query<Record<string, unknown>>(
+      "select source, source_ref, date::text, label, letter, recovery, note, client_key, tags from sessions order by seq",
+    );
+    expect(sessions.rows.map((r) => Object.values(r))).toEqual([
+      ["import_xlsx", REF[0], "2026-01-05", "A", "A", "Synthetic recovery good", null, null, []],
+      ["import_xlsx", REF[1], "2026-01-07", "B", "B", null, "Synthetic note two", null, []],
+      ["import_xlsx", REF[2], "2026-01-09", "C", "C", null, null, null, []],
+      ["import_xlsx", REF[3], "2026-01-12", "Intro", null, null, null, null, []],
+      ["import_xlsx", REF[4], "2026-01-14", "A", "A", null, null, null, []],
+    ]);
+    const sets = await pg.query<Record<string, unknown>>(
+      `select s.source_ref, x.exercise_order, x.exercise_id, x.exercise_name, x.set_no, x.weight::float8 as weight, x.weight_basis, x.reps, x.rir, x.done
+       from session_sets x join sessions s on s.id = x.session_id order by s.seq, x.exercise_order, x.set_no`,
+    );
+    expect(sets.rows.map((r) => Object.values(r))).toEqual([
+      [REF[0], 1, "synthetic-press", PRESS, 1, 55, null, 8, null, true],
+      [REF[0], 1, "synthetic-press", PRESS, 2, 55, null, 8, null, true],
+      [REF[0], 2, "synthetic-curl", CURL, 1, 24, "combined", 10, null, true],
+      [REF[0], 2, "synthetic-curl", CURL, 2, 24, "combined", 10, null, true],
+      [REF[1], 1, null, ROW, 1, 12.5, null, 12, null, true],
+      [REF[1], 1, null, ROW, 2, 12.5, null, 12, null, true],
+      [REF[1], 1, null, ROW, 3, null, null, null, null, false],
+      [REF[1], 2, "synthetic-curl", CURL, 1, 24, "combined", 10, null, true],
+      [REF[2], 1, "synthetic-curl", CURL, 1, 26, "combined", 8, null, true],
+      [REF[2], 1, "synthetic-curl", CURL, 2, 26, "combined", 8, null, true],
+      [REF[2], 2, "synthetic-press", PRESS, 1, 57.5, null, 6, null, true],
+      [REF[3], 1, "synthetic-press", PRESS, 1, 45, null, 10, null, true],
+      [REF[3], 1, "synthetic-press", PRESS, 2, null, null, null, null, false],
+      [REF[4], 1, "synthetic-curl", CURL, 1, 12, null, 10, null, true],
+      [REF[4], 1, "synthetic-curl", CURL, 2, 12, null, 9, null, true],
+      [REF[4], 1, "synthetic-curl", CURL, 3, 12, "combined", null, null, false],
+    ]);
+  });
+
+  test("a second apply inserts nothing, and a dry run then has nothing to insert", async () => {
+    const db = pgliteDb(pg, "bend_app");
+    expect((await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db })).out).toEqual([
+      ...fixtureSummary(0, 5),
+      "inserted: 0",
+      "skipped (already present): 5",
+    ]);
+    expect((await run([book, "--map", mapFile], { db })).out).toEqual(fixtureSummary(0, 5));
+    expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  });
+
+  test("a session stored after the lookup, as by a concurrent run, is skipped rather than stored twice", async () => {
+    const app = pgliteDb(pg, "bend_app");
+    const blind: Db = { query: app.query, readOnlySnapshot: async (queries) => queries.map(() => []) };
+    expect((await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: blind })).out).toEqual([
+      ...fixtureSummary(5, 0),
+      "inserted: 0",
+      "skipped (already present): 5",
+    ]);
+    expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  });
+
+  test("the imported sessions are sealed: no later set, update or delete", async () => {
+    const insertSet = `insert into session_sets (session_id, exercise_order, exercise_name, set_no, weight, reps, done)
+      select id, 9, 'Synthetic press', 1, 50, 5, true from sessions where source_ref = $1`;
+    await expect(pgliteDb(pg, "bend_app").query(insertSet, [REF[3]])).rejects.toThrow(/is already stored; its sets must be inserted with it/);
+    await expect(pg.query("update sessions set note = 'changed' where source = 'import_xlsx'")).rejects.toThrow(/append-only: UPDATE on sessions/);
+    await expect(pg.query("update session_sets set reps = 1")).rejects.toThrow(/append-only: UPDATE on session_sets/);
+    await expect(pg.query("delete from session_sets")).rejects.toThrow(/append-only: DELETE on session_sets/);
+    await expect(pg.query("delete from sessions where source = 'import_xlsx'")).rejects.toThrow(/append-only: DELETE on sessions/);
+    await expect(pgliteDb(pg, "bend_app").query("delete from sessions")).rejects.toThrow(/permission denied/);
+    expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  });
+});
+
+describe("--apply refuses and inserts nothing", () => {
+  let pg: PGlite;
+  beforeAll(async () => {
+    pg = await migratedPglite();
+  });
+  afterAll(async () => {
+    expect(await counts(pg)).toEqual({ sessions: 0, sets: 0 });
+    await pg.close();
+  });
+
+  const HOUR = 3_600_000;
+  test.each<[string, () => string[], string]>([
+    ["with no --backup", () => [book, "--apply"], "--backup"],
+    ["with --offline", () => [book, "--apply", "--offline", "--backup", goodBackup()], "--offline"],
+    ["when the backup is missing", () => [book, "--apply", "--backup", join(dir, "no-backup.json")], "not a file"],
+    [
+      "when the backup is over 60 minutes old",
+      () => [book, "--apply", "--backup", backupFile('{"app":"bend","tables":{}}', new Date(NOW.getTime() - HOUR - 60_000))],
+      "60 minutes",
+    ],
+    [
+      "when the backup is over 5 minutes in the future",
+      () => [book, "--apply", "--backup", backupFile('{"app":"bend","tables":{}}', new Date(NOW.getTime() + 6 * 60_000))],
+      "60 minutes",
+    ],
+    ["when the backup is not bend's", () => [book, "--apply", "--backup", backupFile('{"app":"other","tables":{}}')], "not a backup"],
+    ["when the backup has no tables", () => [book, "--apply", "--backup", backupFile('{"app":"bend","sessions":[]}')], "not a backup"],
+    ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not a backup"],
+  ])("%s, before connecting", async (_label, args, reason) => {
+    expect(await run(args(), { db: pgliteDb(pg, "bend_app") })).toMatchObject({ code: 2, out: [], err: [expect.stringContaining(reason)], connected: 0 });
+  });
+
+  test("when the file has validation errors", async () => {
+    const result = await run([bad, "--apply", "--backup", goodBackup()], { db: pgliteDb(pg, "bend_app") });
+    expect(result).toMatchObject({ code: 2, err: [HINT, "Refusing to apply: the file has 6 validation errors. Nothing was inserted."] });
+    expect(result.out.at(-1)).toBe("validation errors: 6");
+  });
+});
+
+test("a database error stops the run at that session without its message, stores none of it, and a rerun converges", async () => {
+  const pg = await migratedPglite();
+  const app = pgliteDb(pg, "bend_app");
+  // The database refuses the third session in insert order (sheet row 9): its first set becomes done with no weight.
+  const failing: Db = {
+    readOnlySnapshot: (queries) => app.readOnlySnapshot(queries),
+    query: (text, params = []) => {
+      if (params[0] !== REF[2]) return app.query(text, params);
+      const sets = JSON.parse(String(params[6])) as Record<string, unknown>[];
+      return app.query(text, [...params.slice(0, 6), JSON.stringify(sets.map((s, i) => (i === 0 ? { ...s, weight: null } : s)))]);
+    },
+  };
+  const args = [book, "--apply", "--backup", goodBackup(), "--map", mapFile];
+  const first = await run(args, { db: failing });
+  expect(first).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 2", "skipped (already present): 0"] });
+  expect(first.err.at(-1)).toBe(
+    "Stopped at Sessions row 9: the database refused it (SQLSTATE 23514, constraint session_sets_check). Nothing from that session was stored. Rerun to continue.",
+  );
+  expect((await pg.query("select source_ref from sessions order by seq")).rows).toEqual([{ source_ref: REF[0] }, { source_ref: REF[1] }]);
+  expect(await counts(pg)).toEqual({ sessions: 2, sets: 8 });
+
+  expect((await run(args, { db: app })).out).toEqual([...fixtureSummary(3, 2), "inserted: 3", "skipped (already present): 2"]);
+  expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  await pg.close();
+});
