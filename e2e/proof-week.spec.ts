@@ -88,6 +88,8 @@ test("INP lab proxy: Start workout taps at 4x CPU slowdown", async ({ page }) =>
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   type Entry = { name: string; duration: number; id: number };
+  // Without event timing, every tap would read as an under-threshold 0, so a missing API fails here instead.
+  expect(await page.evaluate(() => PerformanceObserver.supportedEntryTypes.includes("event"))).toBe(true);
   await page.evaluate(() => {
     const w = window as unknown as { __events: Entry[] };
     w.__events = [];
@@ -112,9 +114,8 @@ test("INP lab proxy: Start workout taps at 4x CPU slowdown", async ({ page }) =>
   // No entry means the tap finished under the 16 ms reporting threshold.
   const durations = taps.map((entries) => Math.max(0, ...entries.map((e) => e.duration)));
   const report = { cpuSlowdown: 4, taps: durations.length, worstMs: Math.max(...durations), durationsMs: durations, entries: taps };
+  mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, "inp-start-workout.json"), JSON.stringify(report, null, 2));
   console.log(`INP lab proxy, Start workout: ${durations.length} taps, ${durations.join(", ")} ms, worst ${report.worstMs} ms`);
-  // The observer saw the taps, so a 0 is a fast tap rather than a missing measurement.
-  expect(taps.some((entries) => entries.length > 0)).toBe(true);
   expect(report.worstMs).toBeLessThanOrEqual(200);
 });
