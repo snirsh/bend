@@ -73,7 +73,8 @@ export const syncSessions = (sessions: readonly LoggedSession[]): Promise<SyncRe
 type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
 
 const LOCAL: Auth = { kind: "local" };
-const PROBE_MS = 4_000;
+// Health alone may wait 3 s on the database, and a cold function adds more. The probe never holds up the app.
+const PROBE_MS = 8_000;
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 
@@ -81,12 +82,14 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
  * Asks the server where this device stands. Health must say the database is ok before anything else is asked,
  * and any other answer, a failure or no answer within the probe's time is local: the app runs from IndexedDB as before.
  */
-export const probeAuth = async (fetch: Fetch, signal: AbortSignal = AbortSignal.timeout(PROBE_MS)): Promise<Auth> => {
-  const get = async (path: string) => {
-    const response = await fetch(path, { signal });
-    return { status: response.status, body: await response.json().catch((): unknown => undefined) };
-  };
+export const probeAuth = async (fetch: Fetch, limit?: AbortSignal): Promise<Auth> => {
   try {
+    // Built in here: a browser without AbortSignal.timeout throws, and that is local too, not a probe that never settles.
+    const signal = limit ?? AbortSignal.timeout(PROBE_MS);
+    const get = async (path: string) => {
+      const response = await fetch(path, { signal });
+      return { status: response.status, body: await response.json().catch((): unknown => undefined) };
+    };
     const health = await get("/api/health");
     if (health.status !== 200 || !isObject(health.body) || health.body.db !== "ok") return LOCAL;
     const me = await get("/api/me");

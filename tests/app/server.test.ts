@@ -115,6 +115,16 @@ describe("probeAuth", () => {
     expect(asked).toEqual(["/api/health"]);
   });
 
+  test("a browser without AbortSignal.timeout is local, and the probe still settles", async () => {
+    const timeout = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: undefined });
+    try {
+      expect(await probeAuth(server({ "/api/health": json({ db: "ok" }) }).fetch)).toEqual({ kind: "local" });
+    } finally {
+      Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: timeout });
+    }
+  });
+
   test("the time limit covers the whole probe, not each request", async () => {
     // Each answer comes well inside the limit; all three together do not.
     const slow = (body: unknown, status = 200) => ({ afterMs: 30, respond: json(body, status) });
