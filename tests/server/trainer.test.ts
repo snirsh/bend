@@ -222,6 +222,16 @@ describe("approving a proposal", () => {
     });
   });
 
+  test("a proposal an active row is based on is not pending, even when that row is dated before it", async () => {
+    const { tab, pg, trainer } = await signedIn();
+    const proposal = await propose(trainer);
+    await pgliteDb(pg).query(
+      "insert into plan_revisions (author, status, reason, plan, based_on, created_at) select 'snir', 'active', reason, plan, id, '2026-01-01T00:00:00Z' from plan_revisions where id = $1",
+      [proposal],
+    );
+    expect((await tab.get("/api/trainer/feed")).body).toMatchObject({ activePlan: { basedOn: proposal }, pendingProposals: [] });
+  });
+
   test("a trainer activation dated far in the future does not outlast a later plan from the owner", async () => {
     const { tab, pg, trainer } = await signedIn();
     const proposal = await propose(trainer);

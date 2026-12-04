@@ -20,8 +20,8 @@ const LATEST_ACTIVE = "select * from plan_revisions where status = 'active' orde
 const ACTIVE_PLAN: Query = { text: `select (select ${revision("r")} from (${LATEST_ACTIVE}) r) as value` };
 
 /**
- * Proposals newer than the current plan, oldest first, less those whose approval question was last answered
- * 'reject'. An accepted proposal stays pending until the trainer activates it.
+ * Proposals newer than the current plan, oldest first, less those some active row is based on and those whose
+ * approval question was last answered 'reject'. An accepted proposal stays pending until it is activated.
  */
 const PENDING_PROPOSALS: Query = {
   text: `
@@ -35,6 +35,7 @@ const PENDING_PROPOSALS: Query = {
     from plan_revisions r left join verdicts v on v.proposal_id = r.id
     where r.status = 'proposed'
       and r.created_at > coalesce((select created_at from (${LATEST_ACTIVE}) active), '-infinity')
+      and not exists (select 1 from plan_revisions a where a.status = 'active' and a.based_on = r.id)
       and v.body is distinct from 'reject'`,
 };
 
