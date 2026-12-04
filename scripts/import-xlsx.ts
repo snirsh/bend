@@ -4,6 +4,7 @@
 // (connects to BEND_IMPORT_DATABASE_URL)
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import { parseArgs as parseFlags } from "node:util";
+import { strFromU8, unzipSync } from "fflate";
 import { readSheet, SheetNotFoundError, type CellValue } from "read-excel-file/node";
 import { neonDb, type Db } from "../server/db.ts";
 import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
@@ -67,7 +68,7 @@ export type Problem =
   | "sheet missing"
   | "header row missing"
   | "header label repeated"
-  | "has no sets in Sets"
+  | "has no done sets in Sets"
   | "empty"
   | "not a date"
   | "not a uuid"
@@ -219,8 +220,9 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
   const sessionLines = linesOf(workbook, "Sessions", errors);
   const sheetErrors = errors.length;
   const setLines = linesOf(workbook, "Sets", errors);
-  // Only a Sets sheet that was read can show that a session has no sets.
-  const setRefs = errors.length === sheetErrors ? new Set(setLines.map((line) => refOf(line.cells.ref))) : null;
+  // Only a Sets sheet that was read can show that a session has no done sets.
+  const doneRefs =
+    errors.length === sheetErrors ? new Set(setLines.filter((line) => DONE.get(text(line.cells.done).toLowerCase())).map((line) => refOf(line.cells.ref))) : null;
 
   const refs = new Set<string>(); // every Session ID in Sessions, including rows with errors
   const heads = new Map<string, Head>();
@@ -238,7 +240,7 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     const label = text(cells.workout);
     if (!label) report("workout", "empty");
     // A stored session is sealed, so its sets can never be added later.
-    if (setRefs && Number(text(cells.doneSets)) > 0 && !setRefs.has(ref)) report("doneSets", "has no sets in Sets");
+    if (doneRefs && Number(text(cells.doneSets)) > 0 && !doneRefs.has(ref)) report("doneSets", "has no done sets in Sets");
     const recovery = cells.recovery === null ? null : str(cells.recovery);
     const note = cells.notes === null ? null : str(cells.notes);
     for (const [key, value] of [
@@ -325,11 +327,21 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
 // ---- Boundary ----
 
 /**
+ * A workbook whose dates count from 1904 says so with date1904 on workbookPr. read-excel-file reads only "1" as true,
+ * so a file that spells it "true" would have every date read 1462 days early. Such a file is refused.
+ */
+const MISREAD_DATES = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?!(?:0|1|false)["'])/;
+
+/**
  * The sheets planImport reads, and no other, so an unreadable Progress sheet changes nothing. A missing one is left out.
  * The file is read once, so both sheets come from the same version of it.
  */
-const readWorkbook = async (path: string): Promise<Workbook> => {
+const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { refused: string }> => {
   const bytes = await readFile(path);
+  const workbookXml = unzipSync(bytes, { filter: (file) => file.name === "xl/workbook.xml" })["xl/workbook.xml"];
+  if (workbookXml && MISREAD_DATES.test(strFromU8(workbookXml))) {
+    return { refused: "Refusing to read the input file: it marks its 1904 date system in a form the reader misreads. Save it again from Excel or Sheets." };
+  }
   const read = (sheet: SheetName) =>
     readSheet(bytes, sheet).then(
       (data) => [[sheet, data] as const],
@@ -338,17 +350,22 @@ const readWorkbook = async (path: string): Promise<Workbook> => {
         throw error;
       },
     );
-  return Object.fromEntries((await Promise.all((Object.keys(COLUMNS) as SheetName[]).map(read))).flat());
+  return { workbook: Object.fromEntries((await Promise.all((Object.keys(COLUMNS) as SheetName[]).map(read))).flat()) };
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const catalogId = (value: unknown): value is string => typeof value === "string" && value !== "" && !unstorableText(value);
 
-/** The --map file's entries, or null when any entry is not a catalog id or { id?, dumbbell? }. */
+/**
+ * The --map file's entries, or null when any entry is not a catalog id or { id?, dumbbell? }, or two names are one
+ * once trimmed. Names are trimmed, like the exercise names read from the sheet.
+ */
 const parseMap = (json: unknown): ExerciseMap | null => {
   if (!isObject(json)) return null;
   const map = new Map<string, { id: string | null; dumbbell: boolean | null }>();
-  for (const [name, entry] of Object.entries(json)) {
+  for (const [key, entry] of Object.entries(json)) {
+    const name = key.trim();
+    if (map.has(name)) return null;
     if (catalogId(entry)) map.set(name, { id: entry, dumbbell: null });
     else if (
       isObject(entry) &&
@@ -432,10 +449,13 @@ const errno = (error: unknown): string => {
   return typeof code === "string" ? code : "no error code";
 };
 
-/** The SQLSTATE of an error Postgres returned, or null for any other error, such as a lost connection (ECONNRESET). */
+/**
+ * The SQLSTATE of an error Postgres returned, or null for any other error. Postgres sends a severity with every error;
+ * a lost connection (ECONNRESET, EPIPE) has a code but no severity.
+ */
 const postgresCode = (error: unknown): string | null => {
-  const { code } = isObject(error) ? error : {};
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+  const { code, severity } = isObject(error) ? error : {};
+  return typeof severity === "string" && typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : null;
 };
 
 /** The SQLSTATE and constraint of a database error. Never its message: Postgres quotes the failing row's values. */
@@ -547,8 +567,10 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
     const stale = await staleBackup(mode.backup, io.now());
     if (stale) return refuse(stale);
   }
-  const workbook = await readWorkbook(input).catch(() => null);
-  if (workbook === null) return refuse("Cannot read the input file as an .xlsx workbook.");
+  const read = await readWorkbook(input).catch(() => null);
+  if (read === null) return refuse("Cannot read the input file as an .xlsx workbook.");
+  if ("refused" in read) return refuse(read.refused);
+  const { workbook } = read;
 
   const plan = planImport(workbook, map);
   const db = offline || url === null ? null : io.connect(url);

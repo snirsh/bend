@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PGlite } from "@electric-sql/pglite";
 import readXlsxFile from "read-excel-file/node";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import writeXlsxFile from "write-excel-file/node";
 import { backup, type Backup } from "../../scripts/backup.ts";
 import { main, planImport, type Cell, type Plan, type Workbook } from "../../scripts/import-xlsx.ts";
@@ -349,12 +350,17 @@ describe("planImport", () => {
       [["Sessions", 3, "Session ID", "duplicate"]],
     ],
     ["a set whose Session ID is its session's in capitals", (_, x) => (x[1]![8] = R.toUpperCase()), []],
-    ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "has no sets in Sets"]]],
-    ["Done sets typed as text above 0 and no rows in Sets", (s, x) => ((s[1]![3] = "2"), x.splice(1)), [["Sessions", 2, "Done sets", "has no sets in Sets"]]],
+    ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "has no done sets in Sets"]]],
+    ["Done sets typed as text above 0 and no rows in Sets", (s, x) => ((s[1]![3] = "2"), x.splice(1)), [["Sessions", 2, "Done sets", "has no done sets in Sets"]]],
     [
       "a repeated Sets header label, without also blaming every session for having no sets",
       (s, x) => ((s[1]![3] = 1), (x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)),
       [["Sets", 1, "Weight (kg)", "header label repeated"]],
+    ],
+    [
+      "Done sets above 0 and only a not-done row in Sets",
+      (s, x) => ((s[1]![3] = 1), (x[1]![5] = null), (x[1]![6] = null), (x[1]![7] = "No")),
+      [["Sessions", 2, "Done sets", "has no done sets in Sets"]],
     ],
     ["Done sets 0 and no rows in Sets", (s, x) => ((s[1]![3] = 0), x.splice(1)), []],
     ["blank Done sets and no rows in Sets", (_, x) => x.splice(1), []],
@@ -578,6 +584,32 @@ describe("a dry run", () => {
     writeFileSync(broken, Buffer.from(raw.replaceAll("xl/worksheets/sheet3.xml", "xl/worksheets/sheetX.xml"), "latin1"));
     await expect(readXlsxFile(broken)).rejects.toThrow();
     expect(await run([broken, "--offline", "--map", mapFile])).toEqual({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE), err: [HINT], connected: 0 });
+  });
+
+  // read-excel-file reads only date1904="1" as the 1904 date system, so "true" would shift every date by 1462 days.
+  test.each([
+    [
+      "true",
+      { code: 2, out: [], err: ["Refusing to read the input file: it marks its 1904 date system in a form the reader misreads. Save it again from Excel or Sheets."] },
+    ],
+    ["false", { code: 0, out: fixtureSummary(OFFLINE, OFFLINE), err: [HINT] }],
+  ])('a workbook marked date1904="%s"', async (value, expected) => {
+    const files = unzipSync(readFileSync(book));
+    const workbookXml = strFromU8(files["xl/workbook.xml"]!);
+    expect(workbookXml).toContain("<workbookPr/>");
+    files["xl/workbook.xml"] = strToU8(workbookXml.replace("<workbookPr/>", `<workbookPr date1904="${value}"/>`));
+    const marked = join(dir, `date1904-${value}.xlsx`);
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject(expected);
+  });
+
+  test("map names are trimmed like the sheet's, and two names that trim to one are refused", async () => {
+    const spaced = join(dir, "map-spaced.json");
+    writeFileSync(spaced, JSON.stringify({ [`  ${PRESS} `]: "synthetic-press", [CURL]: { id: "synthetic-curl" } }));
+    expect(await run([book, "--offline", "--map", spaced])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+    const clash = join(dir, "map-clash.json");
+    writeFileSync(clash, JSON.stringify({ [PRESS]: "synthetic-press", [` ${PRESS}`]: "synthetic-other" }));
+    expect(await run([book, "--offline", "--map", clash])).toMatchObject({ code: 2, out: [] });
   });
 
   test("a workbook with no Sets sheet has that one validation error", async () => {
@@ -890,6 +922,7 @@ test("a database error stops the run at that session without its message, stores
 test.each([
   ["with no code", new Error("Synthetic network failure")],
   ["with a socket error code", Object.assign(new Error("Synthetic network failure"), { code: "ECONNRESET" })],
+  ["with a five-letter socket error code", Object.assign(new Error("Synthetic network failure"), { code: "EPIPE" })],
 ])("a reply lost after the commit (%s) stops the run without saying the session was not stored, and a rerun skips it", async (_label, lost) => {
   const pg = await migratedPglite();
   const app = pgliteDb(pg, "bend_app");
