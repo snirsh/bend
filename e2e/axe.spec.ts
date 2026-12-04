@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { importBackup, logPrefilled, mockupHistory } from "./helpers.ts";
+import { importBackup, logPrefilled, mockServer, mockupHistory, openWeek, openWorkout, sessionOn } from "./helpers.ts";
 
 /** Where the raw axe results go. Outside the repo by default. */
 const OUT = process.env.AXE_OUT ?? join(process.env.HOME ?? ".", "code/bend-loops-notes/proof/axe");
@@ -10,11 +10,13 @@ const OUT = process.env.AXE_OUT ?? join(process.env.HOME ?? ".", "code/bend-loop
 const states: Record<string, (page: Page) => Promise<void>> = {
   fresh: async (page) => {
     await page.goto("/");
+    await openWorkout(page);
     await expect(page.getByText("pick a starting weight")).toBeVisible();
   },
   "mid-session-tooltip-open": async (page) => {
     await page.goto("/");
     await importBackup(page, mockupHistory());
+    await openWorkout(page);
     for (let i = 0; i < 3; i++) await logPrefilled(page);
     await page.getByRole("button", { name: /More about the .* cue/ }).click();
     await expect(page.getByRole("tooltip")).toBeVisible();
@@ -22,18 +24,44 @@ const states: Record<string, (page: Page) => Promise<void>> = {
   "loop-playing": async (page) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto("/");
+    await openWorkout(page);
     await expect(page.locator(".loop canvas")).toBeVisible();
     await expect(page.getByRole("button", { name: "Pause squat loop" })).toBeVisible();
   },
   "loop-step-through": async (page) => {
     await page.goto("/");
+    await openWorkout(page);
     await expect(page.locator(".loop canvas")).toBeVisible();
     await page.getByRole("button", { name: "Next step" }).click();
     await expect(page.getByRole("group", { name: "Squat movement loop" }).getByRole("status")).toHaveText(/ of /);
   },
+  "week-empty": (page) => openWeek(page, "2026-01-04"),
+  "week-midweek-nudge": async (page) => {
+    await openWeek(page, "2026-01-07", [sessionOn("2026-01-01", "A")]);
+    await expect(page.getByRole("status").filter({ hasText: "Every training day left" })).toBeVisible();
+  },
+  "week-friday-rest": async (page) => {
+    await openWeek(page, "2026-01-09", [sessionOn("2026-01-05", "A")]);
+    await expect(page.locator('.slot[data-state="missed"]')).toBeVisible();
+    await expect(page.locator('.slot[data-state="optional"]')).toBeVisible();
+  },
+  "sign-in": async (page) => {
+    await mockServer(page, "signed-out");
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  },
+  "setup-error": async (page) => {
+    await mockServer(page, "unregistered");
+    await page.route("**/api/auth/register/options", (route) => route.fulfill({ status: 403, json: { error: "wrong setup token" } }));
+    await page.goto("/");
+    await page.getByLabel("Setup token").fill("synthetic-setup-token-0123");
+    await page.getByRole("button", { name: "Set up passkey" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+  },
   finished: async (page) => {
     await page.goto("/");
     await importBackup(page, mockupHistory());
+    await openWorkout(page);
     for (let i = 0; i < 9; i++) await logPrefilled(page);
     await page.getByRole("button", { name: "Finish session" }).click();
     await expect(page.getByRole("heading", { name: /saved/ })).toBeVisible();

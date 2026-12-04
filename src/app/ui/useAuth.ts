@@ -1,0 +1,53 @@
+import { useCallback, useEffect, useState } from "react";
+import { logout, probeAuth, type Auth } from "../server.ts";
+
+/**
+ * Starts "checking" and never holds up the app: the probe settles in the background, and any failure is local.
+ * Signed out, the Sign in screen is offered only if the probe settled before the first tap or key press, so it never
+ * replaces a screen in use. Otherwise, and after "Continue on this device", sign-in waits in the menu.
+ */
+export const useAuth = () => {
+  const [auth, setAuth] = useState<Auth>({ kind: "checking" });
+  const [deferred, setDeferred] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    let touched = false;
+    const touch = () => {
+      touched = true;
+    };
+    window.addEventListener("pointerdown", touch, true);
+    window.addEventListener("keydown", touch, true);
+    const settled = () => {
+      window.removeEventListener("pointerdown", touch, true);
+      window.removeEventListener("keydown", touch, true);
+    };
+    void probeAuth(fetch).then((found) => {
+      settled();
+      if (!live) return;
+      setDeferred(touched);
+      setAuth(found);
+    });
+    return () => {
+      live = false;
+      settled();
+    };
+  }, []);
+
+  /** Resolves false when the server did not confirm, and the session stays signed in. */
+  const signOut = useCallback(async (): Promise<boolean> => {
+    try {
+      await logout();
+    } catch {
+      return false;
+    }
+    setDeferred(false);
+    setAuth({ kind: "signed-out", registered: true });
+    return true;
+  }, []);
+
+  const defer = useCallback(() => setDeferred(true), []);
+  const offerSignIn = useCallback(() => setDeferred(false), []);
+
+  return { auth, setAuth, signOut, signingIn: auth.kind === "signed-out" && !deferred, defer, offerSignIn: auth.kind === "signed-out" && deferred ? offerSignIn : null };
+};

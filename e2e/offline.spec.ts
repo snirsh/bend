@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { logPrefilled, moveFiles, savedHistory } from "./helpers.ts";
+import { logPrefilled, moveFiles, openWorkout, savedHistory } from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -26,6 +26,7 @@ test("after one online load, a full session logs and saves offline", async ({ pa
 
   await context.setOffline(true);
   await page.reload();
+  await openWorkout(page);
   await expect(page.getByRole("heading", { name: "Squat · set 1 of 3" })).toBeVisible();
   // The fonts came from the precache too.
   expect(await page.evaluate(() => document.fonts.check('16px "Geist Mono"'))).toBe(true);
@@ -48,8 +49,10 @@ test("after one online load, a full session logs and saves offline", async ({ pa
   await expect(page.getByRole("heading", { name: "Session A saved" })).toBeVisible();
   await expect(page.locator('[data-timer="cooldown"]')).toHaveAttribute("data-state", "run");
 
+  // A reload after finishing lands on this week, with today's session done.
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Session A saved" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Done for today" })).toBeVisible();
+  await expect(page.locator('.slot[data-state="done"]')).toHaveText([/^Session A, Done · /]);
   const history = await savedHistory(page);
   expect(history).toHaveLength(1);
   expect(history[0]!.letter).toBe("A");

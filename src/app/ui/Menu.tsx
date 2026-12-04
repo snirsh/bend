@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import type { useSession } from "./useSession.ts";
+import type { SessionApi } from "./AppBar.tsx";
 
-type Props = { readonly session: ReturnType<typeof useSession> };
+type Props = { readonly session: SessionApi };
 
 const download = (text: string, name: string) => {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -10,14 +10,14 @@ const download = (text: string, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-/** Out-of-the-way actions: backup export/import, finishing early, notification opt-in. */
+/** Out-of-the-way actions: backup export/import, finishing early, notification opt-in, signing out. */
 export const Menu = ({ session }: Props) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [permission, setPermission] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
-  const { phase } = session;
+  const { phase, signOut, signIn } = session;
   const logged = phase.kind === "active" ? phase.workout.logged.length : 0;
 
   const exportNow = () => {
@@ -67,6 +67,27 @@ export const Menu = ({ session }: Props) => {
           {permission === "default" && (
             <button className="tbtn" type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
               Notify me when rest ends
+            </button>
+          )}
+          {signIn && phase.kind === "week" && (
+            <button
+              className="tbtn"
+              type="button"
+              onClick={() => {
+                dialog.current?.close();
+                signIn();
+              }}
+            >
+              Sign in
+            </button>
+          )}
+          {signOut && (
+            <button
+              className="tbtn"
+              type="button"
+              onClick={() => void signOut().then((ok) => ok || setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." }))}
+            >
+              Sign out
             </button>
           )}
           <button className="tbtn" type="button" onClick={() => dialog.current?.close()}>

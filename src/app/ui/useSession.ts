@@ -16,21 +16,20 @@ export const activePlan: Plan = realSplitMissing ? devFixturePlan : realPlan;
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
+  | { readonly kind: "week"; readonly history: readonly LoggedSession[] }
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
   | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession };
 
 const fresh = (history: readonly LoggedSession[]): InProgress => startWorkout(nextSession(history, activePlan, today()), activePlan);
 
 /**
- * Where the app is on load: a saved workout resumes; with none, a session already finished
- * today shows as finished; otherwise the engine prescribes the next one.
+ * Where the app is on load: a workout with sets logged today resumes, so a reload mid-set lands on the set; otherwise
+ * this week. The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null): Phase => {
   if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
-  const todays = history.filter((s) => s.date === today());
-  const latest = todays.at(-1);
-  if (latest) return { kind: "finished", history, session: latest };
-  return { kind: "active", history, workout: fresh(history) };
+  nextSession(history, activePlan, today());
+  return { kind: "week", history };
 };
 
 export const useSession = () => {
@@ -107,38 +106,43 @@ export const useSession = () => {
     }
   }, [store, phase]);
 
-  const discard = useCallback(async () => {
-    if (!store || phase.kind !== "active") return;
-    await store.clearInProgress();
-    setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
-  }, [store, phase]);
-
   const startNext = useCallback(() => {
-    if (phase.kind !== "finished") return;
+    if (phase.kind !== "week" && phase.kind !== "finished") return;
     setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
   }, [phase]);
+
+  /** Back to this week. With sets logged, the way out is Finish early. */
+  const home = useCallback(() => {
+    // While a save runs, its first set may be on its way to disk.
+    if (saving) return;
+    if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) setPhase({ kind: "week", history: phase.history });
+  }, [phase, saving]);
 
   const exportFile = useCallback((): string | null => {
     if (phase.kind === "loading" || phase.kind === "failed") return null;
     return JSON.stringify(toBackup(phase.history, new Date().toISOString()), null, 2);
   }, [phase]);
 
-  /** Merges a backup into the stored history. Returns a message for the user. */
+  /** Merges a backup into the stored history and stays on the same screen. Returns a message for the user. */
   const importFile = useCallback(
     async (text: string): Promise<{ ok: boolean; message: string }> => {
-      if (!store || (phase.kind !== "active" && phase.kind !== "finished")) return { ok: false, message: "Still loading." };
+      if (!store || phase.kind === "loading" || phase.kind === "failed") return { ok: false, message: "Still loading." };
       const parsed = parseBackup(text, today());
       if (!parsed.ok) return { ok: false, message: parsed.error };
       const { added, duplicates } = mergeHistory(phase.history, parsed.backup.sessions);
       await store.addSessions(added);
       const history = await store.loadHistory();
-      const saved = phase.kind === "active" && phase.workout.logged.length > 0 ? phase.workout : null;
-      setPhase(settle(history, saved));
+      // A workout with nothing logged yet is prescribed again from the new history.
+      // Applied to the phase as it is now, since the screen may have moved on while the import ran.
+      setPhase((now) => {
+        if (now.kind === "loading" || now.kind === "failed") return now;
+        return now.kind === "active" && now.workout.logged.length === 0 ? { kind: "active", history, workout: fresh(history) } : { ...now, history };
+      });
       const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
       return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
     },
     [store, phase],
   );
 
-  return { phase, saving, saveError, log, roughNight, finish, discard, startNext, exportFile, importFile };
+  return { phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile };
 };

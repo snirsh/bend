@@ -48,7 +48,7 @@ A bridge lasts 14 days from the first session after the gap, and a return inside
 
 ## App
 
-The in-workout logging screen is a Vite + Preact (React compat) PWA in `src/app`. It works offline, has no backend and makes no network calls beyond its own files.
+The app is a Vite + Preact (React compat) PWA in `src/app`. It works offline from IndexedDB. Beyond its own files, it calls only its own `/api`, for the sign-in check and the passkey ceremonies below.
 
 ```sh
 bun install
@@ -60,7 +60,13 @@ PORT=47320 bun run e2e  # PORT moves preview and Playwright; DEV_PORT moves dev
 bun run e2e        # Playwright against the preview build
 ```
 
-`bun test` runs only `tests/` (see `bunfig.toml`). The Playwright specs in `e2e/` need a fresh `bun run build`. `PROOF=1 bun run e2e e2e/proof.spec.ts` also writes screenshots, a video and the INP measurement outside the repo.
+`bun test` runs only `tests/` (see `bunfig.toml`). The Playwright specs in `e2e/` need a fresh `bun run build`. `PROOF=1 bun run e2e e2e/proof.spec.ts` also writes screenshots, a video and the INP measurement outside the repo, and `e2e/proof-week.spec.ts` does the same for This Week and sign-in.
+
+**This Week.** The app opens on This Week, unless a workout has sets logged today: that workout resumes, so a reload mid-set lands on the set. This Week shows the week, Sunday to Saturday, as slots: the sessions done this week first, then the rest of the A/B/C rotation. Start workout opens the next session. Before the first set, and on the finished screen, the back control returns to This Week. Once a set is logged, the way out is Finish early. Import keeps you on the screen you were on.
+
+**The weekly rule** lives in `src/plan/week.ts`. `DEFAULT_WEEK` makes Sunday to Thursday training days, with 3 slots and a minimum of 2 sessions. Until the last training day has passed, the first slot still to do is Next on a training day and Open on any other day. After it, the slots up to the minimum that are still to do are Missed and the rest are Optional, so a third session is never missed. The nudge shows when every training day left is needed to reach the minimum and today's workout alone would not reach it. Today counts as a day left only when it is a training day with nothing logged yet.
+
+**Sign-in.** On load the app asks `GET /api/health` in the background and never waits for the answer. Only `{"db":"ok"}` leads to the next questions: `GET /api/me`, then `GET /api/auth/status` when signed out. Signed out, the app shows Sign in with the passkey, or passkey setup with the setup token when no passkey exists yet. Continue on this device dismisses it until the next page load. Any other answer, a failure, or no answer within 4 seconds keeps the app local. The setup token goes only in the `x-bend-setup-token` header and is never stored. Signed in, the ⋯ menu has Sign out.
 
 **Screen.** The engine prescribes the session from the history in IndexedDB and the device's local date. Sets run in superset order (A1, B1, A2, B2, then straight sets). Weight comes from the prescription, or from the last set logged this session for that exercise. Reps come from the same set last time, or the target. Log set saves the set and starts the 2:00 rest. Finish saves the session and starts the 5:00 cooldown. The workout in progress is saved after every change, so a reload resumes it.
 
@@ -80,7 +86,7 @@ No database exists yet. Until the operator provisions one, every `/api` endpoint
 
 `api/index.ts` is the Vercel function. It hands every `/api/*` request to `server/app.ts`, which talks to Neon Postgres over HTTP.
 
-**Endpoints.** `POST /api/auth/register/options` and `/verify` add the one passkey. They need the `x-bend-setup-token` header and work only while no active passkey exists. `POST /api/auth/login/options` and `/verify` sign in. `POST /api/auth/logout` signs out. `GET /api/me` says who is signed in. `POST /api/sessions` takes a backup file (`app: "bend"`, `schemaVersion: 1`), checks it with the same rules as import, and stores the sessions it does not have yet. Challenges and the login session are signed, short-lived `HttpOnly` cookies.
+**Endpoints.** `POST /api/auth/register/options` and `/verify` add the one passkey. They need the `x-bend-setup-token` header and work only while no active passkey exists. `POST /api/auth/login/options` and `/verify` sign in. `POST /api/auth/logout` signs out. `GET /api/auth/status` says whether an active passkey exists, so the app can offer sign-in or setup; it needs no sign-in and writes nothing. `GET /api/me` says who is signed in. `POST /api/sessions` takes a backup file (`app: "bend"`, `schemaVersion: 1`), checks it with the same rules as import, and stores the sessions it does not have yet. Challenges and the login session are signed, short-lived `HttpOnly` cookies.
 
 **Known limits of stateless cookies.** Logout clears the cookie only in that browser. A copied session cookie works for up to 12 hours unless its passkey is revoked, and every signed-in request checks for a revocation. Each login challenge signs in once: the server records it in `passkey_challenge_uses` when it is used. Two registrations at the same instant can both succeed. Both need the setup token, so both passkeys are the operator's, and the operator can revoke one. A registration the server refuses can still leave a passkey on the device. Each registration has its own user handle, so that passkey sits beside the stored one instead of replacing it. Sign-in offers only the stored one, and the extra one can be deleted on the device.
 

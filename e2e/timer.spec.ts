@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { logPrefilled, restTime, seconds } from "./helpers.ts";
+import { logPrefilled, openWorkout, restTime, seconds } from "./helpers.ts";
 
 const setVisibility = (page: Page, state: "hidden" | "visible") =>
   page.evaluate((s) => {
@@ -24,6 +24,7 @@ let startedAt = 0;
 test.beforeEach(async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
+  await openWorkout(page);
   await logPrefilled(page);
   await expect(page.locator('[data-timer="rest"]')).toHaveAttribute("data-state", "run");
   // The start time the app stored, so the gap is measured from the real start.

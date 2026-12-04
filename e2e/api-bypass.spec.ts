@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logPrefilled, mockupHistory } from "./helpers.ts";
+import { importBackup, logPrefilled, mockupHistory, openWorkout } from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -37,6 +37,7 @@ test("the app runs under the production headers with no CSP violations", async (
   });
   await controlled(page);
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   // The first logged set brings in the lazy movement loop, its canvas and its posters.
   await logPrefilled(page);
   await expect(page.locator(".loop canvas")).toBeVisible();
