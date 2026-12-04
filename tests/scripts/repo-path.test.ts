@@ -35,3 +35,20 @@ test("an inherited GIT_DIR naming another repository does not drop this checkout
     rmSync(other, { recursive: true, force: true });
   }
 });
+
+test("the roots include every linked worktree git lists, even one whose folder name holds a newline", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "bend-worktrees-")));
+  try {
+    const main = join(dir, "main");
+    const linked = join(dir, "linked\nworktree");
+    const git = (...args: string[]) => expect(Bun.spawnSync({ cmd: ["git", ...args], stderr: "ignore" }).success).toBe(true);
+    git("init", "-q", main);
+    git("-C", main, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "synthetic");
+    git("-C", main, "worktree", "add", "-q", "--detach", linked);
+    const roots = await repoRoots(main);
+    expect(roots).toEqual(expect.arrayContaining([main, linked]));
+    expect(insideAny(join(linked, "report.json"), roots)).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
