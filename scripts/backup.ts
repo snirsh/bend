@@ -71,6 +71,9 @@ export const backup = async (db: Db, exportedAt: string): Promise<Backup> => {
   return { ...toBackup(sessions, exportedAt), tables };
 };
 
+/** Whether `path` is the name a backup has while it is written, so possibly an unfinished one. */
+export const isPartialBackup = (path: string): boolean => /\.partial-[0-9a-f]{8}$/.test(path);
+
 const USAGE = "Usage: bun scripts/backup.ts --out <file>";
 const refuse = (message: string): number => {
   console.error(message);
@@ -94,7 +97,7 @@ const main = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
   if (await lstat(target.path).catch(() => null)) return refuse(existing);
   // The backup is written beside --out and gets its name only once complete, so a file at --out is always a whole
   // backup; a killed run leaves only the .partial- file. wx: the name is this run's alone. 0600: personal data.
-  const partial = `${target.path}.partial-${randomBytes(4).toString("hex")}`;
+  const partial = `${target.path}.partial-${randomBytes(4).toString("hex")}`; // matches isPartialBackup
   const file = await open(partial, "wx", 0o600);
   let result: Backup;
   let placed: boolean;

@@ -428,6 +428,17 @@ describe("planImport", () => {
     expect(plan.sessions.map((s) => [s.ref, s.sets.length])).toEqual([[R, 1]]);
   });
 
+  test("Done sets and Total reps typed as text are compared as numbers", () => {
+    const plan = planImport(
+      {
+        Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", "1", "5", null, null, R]],
+        Sets: [SET_HEADER, [null, at("2026-03-01"), "A", PRESS, 1, 50, 5, "Yes", R]],
+      },
+      new Map(),
+    );
+    expect([plan.errors, plan.flags]).toEqual([[], []]);
+  });
+
   test("Done sets above the done rows blocks, below them is flagged, and Total reps counts done reps alone", () => {
     const sheets = (doneSets: number): Workbook => ({
       Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", doneSets, 10, null, null, R]],
@@ -480,6 +491,9 @@ let mapFile: string;
 let setless: string;
 /** Only a Sessions sheet. */
 let sessionsOnly: string;
+/** One session whose Notes has outer spaces and line breaks and whose Recovery is only spaces. */
+let spaced: string;
+const SPACED_NOTE = "  Synthetic indented note\nsecond line\n";
 /** What bun scripts/backup.ts writes, from an empty database, exported at NOW. */
 let realBackup: Backup;
 beforeAll(async () => {
@@ -496,6 +510,10 @@ beforeAll(async () => {
   const session = (doneSets: number | null) => [null, cell("2026-01-05"), "A", doneSets, null, null, null, REF[0]];
   setless = await xlsx("setless.xlsx", { Sessions: [SESSION_HEADER, session(1)], Sets: [SET_HEADER] });
   sessionsOnly = await xlsx("sessions-only.xlsx", { Sessions: [SESSION_HEADER, session(null)] });
+  spaced = await xlsx("spaced.xlsx", {
+    Sessions: [SESSION_HEADER, [null, cell("2026-01-05"), "A", 1, 5, "   ", SPACED_NOTE, REF[0]]],
+    Sets: [SET_HEADER, [null, cell("2026-01-05"), "A", PRESS, 1, 50, 5, "Yes", REF[0]]],
+  });
   mapFile = join(dir, "map.json");
   writeFileSync(mapFile, JSON.stringify(MAP));
   const pg = await migratedPglite();
@@ -980,6 +998,15 @@ describe("--apply refuses and inserts nothing", () => {
     ],
     ["when a backup table is not a list", () => [book, "--apply", "--backup", backupWith({ tables: { ...realBackup.tables, sessions: {} } })], "not one written"],
     ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not one written"],
+    [
+      "when the backup is a .partial- file that backup.ts never finished",
+      () => {
+        const partial = join(dir, `unfinished.json.partial-0123abcd`);
+        writeFileSync(partial, JSON.stringify(realBackup));
+        return [book, "--apply", "--backup", partial];
+      },
+      "never finished",
+    ],
   ])("%s, before connecting", async (_label, args, reason) => {
     expect(await run(args(), { db: pgliteDb(pg, "bend_app") })).toMatchObject({ code: 2, out: [], err: [expect.stringContaining(reason)], connected: 0 });
   });
@@ -1021,6 +1048,13 @@ test("a database error stops the run at that session without its message, stores
 
   expect((await run(args, { db: app })).out).toEqual([...fixtureSummary(3, 2), "inserted: 3", "skipped (already present): 2"]);
   expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  await pg.close();
+});
+
+test("Notes are stored as written, outer spaces and line breaks included, and a Recovery of only spaces is NULL", async () => {
+  const pg = await migratedPglite();
+  expect(await run([spaced, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: pgliteDb(pg, "bend_app") })).toMatchObject({ code: 0 });
+  expect((await pg.query("select recovery, note from sessions")).rows).toEqual([{ recovery: null, note: SPACED_NOTE }]);
   await pg.close();
 });
 

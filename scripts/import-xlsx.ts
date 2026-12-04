@@ -8,7 +8,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { readSheet, SheetNotFoundError, type CellValue } from "read-excel-file/node";
 import { neonDb, type Db } from "../server/db.ts";
 import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
-import { TABLES } from "./backup.ts";
+import { isPartialBackup, TABLES } from "./backup.ts";
 import { insideRepo, newFilePath, UNCHECKED } from "./repo-path.ts";
 
 /**
@@ -245,8 +245,9 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     // A stored session is sealed, so a done set missing from Sets could never be added later. More done rows than
     // Done sets says, and Total reps, are only cross-checked (derived_total_mismatch).
     if (doneRows && Number(text(cells.doneSets)) > (doneRows.get(ref) ?? 0)) report("doneSets", "more than the done rows in Sets");
-    const recovery = cells.recovery === null ? null : str(cells.recovery);
-    const note = cells.notes === null ? null : str(cells.notes);
+    // Kept exactly as written, spaces and line breaks included. A cell with nothing but spaces is no note.
+    const recovery = blank(cells.recovery) ? null : str(cells.recovery!);
+    const note = blank(cells.notes) ? null : str(cells.notes!);
     for (const [key, value] of [
       ["workout", label],
       ["recovery", recovery],
@@ -313,7 +314,9 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     const done = sets.filter((d) => d.set.done);
     const derivedDoneSets = done.length;
     const derivedTotalReps = done.reduce((sum, d) => sum + (d.set.reps ?? 0), 0);
-    if ((!blank(doneSets) && doneSets !== derivedDoneSets) || (!blank(totalReps) && totalReps !== derivedTotalReps)) {
+    // A count typed as text ("3") is read as its number, as the blocking Done sets check reads it.
+    const differs = (cell: Cell, derived: number) => !blank(cell) && Number(text(cell)) !== derived;
+    if (differs(doneSets, derivedDoneSets) || differs(totalReps, derivedTotalReps)) {
       flags.push({ kind: "derived_total_mismatch", sheet: "Sessions", row, ref, doneSets, derivedDoneSets, totalReps, derivedTotalReps });
     }
     return {
@@ -390,7 +393,8 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
     return { refused: "Refusing to read the input file: a cell typed as a date is not a real calendar day." };
   }
   const read = (sheet: SheetName) =>
-    readSheet(bytes, sheet).then(
+    // trim: false keeps Recovery and Notes as written. Every other cell is trimmed where it is read.
+    readSheet(bytes, sheet, { trim: false }).then(
       (data) => [[sheet, data] as const],
       (error: unknown) => {
         if (error instanceof SheetNotFoundError) return [];
@@ -486,6 +490,7 @@ const STALE_BACKUP = "Refusing to apply: the backup was not written in the last 
  * last 60 minutes, with every table. Whether it is a backup of the database to import into is not checked.
  */
 const staleBackup = async (path: string, now: Date): Promise<string | null> => {
+  if (isPartialBackup(path)) return "Refusing to apply: the backup is a .partial- file that bun scripts/backup.ts never finished. Take a new one.";
   const info = await stat(path).catch(() => null);
   if (!info?.isFile()) return "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first.";
   if (!recent(info.mtimeMs, now)) return STALE_BACKUP;
