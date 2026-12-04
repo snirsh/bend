@@ -57,6 +57,8 @@ const USE_CHALLENGE = `
 export const isActive = async (db: Db, credentialId: string): Promise<boolean> =>
   (await db.query(`select 1 from passkey_credentials c where c.credential_id = $1 and ${ACTIVE}`, [credentialId])).length > 0;
 
+const anyActive = async (db: Db): Promise<boolean> => (await db.query(`select 1 from passkey_credentials c where ${ACTIVE} limit 1`)).length > 0;
+
 const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
 /** Hashing first makes the comparison constant-time whatever the lengths. */
 const tokenMatches = (given: string, expected: string): boolean => timingSafeEqual(digest(given), digest(expected));
@@ -88,8 +90,7 @@ const NO_CHALLENGE: Reply = { status: 400, body: { error: "the passkey challenge
 /** Registration needs the setup token and no active passkey. Checked again on verify, since options may be stale. */
 const registrationRefusal = async (ctx: Ctx): Promise<Reply | null> => {
   if (!tokenMatches(ctx.request.headers.get("x-bend-setup-token") ?? "", ctx.auth.setupToken)) return { status: 403, body: { error: "wrong setup token" } };
-  const active = await ctx.db.query(`select 1 from passkey_credentials c where ${ACTIVE} limit 1`);
-  return active.length > 0 ? { status: 409, body: { error: "a passkey is already registered" } } : null;
+  return (await anyActive(ctx.db)) ? { status: 409, body: { error: "a passkey is already registered" } } : null;
 };
 
 export const registerOptions = async (ctx: Ctx): Promise<Reply> => {
@@ -178,5 +179,8 @@ export const loginVerify = async (ctx: Ctx): Promise<Reply> => {
   if (use?.used !== 1) return { status: 401, body: { error: "this sign-in was already used; start again" } };
   return signedIn(ctx, response.id);
 };
+
+/** Whether a passkey exists, so the app can offer sign-in or first-run setup. */
+export const authStatus = async (ctx: Ctx): Promise<Reply> => ({ status: 200, body: { registered: await anyActive(ctx.db) } });
 
 export const logout = async (): Promise<Reply> => ({ status: 200, body: { ok: true }, cookies: [clearCookie(SESSION_COOKIE)] });
