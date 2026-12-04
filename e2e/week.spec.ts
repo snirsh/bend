@@ -1,5 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logPrefilled, mockupHistory, openWeek, openWorkout, savedHistory, sessionOn } from "./helpers.ts";
+import {
+  holdWrites,
+  importBackup,
+  logPrefilled,
+  logSetButton,
+  mockupHistory,
+  openWeek,
+  openWorkout,
+  releaseWrites,
+  savedHistory,
+  sessionOn,
+  weightInput,
+} from "./helpers.ts";
 
 // The week of Sun 2026-01-04 .. Sat 2026-01-10, as in tests/week.test.ts.
 const slots = (page: Page) => page.locator(".slot");
@@ -164,4 +176,27 @@ test("an import on an open workout after the clock moved back lands on This Week
   await expect(page.getByRole("alert")).toContainText("before the last session");
   await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
   expect((await savedHistory(page)).map((x) => x.date)).toEqual(["2026-01-08", "2026-01-05"]);
+});
+
+test("Start workout after the clock moved back, with the page still in view: This Week shows the engine's error", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.getByRole("button", { name: /^Start workout/ }).click();
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toHaveCount(0);
+});
+
+test("an import that lands while the first set is saving, after the clock moved back, keeps the workout and its set", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await openWorkout(page);
+  await holdWrites(page, "state");
+  await weightInput(page).fill("40");
+  await page.getByRole("radio", { name: "2", exact: true }).click();
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "C")] });
+  await releaseWrites(page);
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await expect(page.getByText(/^session [ABC]/)).toBeVisible();
 });

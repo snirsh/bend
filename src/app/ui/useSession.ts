@@ -60,6 +60,8 @@ export const useSession = () => {
   }, []);
 
   const [saving, setSaving] = useState(false);
+  // The same fact as `saving`, readable synchronously from callbacks that outlive the render they came from.
+  const savingNow = useRef(false);
   const importing = useRef(false);
 
   /**
@@ -71,6 +73,7 @@ export const useSession = () => {
     async (change: (w: InProgress) => InProgress): Promise<boolean> => {
       if (!store || phase.kind !== "active" || saving) return false;
       const workout = change(phase.workout);
+      savingNow.current = true;
       setSaving(true);
       try {
         await store.saveInProgress(workout);
@@ -82,6 +85,7 @@ export const useSession = () => {
         failed("Your last change")(e);
         return false;
       } finally {
+        savingNow.current = false;
         setSaving(false);
       }
     },
@@ -111,7 +115,12 @@ export const useSession = () => {
 
   const startNext = useCallback(() => {
     if (phase.kind !== "week" && phase.kind !== "finished") return;
-    setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
+    try {
+      setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
+    } catch {
+      // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
+      setPhase({ kind: "week", history: phase.history });
+    }
   }, [phase]);
 
   /** Back to this week. With sets logged, the way out is Finish early. */
@@ -126,39 +135,37 @@ export const useSession = () => {
     return JSON.stringify(toBackup(phase.history, new Date().toISOString()), null, 2);
   }, [phase]);
 
-  /** Merges a backup into the stored history and stays on the same screen. Returns a message for the user. */
+  /** Merges a backup file into the stored history and stays on the same screen. Returns a message for the user. */
   const importFile = useCallback(
-    async (text: string): Promise<{ ok: boolean; message: string }> => {
+    async (file: Blob): Promise<{ ok: boolean; message: string }> => {
       if (!store || phase.kind === "loading" || phase.kind === "failed") return { ok: false, message: "Still loading." };
-      // One at a time: each import checks for duplicates against the history it started from.
+      // One at a time, held from before the file is read until its sessions are stored.
       if (importing.current) return { ok: false, message: "An import is already running." };
-      const parsed = parseBackup(text, today());
-      if (!parsed.ok) return { ok: false, message: parsed.error };
       importing.current = true;
-      let history: LoggedSession[];
-      let added: readonly LoggedSession[];
-      let duplicates: number;
       try {
-        ({ added, duplicates } = mergeHistory(phase.history, parsed.backup.sessions));
+        const parsed = parseBackup(await file.text(), today());
+        if (!parsed.ok) return { ok: false, message: parsed.error };
+        // Against what is stored now, not the history on screen, which may be older.
+        const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
         await store.addSessions(added);
-        history = await store.loadHistory();
+        const history = await store.loadHistory();
+        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
+        // nothing logged is prescribed again, unless a save is still on its way: its first set may already be stored.
+        setPhase((now) => {
+          if (now.kind === "loading" || now.kind === "failed") return now;
+          if (now.kind !== "active" || now.workout.logged.length > 0 || savingNow.current) return { ...now, history };
+          try {
+            return { kind: "active", history, workout: fresh(history) };
+          } catch {
+            // The engine refuses the history (the clock moved back past a session): This Week shows why.
+            return { kind: "week", history };
+          }
+        });
+        const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
+        return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
       } finally {
         importing.current = false;
       }
-      // A workout with nothing logged yet is prescribed again from the new history.
-      // Applied to the phase as it is now, since the screen may have moved on while the import ran.
-      setPhase((now) => {
-        if (now.kind === "loading" || now.kind === "failed") return now;
-        if (now.kind !== "active" || now.workout.logged.length > 0) return { ...now, history };
-        try {
-          return { kind: "active", history, workout: fresh(history) };
-        } catch {
-          // The engine refuses the history (the clock moved back past a session): This Week shows why.
-          return { kind: "week", history };
-        }
-      });
-      const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
-      return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
     },
     [store, phase],
   );

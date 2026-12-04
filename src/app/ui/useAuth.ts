@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { logout, probeAuth, type Auth } from "../server.ts";
 
 /**
@@ -34,12 +34,22 @@ export const useAuth = () => {
     };
   }, []);
 
+  // One logout at a time, whichever menu sent it: a late second logout would clear a sign-in made after the first.
+  const [signingOut, setSigningOut] = useState(false);
+  const outgoing = useRef(false);
+
   /** Resolves false when the server did not confirm, and the session stays signed in. */
   const signOut = useCallback(async (): Promise<boolean> => {
+    if (outgoing.current) return false;
+    outgoing.current = true;
+    setSigningOut(true);
     try {
       await logout();
     } catch {
       return false;
+    } finally {
+      outgoing.current = false;
+      setSigningOut(false);
     }
     setDeferred(false);
     setAuth({ kind: "signed-out", registered: true });
@@ -49,5 +59,13 @@ export const useAuth = () => {
   const defer = useCallback(() => setDeferred(true), []);
   const offerSignIn = useCallback(() => setDeferred(false), []);
 
-  return { auth, setAuth, signOut, signingIn: auth.kind === "signed-out" && !deferred, defer, offerSignIn: auth.kind === "signed-out" && deferred ? offerSignIn : null };
+  return {
+    auth,
+    setAuth,
+    signOut,
+    signingOut,
+    signingIn: auth.kind === "signed-out" && !deferred,
+    defer,
+    offerSignIn: auth.kind === "signed-out" && deferred ? offerSignIn : null,
+  };
 };

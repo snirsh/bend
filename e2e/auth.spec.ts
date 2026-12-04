@@ -366,3 +366,25 @@ test("setup with a passkey signs in, sends the token only in its header, stores 
   expect(await menuItems(page)).toContain("Sign out");
   expect(sent.map((r) => r.path).filter((p) => p.startsWith("/api/auth/login"))).toEqual(["/api/auth/login/options", "/api/auth/login/verify"]);
 });
+
+test("a sign-out still waiting stays the only one, even from the menu of another screen", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const sent: string[] = [];
+  await page.route("**/api/auth/logout", async (route) => {
+    sent.push(route.request().url());
+    await answered;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
+  await openWorkout(page);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeDisabled();
+  answer();
+  await expect(page.getByRole("dialog").getByRole("button", { name: /^Sign/ })).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+});

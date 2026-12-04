@@ -259,3 +259,25 @@ test("a second import while one is still running is turned away, so nothing is c
   await expect(page.getByRole("status").filter({ hasText: "Imported 1 session" })).toBeVisible();
   expect((await savedHistory(page)).length).toBe(1);
 });
+
+test("an import is held from the moment its file is picked, so a second pick while the first file is still being read is turned away", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const w = window as unknown as { releaseRead?: () => void };
+    const text = Blob.prototype.text;
+    let first = true;
+    Blob.prototype.text = function (this: Blob) {
+      if (!first) return text.call(this);
+      first = false;
+      return new Promise<void>((resolve) => (w.releaseRead = resolve)).then(() => text.call(this));
+    };
+  });
+  await page.getByRole("button", { name: "Menu" }).click();
+  const file = (name: string) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mockupHistory())) });
+  await page.getByTestId("import-file").setInputFiles(file("one.json"));
+  await page.getByTestId("import-file").setInputFiles(file("two.json"));
+  await expect(page.getByRole("alert")).toHaveText("An import is already running.");
+  await page.evaluate(() => (window as unknown as { releaseRead: () => void }).releaseRead());
+  await expect(page.getByRole("status").filter({ hasText: "Imported 1 session" })).toBeVisible();
+  expect((await savedHistory(page)).length).toBe(1);
+});

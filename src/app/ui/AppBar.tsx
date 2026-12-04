@@ -2,7 +2,10 @@ import { Menu } from "./Menu.tsx";
 import { usingFixture, type useSession } from "./useSession.ts";
 
 /** What a screen can do: the session's actions, signing out while signed in, and signing in after it was put off. */
-export type SessionApi = ReturnType<typeof useSession> & { readonly signOut: (() => Promise<boolean>) | null; readonly signIn: (() => void) | null };
+export type SessionApi = ReturnType<typeof useSession> & {
+  readonly signOut: { readonly run: () => Promise<boolean>; readonly pending: boolean } | null;
+  readonly signIn: (() => void) | null;
+};
 
 type Props = { readonly meta: string; readonly session: SessionApi; readonly back?: (() => void) | undefined };
 

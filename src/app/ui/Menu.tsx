@@ -16,7 +16,6 @@ export const Menu = ({ session }: Props) => {
   const file = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
   const [permission, setPermission] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
   const { phase, signOut, signIn } = session;
   const logged = phase.kind === "active" ? phase.workout.logged.length : 0;
@@ -30,7 +29,7 @@ export const Menu = ({ session }: Props) => {
 
   const importNow = async (picked: File | undefined) => {
     if (!picked) return;
-    const result = await session.importFile(await picked.text());
+    const result = await session.importFile(picked);
     setMessage({ ok: result.ok, text: result.message });
     if (file.current) file.current.value = "";
   };
@@ -86,17 +85,10 @@ export const Menu = ({ session }: Props) => {
             <button
               className="tbtn"
               type="button"
-              // One request at a time: a late second logout would clear a sign-in made after the first.
-              disabled={signingOut}
-              onClick={() => {
-                setSigningOut(true);
-                void signOut().then((ok) => {
-                  setSigningOut(false);
-                  if (!ok) setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." });
-                });
-              }}
+              disabled={signOut.pending}
+              onClick={() => void signOut.run().then((ok) => ok || setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." }))}
             >
-              {signingOut ? "Signing out…" : "Sign out"}
+              {signOut.pending ? "Signing out…" : "Sign out"}
             </button>
           )}
           <button className="tbtn" type="button" onClick={() => dialog.current?.close()}>
