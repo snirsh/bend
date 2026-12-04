@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { insideAny, insideRepo, repoRoots } from "../../scripts/repo-path.ts";
@@ -21,4 +22,16 @@ test.each([
 test("the roots git lists hold this checkout's real path, and a file in it is inside the repository", async () => {
   expect(await repoRoots()).toContain(ROOT);
   expect(await insideRepo(join(ROOT, "scripts", "report.json"))).toBe(true);
+});
+
+test("an inherited GIT_DIR naming another repository does not drop this checkout from the roots", () => {
+  const other = mkdtempSync(join(tmpdir(), "bend-other-repo-"));
+  try {
+    Bun.spawnSync({ cmd: ["git", "init", "-q", other] });
+    const script = `import { insideRepo } from ${JSON.stringify(join(ROOT, "scripts", "repo-path.ts"))}; console.log(await insideRepo(${JSON.stringify(join(ROOT, "scripts", "report.json"))}));`;
+    const child = Bun.spawnSync({ cmd: [process.execPath, "-e", script], env: { PATH: process.env.PATH ?? "", GIT_DIR: join(other, ".git") } });
+    expect(child.stdout.toString().trim()).toBe("true");
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
 });

@@ -217,8 +217,10 @@ const perHand = (sessions: readonly (readonly Draft[])[]): Map<Draft, Suspect> =
 export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
   const errors: Issue[] = [];
   const sessionLines = linesOf(workbook, "Sessions", errors);
+  const sheetErrors = errors.length;
   const setLines = linesOf(workbook, "Sets", errors);
-  const setRefs = new Set(setLines.map((line) => refOf(line.cells.ref)));
+  // Only a Sets sheet that was read can show that a session has no sets.
+  const setRefs = errors.length === sheetErrors ? new Set(setLines.map((line) => refOf(line.cells.ref))) : null;
 
   const refs = new Set<string>(); // every Session ID in Sessions, including rows with errors
   const heads = new Map<string, Head>();
@@ -236,7 +238,7 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     const label = text(cells.workout);
     if (!label) report("workout", "empty");
     // A stored session is sealed, so its sets can never be added later.
-    if (typeof cells.doneSets === "number" && cells.doneSets > 0 && !setRefs.has(ref)) report("doneSets", "has no sets in Sets");
+    if (setRefs && Number(text(cells.doneSets)) > 0 && !setRefs.has(ref)) report("doneSets", "has no sets in Sets");
     const recovery = cells.recovery === null ? null : str(cells.recovery);
     const note = cells.notes === null ? null : str(cells.notes);
     for (const [key, value] of [
@@ -322,10 +324,14 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
 
 // ---- Boundary ----
 
-/** The sheets planImport reads, and no other, so an unreadable Progress sheet changes nothing. A missing one is left out. */
+/**
+ * The sheets planImport reads, and no other, so an unreadable Progress sheet changes nothing. A missing one is left out.
+ * The file is read once, so both sheets come from the same version of it.
+ */
 const readWorkbook = async (path: string): Promise<Workbook> => {
+  const bytes = await readFile(path);
   const read = (sheet: SheetName) =>
-    readSheet(path, sheet).then(
+    readSheet(bytes, sheet).then(
       (data) => [[sheet, data] as const],
       (error: unknown) => {
         if (error instanceof SheetNotFoundError) return [];
@@ -426,12 +432,17 @@ const errno = (error: unknown): string => {
   return typeof code === "string" ? code : "no error code";
 };
 
+/** The SQLSTATE of an error Postgres returned, or null for any other error, such as a lost connection (ECONNRESET). */
+const postgresCode = (error: unknown): string | null => {
+  const { code } = isObject(error) ? error : {};
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+};
+
 /** The SQLSTATE and constraint of a database error. Never its message: Postgres quotes the failing row's values. */
 const sqlState = (error: unknown): string => {
-  const { code, constraint } = isObject(error) ? error : {};
-  return [typeof code === "string" ? `SQLSTATE ${code}` : "no SQLSTATE", typeof constraint === "string" && constraint ? `constraint ${constraint}` : null]
-    .filter(Boolean)
-    .join(", ");
+  const code = postgresCode(error);
+  const { constraint } = isObject(error) ? error : {};
+  return [code ? `SQLSTATE ${code}` : "no SQLSTATE", typeof constraint === "string" && constraint ? `constraint ${constraint}` : null].filter(Boolean).join(", ");
 };
 
 // ---- Shell ----
@@ -588,7 +599,7 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
     } catch (error) {
       // Only Postgres gives a SQLSTATE, and then the statement, so the whole session, was rolled back. Without one the
       // reply may have been lost after the commit.
-      const refused = isObject(error) && typeof error.code === "string";
+      const refused = postgresCode(error) !== null;
       failed = refused
         ? `Stopped at Sessions row ${session.row}: the database refused it (${sqlState(error)}). Nothing from that session was stored. Rerun to continue.`
         : `Stopped at Sessions row ${session.row}: no answer from the database (${sqlState(error)}), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.`;

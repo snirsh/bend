@@ -350,6 +350,12 @@ describe("planImport", () => {
     ],
     ["a set whose Session ID is its session's in capitals", (_, x) => (x[1]![8] = R.toUpperCase()), []],
     ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "has no sets in Sets"]]],
+    ["Done sets typed as text above 0 and no rows in Sets", (s, x) => ((s[1]![3] = "2"), x.splice(1)), [["Sessions", 2, "Done sets", "has no sets in Sets"]]],
+    [
+      "a repeated Sets header label, without also blaming every session for having no sets",
+      (s, x) => ((s[1]![3] = 1), (x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)),
+      [["Sets", 1, "Weight (kg)", "header label repeated"]],
+    ],
     ["Done sets 0 and no rows in Sets", (s, x) => ((s[1]![3] = 0), x.splice(1)), []],
     ["blank Done sets and no rows in Sets", (_, x) => x.splice(1), []],
     ["a header label repeated", (_, x) => ((x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)), [["Sets", 1, "Weight (kg)", "header label repeated"]]],
@@ -881,7 +887,10 @@ test("a database error stops the run at that session without its message, stores
   await pg.close();
 });
 
-test("a reply lost after the commit stops the run without saying the session was not stored, and a rerun skips it", async () => {
+test.each([
+  ["with no code", new Error("Synthetic network failure")],
+  ["with a socket error code", Object.assign(new Error("Synthetic network failure"), { code: "ECONNRESET" })],
+])("a reply lost after the commit (%s) stops the run without saying the session was not stored, and a rerun skips it", async (_label, lost) => {
   const pg = await migratedPglite();
   const app = pgliteDb(pg, "bend_app");
   // The third session in insert order (sheet row 9) is stored, then its reply is lost on the way back.
@@ -889,7 +898,7 @@ test("a reply lost after the commit stops the run without saying the session was
     readOnlySnapshot: (queries) => app.readOnlySnapshot(queries),
     query: async (text, params = []) => {
       const rows = await app.query(text, params);
-      if (params[0] === REF[2]) throw new Error("Synthetic network failure");
+      if (params[0] === REF[2]) throw lost;
       return rows;
     },
   };

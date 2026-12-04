@@ -14,18 +14,20 @@ export const insideAny = (path: string, roots: readonly string[]): boolean =>
 
 /**
  * The real path of every checkout of this repository, this one and each linked worktree, since a file in any of them
- * can be committed. Only this checkout when git cannot list them.
+ * can be committed. This checkout is always one of them, whatever git says.
  */
 export const repoRoots = async (): Promise<string[]> => {
   let listed: string[] = [];
   try {
-    const git = Bun.spawnSync({ cmd: ["git", "-C", ROOT, "worktree", "list", "--porcelain"], stderr: "ignore" });
+    // An inherited GIT_DIR or GIT_WORK_TREE would make git describe another repository.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    const git = Bun.spawnSync({ cmd: ["git", "-C", ROOT, "worktree", "list", "--porcelain"], env, stderr: "ignore" });
     const lines = git.success ? git.stdout.toString().split("\n") : [];
     listed = lines.flatMap((line) => (line.startsWith("worktree ") ? [line.slice("worktree ".length)] : []));
   } catch {
     // No git: this checkout alone.
   }
-  return Promise.all((listed.length > 0 ? listed : [ROOT]).map((root) => realpath(root).catch(() => resolve(root))));
+  return Promise.all([ROOT, ...listed].map((root) => realpath(root).catch(() => resolve(root))));
 };
 
 /** Whether `path`, a real path, is in a checkout of this repository. */
