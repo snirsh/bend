@@ -11,9 +11,6 @@ import type { Ctx, Reply } from "./app.ts";
 import { CHALLENGE_COOKIE, CHALLENGE_SECONDS, clearCookie, expiresIn, open, SESSION_COOKIE, SESSION_SECONDS, setCookie, sign, type ChallengePurpose } from "./cookies.ts";
 import type { Db } from "./db.ts";
 
-/** One lifter, so one fixed user handle: registering again on the same device replaces the old passkey there. */
-const USER_ID = new TextEncoder().encode("bend");
-
 /** A credential is active until a revocation row names it. */
 const ACTIVE = "not exists (select 1 from passkey_revocations r where r.credential_id = c.credential_id)";
 
@@ -98,11 +95,13 @@ const registrationRefusal = async (ctx: Ctx): Promise<Reply | null> => {
 export const registerOptions = async (ctx: Ctx): Promise<Reply> => {
   const refusal = await registrationRefusal(ctx);
   if (refusal) return refusal;
+  // No userID, so the library picks 32 random bytes each time. A device replaces the passkey it holds for the same
+  // site and user handle, so with one fixed handle a second ceremony that the server then refuses would wipe the
+  // passkey the server kept. Nothing reads the handle back.
   const options = await generateRegistrationOptions({
     rpName: "bend",
     rpID: ctx.auth.rpId,
     userName: "bend",
-    userID: USER_ID,
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });

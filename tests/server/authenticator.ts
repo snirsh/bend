@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 
 /** Where the browser says the ceremony ran. The server compares both with its BEND_ORIGIN and BEND_RP_ID. */
@@ -17,12 +17,10 @@ const u32 = (n: number): Buffer => {
 };
 const clientData = (type: string, challenge: string, origin: string): Buffer => Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
 
-/**
- * An in-memory P-256 passkey with "none" attestation that answers the server's options the way a browser would,
- * so register and login run through the real @simplewebauthn/server verification. Set `verifies` to false for a key
- * that only checks presence (no PIN or biometric).
- */
-export const softAuthenticator = () => {
+type Credential = { readonly rpId: string; readonly rawId: Buffer; readonly id: string; readonly privateKey: KeyObject; readonly cose: Uint8Array; counter: number };
+
+/** A new P-256 key pair and credential id. */
+const credential = (rpId: string): Credential => {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const { x, y } = publicKey.export({ format: "jwk" });
   const cose = isoCBOR.encode(
@@ -35,15 +33,34 @@ export const softAuthenticator = () => {
     ]),
   );
   const rawId = randomBytes(16);
-  const id = b64url(rawId);
-  let counter = 0;
+  return { rpId, rawId, id: b64url(rawId), privateKey, cose, counter: 0 };
+};
+
+type RegistrationOptions = { readonly challenge: string; readonly user?: { readonly id: string } };
+type LoginOptions = { readonly challenge: string; readonly allowCredentials?: readonly { readonly id: string }[] };
+
+/**
+ * An in-memory device with "none" attestation that answers the server's options the way a browser would, so
+ * register and login run through the real @simplewebauthn/server verification. Each registration makes a new P-256
+ * passkey, kept per RP id and user handle; like a real authenticator, it replaces the one already kept for the same
+ * pair. A login signs with a kept passkey the options allow. Failing that it sends its newest passkey, as a client
+ * may send any it has, and before any registration that is a passkey no server knows. `id` is the newest passkey's.
+ * Set `verifies` to false for a key that only checks presence (no PIN or biometric).
+ */
+export const softAuthenticator = () => {
+  const kept = new Map<string, Credential>();
+  let newest = credential("");
 
   const key = {
-    id,
+    get id(): string {
+      return newest.id;
+    },
     verifies: true,
-    register: (options: { readonly challenge: string }, { origin, rpId }: Ceremony) => {
-      const attested = Buffer.concat([Buffer.alloc(16), Buffer.from([0, rawId.length]), rawId, cose]);
-      const authData = Buffer.concat([sha256(rpId), Buffer.from([UP | (key.verifies ? UV : 0) | AT]), u32(counter), attested]);
+    register: (options: RegistrationOptions, { origin, rpId }: Ceremony) => {
+      newest = credential(rpId);
+      kept.set(JSON.stringify([rpId, options.user?.id ?? ""]), newest);
+      const attested = Buffer.concat([Buffer.alloc(16), Buffer.from([0, newest.rawId.length]), newest.rawId, newest.cose]);
+      const authData = Buffer.concat([sha256(rpId), Buffer.from([UP | (key.verifies ? UV : 0) | AT]), u32(newest.counter), attested]);
       const attestationObject = isoCBOR.encode(
         new Map<string, string | Uint8Array | Map<string, never>>([
           ["fmt", "none"],
@@ -52,8 +69,8 @@ export const softAuthenticator = () => {
         ]),
       );
       return {
-        id,
-        rawId: id,
+        id: newest.id,
+        rawId: newest.id,
         type: "public-key",
         clientExtensionResults: {},
         response: {
@@ -63,15 +80,17 @@ export const softAuthenticator = () => {
         },
       };
     },
-    /** Signs with the counter one above the last, or `nextCounter` (0 for passkeys that never count). */
-    login: (options: { readonly challenge: string }, { origin, rpId }: Ceremony, nextCounter = counter + 1) => {
-      counter = nextCounter;
-      const authData = Buffer.concat([sha256(rpId), Buffer.from([UP | (key.verifies ? UV : 0)]), u32(counter)]);
+    /** Signs with the counter one above the passkey's last, or `nextCounter` (0 for passkeys that never count). */
+    login: (options: LoginOptions, { origin, rpId }: Ceremony, nextCounter?: number) => {
+      const allowed = new Set(options.allowCredentials?.map((c) => c.id));
+      const used = [...kept.values()].find((c) => c.rpId === rpId && allowed.has(c.id)) ?? newest;
+      used.counter = nextCounter ?? used.counter + 1;
+      const authData = Buffer.concat([sha256(rpId), Buffer.from([UP | (key.verifies ? UV : 0)]), u32(used.counter)]);
       const data = clientData("webauthn.get", options.challenge, origin);
-      const signature = sign("sha256", Buffer.concat([authData, sha256(data)]), { key: privateKey, dsaEncoding: "der" });
+      const signature = sign("sha256", Buffer.concat([authData, sha256(data)]), { key: used.privateKey, dsaEncoding: "der" });
       return {
-        id,
-        rawId: id,
+        id: used.id,
+        rawId: used.id,
         type: "public-key",
         clientExtensionResults: {},
         response: { clientDataJSON: b64url(data), authenticatorData: b64url(authData), signature: b64url(signature) },

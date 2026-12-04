@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { expiresIn, SESSION_SECONDS, sign } from "../../server/cookies.ts";
 import { softAuthenticator } from "./authenticator.ts";
-import { ENV, HERE, login, provisioned, register, revoke } from "./harness.ts";
+import { ENV, HERE, login, provisioned, register, revoke, SETUP_TOKEN } from "./harness.ts";
 
 const SESSION = "__Host-bend_session";
 const CHALLENGE = "__Host-bend_challenge";
@@ -76,6 +76,23 @@ describe("registration", () => {
     const verify = await second.post("/api/auth/register/verify", late.register(stale.body, HERE), { "x-bend-setup-token": "setup-token-0123456789" });
     expect(verify.status).toBe(409);
     expect((await login(browser(), late)).status).toBe(401);
+  });
+
+  // A device keeps one passkey per site and user handle, so a refused second enrollment must not replace the first.
+  test("a refused second enrollment on the same device leaves it able to sign in with the stored passkey", async () => {
+    const { browser } = await provisioned();
+    const device = softAuthenticator();
+    const [first, second] = [browser(), browser()];
+    const headers = { "x-bend-setup-token": SETUP_TOKEN };
+    const optionsA = await first.post("/api/auth/register/options", {}, headers);
+    const optionsB = await second.post("/api/auth/register/options", {}, headers);
+    const stored = await first.post("/api/auth/register/verify", device.register(optionsA.body, HERE), headers);
+    expect(stored.status).toBe(200);
+    expect((await second.post("/api/auth/register/verify", device.register(optionsB.body, HERE), headers)).status).toBe(409);
+    const tab = browser();
+    const options = await tab.post("/api/auth/login/options");
+    expect(options.body.allowCredentials.map((c: { id: string }) => c.id)).toEqual([stored.body.credentialId]);
+    expect(await tab.post("/api/auth/login/verify", device.login(options.body, HERE))).toMatchObject({ status: 200, body: { credentialId: stored.body.credentialId } });
   });
 
   test("is allowed again after the passkey is revoked, and only the new one signs in", async () => {
