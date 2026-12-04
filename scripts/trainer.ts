@@ -259,11 +259,12 @@ export const run = async (argv: readonly string[], io: Io, deps: Deps): Promise<
 };
 
 /**
- * `json` with the connection string and its password, raw and decoded, replaced by <redacted>, also where JSON
- * escapes them. A driver's error, or a row, could quote any of them.
+ * `output` with the connection string and its password, raw and decoded, replaced by <redacted> in every string and
+ * key. A driver's error, or a row, could quote any of them. Done before serializing, so the output stays valid JSON
+ * whatever characters the password holds.
  */
-const redact = (json: string, url: string | undefined): string => {
-  if (!url) return json;
+export const redact = (output: unknown, url: string | undefined): unknown => {
+  if (!url) return output;
   let raw = "";
   let decoded = "";
   try {
@@ -273,13 +274,20 @@ const redact = (json: string, url: string | undefined): string => {
     // An unparsable URL still has its whole string redacted.
   }
   const secrets = [url, raw, decoded].filter((secret) => secret !== "");
-  return secrets.reduce((out, secret) => out.replaceAll(secret, "<redacted>").replaceAll(JSON.stringify(secret).slice(1, -1), "<redacted>"), json);
+  const clean = (text: string) => secrets.reduce((out, secret) => out.replaceAll(secret, "<redacted>"), text);
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return clean(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), walk(x)]));
+    return v;
+  };
+  return walk(output);
 };
 
 if (import.meta.main) {
   const io: Io = { stdin: () => Bun.stdin.text(), readFile: (path) => readFile(path, "utf8") };
   const { code, output } = await run(process.argv.slice(2), io, { env: process.env, db: neonDb, now: () => new Date() });
-  const json = redact(JSON.stringify(output, null, 2), process.env.BEND_TRAINER_DATABASE_URL);
+  const json = JSON.stringify(redact(output, process.env.BEND_TRAINER_DATABASE_URL), null, 2);
   (code === 0 ? process.stdout : process.stderr).write(`${json}\n`);
   process.exitCode = code;
 }

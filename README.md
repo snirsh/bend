@@ -145,7 +145,7 @@ The trainer is a separate bot. It connects to the database as `bend_trainer` and
 
 **The CLI.** `bun scripts/trainer.ts <command> [flags]` connects with `BEND_TRAINER_DATABASE_URL`. It refuses a connection string for any other role unless you pass `--allow-role-mismatch`. Commands that take JSON read it from `--file <path>` or from stdin. Every command prints JSON. Exit code 2 means bad usage or input, and 1 means the database refused or failed. Every write is one `INSERT`. With `--dry-run`, a write command checks its input and prints what it would write, without connecting. The CLI refuses input the database cannot store: text with U+0000 or a lone surrogate, and a number too large to be finite, such as `1e400`.
 
-The CLI never prints the connection string, or any part of it but the role name. Before it prints anything, it replaces the connection string and its password, raw and decoded, with `<redacted>`. It refuses to connect when `BUN_CONFIG_VERBOSE_FETCH` is set: Bun then prints every request with its headers, and the Neon driver sends the connection string in a header.
+The CLI never prints the connection string, or any part of it but the role name. Before it prints anything, it replaces the connection string and its password, raw and decoded, with `<redacted>` in every string and key, so the output stays valid JSON. It refuses to connect when `BUN_CONFIG_VERBOSE_FETCH` is set: Bun then prints every request with its headers, and the Neon driver sends the connection string in a header.
 
 ```sh
 bun scripts/trainer.ts context --weeks 2

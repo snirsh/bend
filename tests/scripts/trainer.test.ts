@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PGlite } from "@electric-sql/pglite";
 import { run, type Deps, type Io } from "../../scripts/trainer.ts";
@@ -577,6 +580,18 @@ describe("the CLI process", () => {
     } finally {
       await standIn.close();
     }
+  });
+
+  // JSON escapes a quote in the password; redacting after serializing would leave its backslash and break the JSON.
+  test("a password with a quote is redacted from a dry run's output, which stays valid JSON", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bend-trainer-"));
+    const file = join(dir, "fact.json");
+    writeFileSync(file, JSON.stringify({ key: 'note "Secret123', value: 'said "Secret123 twice', status: "inferred", source: "test" }));
+    const { code, stdout } = await cli(["fact", "--dry-run", "--file", file], "postgres://bend_trainer:%22Secret123@127.0.0.1:9/bend");
+    rmSync(dir, { recursive: true, force: true });
+    expect(code).toBe(0);
+    expect(stdout).not.toContain("Secret123");
+    expect(JSON.parse(stdout)).toMatchObject({ dryRun: true, row: { key: "note <redacted>", value: "said <redacted> twice" } });
   });
 
   test("with BUN_CONFIG_VERBOSE_FETCH set it exits 2 before any request, as Bun would print the connection string", async () => {
