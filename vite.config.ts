@@ -34,6 +34,14 @@ const precache = (): Plugin => {
   };
 };
 
+type VercelHeaders = { readonly headers: readonly { readonly source: string; readonly headers: readonly { readonly key: string; readonly value: string }[] }[] };
+
+/** vercel.json's site-wide headers, so `vite preview` (and the e2e and axe suite on it) runs under the production CSP. */
+const productionHeaders = (): Record<string, string> => {
+  const { headers } = JSON.parse(readFileSync("vercel.json", "utf8")) as VercelHeaders;
+  return Object.fromEntries(headers.filter((rule) => rule.source === "/(.*)").flatMap((rule) => rule.headers.map(({ key, value }) => [key, value])));
+};
+
 /** Preact compat stands in for React. See decisions: UI SDK passes the whole e2e and axe suite on it. */
 const preact = [
   { find: /^react-dom\/client$/, replacement: "preact/compat/client" },
@@ -46,6 +54,6 @@ export default defineConfig({
   plugins: [react(), precache()],
   resolve: { alias: preact },
   build: { target: "es2022", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
-  preview: { port: Number(process.env.PORT ?? 47310), strictPort: true },
+  preview: { port: Number(process.env.PORT ?? 47310), strictPort: true, headers: productionHeaders() },
   server: { port: Number(process.env.DEV_PORT ?? 47311), strictPort: true },
 });
