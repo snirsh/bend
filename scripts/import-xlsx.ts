@@ -4,10 +4,11 @@
 // (connects to BEND_IMPORT_DATABASE_URL)
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import { parseArgs as parseFlags } from "node:util";
-import readXlsxFile, { type CellValue } from "read-excel-file/node";
+import { readSheet, SheetNotFoundError, type CellValue } from "read-excel-file/node";
 import { neonDb, type Db } from "../server/db.ts";
 import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
-import { insideRepo, outsideRepo } from "./repo-path.ts";
+import { TABLES } from "./backup.ts";
+import { insideRepo, newFilePath } from "./repo-path.ts";
 
 /**
  * A done dumbbell set may have been logged per hand (half the combined weight) when its weight is at most this share
@@ -19,6 +20,8 @@ const PER_HAND_MEDIAN_SHARE = 0.6;
  * or more, either way, about the factor of 2 between per hand and combined. The lower session is the suspect.
  */
 const PER_HAND_JUMP_RATIO = 1.8;
+/** Slack for both comparisons above, so a weight or ratio exactly on the line counts though floating point lands a hair off. */
+const EPS = 1e-9;
 /** --apply needs a backup written at most this long before now, or at most BACKUP_MAX_AHEAD_MS after it (clock skew). */
 const BACKUP_MAX_AGE_MS = 60 * 60_000;
 const BACKUP_MAX_AHEAD_MS = 5 * 60_000;
@@ -63,6 +66,8 @@ export type ImportSession = {
 export type Problem =
   | "sheet missing"
   | "header row missing"
+  | "header label repeated"
+  | "has no sets in Sets"
   | "empty"
   | "not a date"
   | "not a uuid"
@@ -75,7 +80,10 @@ export type Problem =
   | "not a whole number from 0 to 2147483647"
   | "blank on a done set"
   | "has a character the database cannot store";
-/** A row that blocks --apply. `row` and `column` are null when the whole sheet or its header is missing. */
+/**
+ * A row that blocks --apply. `row` and `column` are null when the whole sheet or its header is missing. A repeated
+ * header label has the header's row and the label as its column.
+ */
 export type Issue = { readonly sheet: SheetName; readonly row: number | null; readonly column: string | null; readonly problem: Problem; readonly value: Cell };
 export type Flag =
   | { readonly kind: "non_rotation_label"; readonly sheet: "Sessions"; readonly row: number; readonly ref: string; readonly label: string }
@@ -112,7 +120,7 @@ export type Plan = {
 
 // ---- Pure core ----
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DUMBBELL = /\b(?:db|dumbbells?)\b/i;
 const DONE = new Map([
   ["yes", true],
@@ -120,8 +128,12 @@ const DONE = new Map([
 ]);
 const isLetter = (label: string): label is Letter => label === "A" || label === "B" || label === "C";
 
-const text = (cell: Cell): string => (cell === null ? "" : String(cell).trim());
+/** A cell as text. A date cell is its UTC calendar date, so the text does not depend on the machine's time zone. */
+const str = (cell: CellValue): string => (cell instanceof Date && !Number.isNaN(cell.getTime()) ? cell.toISOString().slice(0, 10) : String(cell));
+const text = (cell: Cell): string => (cell === null ? "" : str(cell).trim());
 const blank = (cell: Cell): boolean => text(cell) === "";
+/** A Session ID in lower case, so one that differs only in case is the same session. */
+const refOf = (cell: Cell): string => text(cell).toLowerCase();
 /** The UTC calendar date of a date cell, or null for anything else. */
 const dateOf = (cell: Cell): string | null => {
   if (!(cell instanceof Date) || Number.isNaN(cell.getTime())) return null;
@@ -147,6 +159,10 @@ const linesOf = <S extends SheetName>(workbook: Workbook, sheet: S, errors: Issu
     return [];
   }
   const header = data[headerAt]!.map(text);
+  // Two columns under one label: either could be the data, so the sheet is not read.
+  const repeated = labels.filter((label) => header.indexOf(label) !== header.lastIndexOf(label));
+  for (const label of repeated) errors.push({ sheet, row: headerAt + 1, column: label, problem: "header label repeated", value: label });
+  if (repeated.length > 0) return [];
   const columns = Object.entries(spec).map(([key, label]) => [key, header.indexOf(label)] as const);
   return data.flatMap((r, i) => {
     if (i <= headerAt) return [];
@@ -183,11 +199,13 @@ const perHand = (sessions: readonly (readonly Draft[])[]): Map<Draft, Suspect> =
   const found = new Map<Draft, Suspect>();
   for (const exercise of visits.values()) {
     const middle = median(exercise.flat().map((d) => d.weight));
-    for (const { draft, weight } of exercise.flat()) if (weight <= PER_HAND_MEDIAN_SHARE * middle) found.set(draft, { weight, rule: "median", against: middle });
+    for (const { draft, weight } of exercise.flat()) {
+      if (weight <= PER_HAND_MEDIAN_SHARE * middle + EPS) found.set(draft, { weight, rule: "median", against: middle });
+    }
     const tops = exercise.map((done) => Math.max(...done.map((d) => d.weight)));
     for (let i = 1; i < exercise.length; i++) {
       const [before, after] = [tops[i - 1]!, tops[i]!];
-      if (Math.max(before, after) / Math.min(before, after) < PER_HAND_JUMP_RATIO) continue;
+      if (Math.max(before, after) / Math.min(before, after) < PER_HAND_JUMP_RATIO - EPS) continue;
       const [low, high] = before < after ? [i - 1, after] : [i, before];
       for (const { draft, weight } of exercise[low]!) if (!found.has(draft)) found.set(draft, { weight, rule: "jump", against: high });
     }
@@ -200,6 +218,7 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
   const errors: Issue[] = [];
   const sessionLines = linesOf(workbook, "Sessions", errors);
   const setLines = linesOf(workbook, "Sets", errors);
+  const setRefs = new Set(setLines.map((line) => refOf(line.cells.ref)));
 
   const refs = new Set<string>(); // every Session ID in Sessions, including rows with errors
   const heads = new Map<string, Head>();
@@ -207,7 +226,7 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     const { row, cells } = line;
     const report = reporter(errors, "Sessions", line);
     const before = errors.length;
-    const ref = text(cells.ref);
+    const ref = refOf(cells.ref);
     if (!ref) report("ref", "empty");
     else if (!UUID.test(ref)) report("ref", "not a uuid");
     else if (refs.has(ref)) report("ref", "duplicate");
@@ -216,8 +235,10 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     if (date === null) report("date", "not a date");
     const label = text(cells.workout);
     if (!label) report("workout", "empty");
-    const recovery = cells.recovery === null ? null : String(cells.recovery);
-    const note = cells.notes === null ? null : String(cells.notes);
+    // A stored session is sealed, so its sets can never be added later.
+    if (typeof cells.doneSets === "number" && cells.doneSets > 0 && !setRefs.has(ref)) report("doneSets", "has no sets in Sets");
+    const recovery = cells.recovery === null ? null : str(cells.recovery);
+    const note = cells.notes === null ? null : str(cells.notes);
     for (const [key, value] of [
       ["workout", label],
       ["recovery", recovery],
@@ -236,7 +257,7 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
     const { row, cells } = line;
     const report = reporter(errors, "Sets", line);
     const before = errors.length;
-    const ref = text(cells.ref);
+    const ref = refOf(cells.ref);
     const head = heads.get(ref);
     if (!refs.has(ref)) report("ref", "not in Sessions");
     const date = dateOf(cells.date);
@@ -301,7 +322,18 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
 
 // ---- Boundary ----
 
-const readWorkbook = async (path: string): Promise<Workbook> => Object.fromEntries((await readXlsxFile(path)).map((s) => [s.sheet, s.data]));
+/** The sheets planImport reads, and no other, so an unreadable Progress sheet changes nothing. A missing one is left out. */
+const readWorkbook = async (path: string): Promise<Workbook> => {
+  const read = (sheet: SheetName) =>
+    readSheet(path, sheet).then(
+      (data) => [[sheet, data] as const],
+      (error: unknown) => {
+        if (error instanceof SheetNotFoundError) return [];
+        throw error;
+      },
+    );
+  return Object.fromEntries((await Promise.all((Object.keys(COLUMNS) as SheetName[]).map(read))).flat());
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const catalogId = (value: unknown): value is string => typeof value === "string" && value !== "" && !unstorableText(value);
@@ -362,16 +394,36 @@ const parseArgs = (args: readonly string[]): Args | { refused: string } => {
   };
 };
 
-/** Why `path` is not a fresh backup from scripts/backup.ts, or null when it is one. */
+/** Whether `at` (ms) is at most BACKUP_MAX_AGE_MS before `now` and at most BACKUP_MAX_AHEAD_MS after it. */
+const recent = (at: number, now: Date): boolean => {
+  const age = now.getTime() - at;
+  return age <= BACKUP_MAX_AGE_MS && -age <= BACKUP_MAX_AHEAD_MS;
+};
+
+const STALE_BACKUP = "Refusing to apply: the backup was not written in the last 60 minutes. Take a new one.";
+
+/**
+ * Why `path` is not a fresh backup from scripts/backup.ts, or null when it is one: a file written and exported in the
+ * last 60 minutes, with every table. Whether it is a backup of the database to import into is not checked.
+ */
 const staleBackup = async (path: string, now: Date): Promise<string | null> => {
   const info = await stat(path).catch(() => null);
-  if (!info?.isFile()) return `Refusing to apply: the backup ${path} is not a file. Run bun scripts/backup.ts --out <file> first.`;
-  const age = now.getTime() - info.mtimeMs;
-  if (age > BACKUP_MAX_AGE_MS || -age > BACKUP_MAX_AHEAD_MS) return `Refusing to apply: the backup ${path} was not written in the last 60 minutes. Take a new one.`;
+  if (!info?.isFile()) return "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first.";
+  if (!recent(info.mtimeMs, now)) return STALE_BACKUP;
   const json: unknown = await readFile(path, "utf8")
     .then(JSON.parse)
     .catch(() => null);
-  return isObject(json) && json.app === "bend" && isObject(json.tables) ? null : `Refusing to apply: ${path} is not a backup written by bun scripts/backup.ts.`;
+  const { app, schemaVersion, exportedAt, tables } = isObject(json) ? json : {};
+  if (app !== "bend" || schemaVersion !== 1 || typeof exportedAt !== "string" || !isObject(tables) || !TABLES.every((table) => Array.isArray(tables[table]))) {
+    return "Refusing to apply: the backup is not one written by bun scripts/backup.ts.";
+  }
+  return recent(Date.parse(exportedAt), now) ? null : STALE_BACKUP;
+};
+
+/** The error code of a failed file operation, such as EACCES. Never its message: it names the path. */
+const errno = (error: unknown): string => {
+  const { code } = isObject(error) ? error : {};
+  return typeof code === "string" ? code : "no error code";
 };
 
 /** The SQLSTATE and constraint of a database error. Never its message: Postgres quotes the failing row's values. */
@@ -459,15 +511,16 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   if ("refused" in parsed) return refuse(parsed.refused);
   const { file, mode, offline } = parsed;
 
+  // No message names a path: a spreadsheet, report or backup is often named after a person and a date.
   const input = await realpath(file).catch(() => null);
-  if (input === null) return refuse(`Cannot find ${file}.`);
-  if (await insideRepo(input)) return refuse(`Refusing to read ${input}: it is inside the repository. Keep the spreadsheet outside it.`);
+  if (input === null) return refuse("Cannot find the input file.");
+  if (await insideRepo(input)) return refuse("Refusing to read the input file: it is inside the repository. Keep the spreadsheet outside it.");
   let report: string | null = null;
   if (parsed.report !== null) {
-    const target = await outsideRepo(parsed.report, "reports");
-    if ("refused" in target) return refuse(target.refused);
-    if (await lstat(target.path).catch(() => null)) return refuse(`Refusing to overwrite ${target.path}: it already exists.`);
-    report = target.path;
+    report = await newFilePath(parsed.report);
+    if (report === null) return refuse("The folder for the report does not exist.");
+    if (await insideRepo(report)) return refuse("Refusing to write the report: it is inside the repository. Write reports outside it.");
+    if (await lstat(report).catch(() => null)) return refuse("Refusing to overwrite the report: it already exists.");
   }
   let map: ExerciseMap = new Map();
   if (parsed.map !== null) {
@@ -484,7 +537,7 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
     if (stale) return refuse(stale);
   }
   const workbook = await readWorkbook(input).catch(() => null);
-  if (workbook === null) return refuse(`Cannot read ${input} as an .xlsx workbook.`);
+  if (workbook === null) return refuse("Cannot read the input file as an .xlsx workbook.");
 
   const plan = planImport(workbook, map);
   const db = offline || url === null ? null : io.connect(url);
@@ -501,15 +554,20 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   const summary = SUMMARY.map(([label, count]) => [label, count({ plan, present })] as const);
   for (const [label, n] of summary) io.print(`${label}: ${n}`);
   if (report !== null) {
-    // wx: never replace a file. 0600: the report names exercises and holds weights, dates and notes.
-    const handle = await open(report, "wx", 0o600);
+    const status = (ref: string) => (present === null ? "unchecked" : present.has(ref) ? "already_present" : "would_insert");
+    const sessions = plan.sessions.map(({ ref, row }) => ({ ref, sheet: "Sessions", row, status: status(ref) }));
+    const { errors, flags, unmappedNames } = plan;
+    const json = `${JSON.stringify({ summary: Object.fromEntries(summary), errors, flags, unmappedNames, sessions }, null, 2)}\n`;
     try {
-      const status = (ref: string) => (present === null ? "unchecked" : present.has(ref) ? "already_present" : "would_insert");
-      const sessions = plan.sessions.map(({ ref, row }) => ({ ref, sheet: "Sessions", row, status: status(ref) }));
-      const { errors, flags, unmappedNames } = plan;
-      await handle.writeFile(`${JSON.stringify({ summary: Object.fromEntries(summary), errors, flags, unmappedNames, sessions }, null, 2)}\n`);
-    } finally {
-      await handle.close();
+      // wx: never replace a file. 0600: the report names exercises and holds weights, dates and notes.
+      const handle = await open(report, "wx", 0o600);
+      try {
+        await handle.writeFile(json);
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      return refuse(`Could not write the report (${errno(error)}). Nothing was inserted.`);
     }
   } else if (plan.errors.length > 0 || plan.flags.length > 0) {
     io.warn("Pass --report <file>, outside the repository, to list the rows behind these counts.");
@@ -528,7 +586,12 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
       if (Number(result?.sessions ?? 0) === 1) inserted++;
       else skipped++;
     } catch (error) {
-      failed = `Stopped at Sessions row ${session.row}: the database refused it (${sqlState(error)}). Nothing from that session was stored. Rerun to continue.`;
+      // Only Postgres gives a SQLSTATE, and then the statement, so the whole session, was rolled back. Without one the
+      // reply may have been lost after the commit.
+      const refused = isObject(error) && typeof error.code === "string";
+      failed = refused
+        ? `Stopped at Sessions row ${session.row}: the database refused it (${sqlState(error)}). Nothing from that session was stored. Rerun to continue.`
+        : `Stopped at Sessions row ${session.row}: no answer from the database (${sqlState(error)}), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.`;
       break;
     }
   }

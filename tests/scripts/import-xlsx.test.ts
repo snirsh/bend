@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PGlite } from "@electric-sql/pglite";
+import readXlsxFile from "read-excel-file/node";
 import writeXlsxFile from "write-excel-file/node";
+import { backup, type Backup } from "../../scripts/backup.ts";
 import { main, planImport, type Cell, type Plan, type Workbook } from "../../scripts/import-xlsx.ts";
 import type { Db } from "../../server/db.ts";
 import { migratedPglite, pgliteDb } from "../db/harness.ts";
@@ -153,9 +155,10 @@ const HINT = "Pass --report <file>, outside the repository, to list the rows beh
 
 // ---- planImport ----
 
+const SESSION_HEADER: Cell[] = [null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session ID"];
+const SET_HEADER: Cell[] = [null, "Date", "Workout", "Exercise", "Set", "Weight (kg)", "Reps", "Done", "Session ID"];
+
 describe("planImport", () => {
-  const SESSION_HEADER: Cell[] = [null, "Date", "Workout", "Done sets", "Total reps", "Recovery", "Notes", "Session ID"];
-  const SET_HEADER: Cell[] = [null, "Date", "Workout", "Exercise", "Set", "Weight (kg)", "Reps", "Done", "Session ID"];
   const ref = (n: number) => `c0ffee00-5eed-4000-8000-${String(n).padStart(12, "0")}`;
   type Entry = readonly [exercise: string, weight: number | null, reps: number | null, done?: string];
   /** One A session a day from 2026-03-01 per entry, headers in row 1, so the first set is in Sets row 2. */
@@ -227,7 +230,7 @@ describe("planImport", () => {
   test("jump rule: the lower of two consecutive sessions whose top weights differ by 1.8 or more, either way", () => {
     // Median 20, so nothing is at or under 12; 20 to 36 is exactly 1.8, so the second session's set is suspect.
     expect(suspects(planImport(book([[[CURL, 20, 10]], [[CURL, 20, 10]], [[CURL, 36, 10]]]), new Map()))).toEqual([[3, "jump", 36]]);
-    // Down instead of up: median 28, 0.6 of it is 16.8, and the later, lower session is suspect.
+    // Down instead of up: median 20, so nothing is at or under 12, and the later, lower session is suspect.
     expect(
       suspects(
         planImport(
@@ -247,6 +250,21 @@ describe("planImport", () => {
     ]);
     // 35 / 20 = 1.75: no suspect.
     expect(suspects(planImport(book([[[CURL, 20, 10]], [[CURL, 35, 10]]]), new Map()))).toEqual([]);
+  });
+
+  test("a weight or ratio exactly on the line is suspect, though floating point lands a hair off it", () => {
+    // 0.6 * 24 is 14.399999999999999. The jump from 24 to 14.4 is under 1.8, so only the median rule can catch it.
+    expect(suspects(planImport(book([[[CURL, 24, 10]], [[CURL, 24, 10]], [[CURL, 14.4, 10]]]), new Map()))).toEqual([[4, "median", 24]]);
+    // 16.2 / 9 is 1.7999999999999998. The median is 12.6, so only the jump rule can catch it.
+    expect(suspects(planImport(book([[[CURL, 9, 10]], [[CURL, 16.2, 10]]]), new Map()))).toEqual([[2, "jump", 16.2]]);
+  });
+
+  test("names mapped to one catalog id are one exercise to the per-hand rules", () => {
+    const sessions = book([[[CURL, 24, 10]], [[CURL, 24, 10]], [["Synthetic dumbbell curl", 12, 10]]]);
+    // Apart, the 12 is the median of its own name.
+    expect(suspects(planImport(sessions, new Map()))).toEqual([]);
+    const map = new Map([CURL, "Synthetic dumbbell curl"].map((name) => [name, { id: "synthetic-curl", dumbbell: null }]));
+    expect(suspects(planImport(sessions, map))).toEqual([[4, "median", 24]]);
   });
 
   test("only dumbbell exercises are suspected, and a dumbbell set keeps 'combined' unless suspect, done or not", () => {
@@ -325,6 +343,16 @@ describe("planImport", () => {
     ],
     ["a Session ID that is not a uuid", (s, x) => ((s[1]![7] = "session-1"), (x[1]![8] = "session-1")), [["Sessions", 2, "Session ID", "not a uuid"]]],
     ["a duplicate Session ID", (s) => s.push([null, at("2026-03-02"), "B", null, null, null, null, R]), [["Sessions", 3, "Session ID", "duplicate"]]],
+    [
+      "a Session ID repeated in capitals",
+      (s) => s.push([null, at("2026-03-02"), "B", null, null, null, null, R.toUpperCase()]),
+      [["Sessions", 3, "Session ID", "duplicate"]],
+    ],
+    ["a set whose Session ID is its session's in capitals", (_, x) => (x[1]![8] = R.toUpperCase()), []],
+    ["Done sets above 0 and no rows in Sets", (s, x) => ((s[1]![3] = 2), x.splice(1)), [["Sessions", 2, "Done sets", "has no sets in Sets"]]],
+    ["Done sets 0 and no rows in Sets", (s, x) => ((s[1]![3] = 0), x.splice(1)), []],
+    ["blank Done sets and no rows in Sets", (_, x) => x.splice(1), []],
+    ["a header label repeated", (_, x) => ((x[0] = [...SET_HEADER, "Weight (kg)"]), x[1]!.push(40)), [["Sets", 1, "Weight (kg)", "header label repeated"]]],
     ["an empty Workout", (s) => (s[1]![2] = " "), [["Sessions", 2, "Workout", "empty"]]],
     ["a note with a lone surrogate", (s) => (s[1]![6] = "Synthetic \uD800 note"), [["Sessions", 2, "Notes", "has a character the database cannot store"]]],
     ["a set whose session is not in Sessions", (_, x) => (x[1]![8] = ref(9)), [["Sets", 2, "Session ID", "not in Sessions"]]],
@@ -362,6 +390,53 @@ describe("planImport", () => {
       ["Sessions", null, "header row missing"],
     ]);
   });
+
+  test("a Session ID is read in lower case, so a set joins its session whatever the case", () => {
+    const plan = planImport(
+      {
+        Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", null, null, null, null, R.toUpperCase()]],
+        Sets: [SET_HEADER, [null, at("2026-03-01"), "A", PRESS, 1, 50, 5, "Yes", R]],
+      },
+      new Map(),
+    );
+    expect(plan.errors).toEqual([]);
+    expect(plan.sessions.map((s) => [s.ref, s.sets.length])).toEqual([[R, 1]]);
+  });
+
+  test("Done sets is checked against the count of done sets, and Total reps against their reps alone", () => {
+    const sheets = (doneSets: number): Workbook => ({
+      Sessions: [SESSION_HEADER, [null, at("2026-03-01"), "A", doneSets, 10, null, null, R]],
+      Sets: [
+        SET_HEADER,
+        [null, at("2026-03-01"), "A", PRESS, 1, 50, 5, "Yes", R],
+        [null, at("2026-03-01"), "A", PRESS, 2, 50, 5, "Yes", R],
+        [null, at("2026-03-01"), "A", PRESS, 3, 50, 7, "No", R],
+      ],
+    });
+    const mismatches = (plan: Plan) => plan.flags.filter((f) => f.kind === "derived_total_mismatch");
+    expect(mismatches(planImport(sheets(2), new Map()))).toEqual([]);
+    expect(mismatches(planImport(sheets(3), new Map()))).toEqual([
+      { kind: "derived_total_mismatch", sheet: "Sessions", row: 2, ref: R, doneSets: 3, derivedDoneSets: 2, totalReps: 10, derivedTotalReps: 10 },
+    ]);
+  });
+
+  test("a date in a text column is its calendar date in every time zone", () => {
+    const zone = process.env.TZ;
+    const day = at("2026-03-01");
+    try {
+      for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+        process.env.TZ = tz;
+        const plan = planImport(
+          { Sessions: [SESSION_HEADER, [null, day, day, null, null, day, day, R]], Sets: [SET_HEADER, [null, day, day, PRESS, 1, 50, 5, "Yes", R]] },
+          new Map(),
+        );
+        expect({ tz, sessions: plan.sessions.map((s) => [s.label, s.recovery, s.note]) }).toEqual({ tz, sessions: [["2026-03-01", "2026-03-01", "2026-03-01"]] });
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
 });
 
 // ---- The CLI ----
@@ -370,6 +445,12 @@ let dir: string;
 let book: string;
 let bad: string;
 let mapFile: string;
+/** One session that declares a done set, and a Sets sheet with none. */
+let setless: string;
+/** Only a Sessions sheet. */
+let sessionsOnly: string;
+/** What bun scripts/backup.ts writes, from an empty database, exported at NOW. */
+let realBackup: Backup;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "bend-import-"));
   const xlsx = (name: string, sheets: Record<string, unknown[][]>) => {
@@ -381,8 +462,14 @@ beforeAll(async () => {
   const cell = (iso: string) => ({ value: at(iso), format: "yyyy-mm-dd" });
   book = await xlsx("history.xlsx", fixture(cell));
   bad = await xlsx("invalid.xlsx", invalid(cell));
+  const session = (doneSets: number | null) => [null, cell("2026-01-05"), "A", doneSets, null, null, null, REF[0]];
+  setless = await xlsx("setless.xlsx", { Sessions: [SESSION_HEADER, session(1)], Sets: [SET_HEADER] });
+  sessionsOnly = await xlsx("sessions-only.xlsx", { Sessions: [SESSION_HEADER, session(null)] });
   mapFile = join(dir, "map.json");
   writeFileSync(mapFile, JSON.stringify(MAP));
+  const pg = await migratedPglite();
+  realBackup = await backup(pgliteDb(pg, "bend_app"), NOW.toISOString());
+  await pg.close();
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -394,7 +481,9 @@ const backupFile = (content: string, mtime = NOW): string => {
   utimesSync(path, mtime, mtime);
   return path;
 };
-const goodBackup = () => backupFile(JSON.stringify({ app: "bend", schemaVersion: 1, exportedAt: NOW.toISOString(), sessions: [], tables: {} }));
+const goodBackup = (mtime = NOW) => backupFile(JSON.stringify(realBackup), mtime);
+/** The real backup with `fields` replaced. An undefined field is left out of the file. */
+const backupWith = (fields: Record<string, unknown>) => backupFile(JSON.stringify({ ...realBackup, ...fields }));
 
 /** Runs the CLI in-process with `db` behind BEND_IMPORT_DATABASE_URL, and checks its output leaks nothing. */
 const run = async (args: readonly string[], options: { db?: Db; env?: Record<string, string> } = {}) => {
@@ -475,6 +564,22 @@ describe("a dry run", () => {
     expect(json.sessions).toEqual([5, 6, 9, 8, 10].map((row, i) => ({ ref: [REF[0], REF[1], REF[2], REF[3], REF[4]][i], sheet: "Sessions", row, status: "unchecked" })));
   });
 
+  test("it reads Sessions and Sets only, so an unreadable Progress sheet changes nothing", async () => {
+    // The workbook still lists Progress (sheet3), but the archive no longer holds its file under that name.
+    const raw = readFileSync(book).toString("latin1");
+    expect(raw.split("xl/worksheets/sheet3.xml").length - 1).toBe(2);
+    const broken = join(dir, "progress-gone.xlsx");
+    writeFileSync(broken, Buffer.from(raw.replaceAll("xl/worksheets/sheet3.xml", "xl/worksheets/sheetX.xml"), "latin1"));
+    await expect(readXlsxFile(broken)).rejects.toThrow();
+    expect(await run([broken, "--offline", "--map", mapFile])).toEqual({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE), err: [HINT], connected: 0 });
+  });
+
+  test("a workbook with no Sets sheet has that one validation error", async () => {
+    const report = freshReport();
+    expect(await run([sessionsOnly, "--offline", "--report", report])).toMatchObject({ code: 1, err: [] });
+    expect(JSON.parse(readFileSync(report, "utf8")).errors).toEqual([{ sheet: "Sets", row: null, column: null, problem: "sheet missing", value: null }]);
+  });
+
   test.each([
     ["in the repository", () => join(ROOT, "import-report.json")],
     ["in a repository folder", () => join(ROOT, "db", "import-report.json")],
@@ -526,6 +631,86 @@ describe("a dry run", () => {
       ["Sets", 4, "Weight (kg)", "not a number above 0"],
       ["Sets", 5, "Session ID", "not in Sessions"],
     ]);
+  });
+});
+
+describe("as a real process, no failure names a file", () => {
+  // Named as a real export might be, after a person and a date. FORBIDDEN catches it too.
+  const PERSON = "Synthetic-Person-2026-01-05";
+  let folder: string;
+  let input: string;
+  beforeAll(() => {
+    folder = join(dir, PERSON);
+    mkdirSync(folder);
+    input = join(folder, `${PERSON}.xlsx`);
+    copyFileSync(book, input);
+  });
+  const file = (name: string, content: string, mtime = NOW) => {
+    const path = join(folder, name);
+    writeFileSync(path, content);
+    utimesSync(path, mtime, mtime);
+    return path;
+  };
+  const lines = (text: string) => (text.trim() ? text.trimEnd().split("\n") : []);
+
+  const DB_URL = { BEND_IMPORT_DATABASE_URL: ENV.BEND_IMPORT_DATABASE_URL };
+  test.each<[string, () => string[], Record<string, string>, string]>([
+    ["a missing input", () => [join(folder, `${PERSON}-missing.xlsx`), "--offline"], {}, "Cannot find the input file."],
+    [
+      "an input in the repository",
+      () => (symlinkSync(join(ROOT, "package.json"), join(folder, `${PERSON}-linked.xlsx`)), [join(folder, `${PERSON}-linked.xlsx`), "--offline"]),
+      {},
+      "Refusing to read the input file: it is inside the repository. Keep the spreadsheet outside it.",
+    ],
+    ["an input that is not a workbook", () => [file(`${PERSON}-text.xlsx`, "not a workbook"), "--offline"], {}, "Cannot read the input file as an .xlsx workbook."],
+    [
+      "a report in the repository",
+      () => [input, "--offline", "--report", join(ROOT, `${PERSON}.json`)],
+      {},
+      "Refusing to write the report: it is inside the repository. Write reports outside it.",
+    ],
+    [
+      "a report in a folder that does not exist",
+      () => [input, "--offline", "--report", join(folder, "missing", `${PERSON}.json`)],
+      {},
+      "The folder for the report does not exist.",
+    ],
+    [
+      "a report that exists",
+      () => [input, "--offline", "--report", file(`${PERSON}-report.json`, "earlier report")],
+      {},
+      "Refusing to overwrite the report: it already exists.",
+    ],
+    [
+      "a report that cannot be created",
+      () => [input, "--offline", "--report", join(folder, `${PERSON}-${"x".repeat(300)}.json`)],
+      {},
+      "Could not write the report (ENAMETOOLONG). Nothing was inserted.",
+    ],
+    [
+      "a missing backup",
+      () => [input, "--apply", "--backup", join(folder, `${PERSON}-backup.json`)],
+      DB_URL,
+      "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first.",
+    ],
+    [
+      "a stale backup",
+      () => [input, "--apply", "--backup", file(`${PERSON}-stale.json`, JSON.stringify(realBackup), new Date(NOW.getTime() - 2 * 3_600_000))],
+      DB_URL,
+      "Refusing to apply: the backup was not written in the last 60 minutes. Take a new one.",
+    ],
+    [
+      "a backup that is not one",
+      () => [input, "--apply", "--backup", file(`${PERSON}-bad.json`, "not json")],
+      DB_URL,
+      "Refusing to apply: the backup is not one written by bun scripts/backup.ts.",
+    ],
+  ])("%s", (_label, args, env, message) => {
+    const proc = Bun.spawnSync({ cmd: [process.execPath, "scripts/import-xlsx.ts", ...args()], cwd: ROOT, env: { PATH: process.env.PATH ?? "", ...env } });
+    const [out, err] = [lines(proc.stdout.toString()), lines(proc.stderr.toString())];
+    expectNoLeak(out, err);
+    expect([...out, ...err].join("\n")).not.toContain(PERSON);
+    expect({ code: proc.exitCode, err }).toEqual({ code: 2, err: [message] });
   });
 });
 
@@ -628,19 +813,30 @@ describe("--apply refuses and inserts nothing", () => {
     ["with no --backup", () => [book, "--apply"], "--backup"],
     ["with --offline", () => [book, "--apply", "--offline", "--backup", goodBackup()], "--offline"],
     ["when the backup is missing", () => [book, "--apply", "--backup", join(dir, "no-backup.json")], "not a file"],
+    ["when the backup file is over 60 minutes old", () => [book, "--apply", "--backup", goodBackup(new Date(NOW.getTime() - HOUR - 60_000))], "60 minutes"],
+    ["when the backup file is over 5 minutes in the future", () => [book, "--apply", "--backup", goodBackup(new Date(NOW.getTime() + 6 * 60_000))], "60 minutes"],
     [
-      "when the backup is over 60 minutes old",
-      () => [book, "--apply", "--backup", backupFile('{"app":"bend","tables":{}}', new Date(NOW.getTime() - HOUR - 60_000))],
+      "when the backup was exported over 60 minutes ago, though its file is new",
+      () => [book, "--apply", "--backup", backupWith({ exportedAt: new Date(NOW.getTime() - HOUR - 60_000).toISOString() })],
       "60 minutes",
     ],
     [
-      "when the backup is over 5 minutes in the future",
-      () => [book, "--apply", "--backup", backupFile('{"app":"bend","tables":{}}', new Date(NOW.getTime() + 6 * 60_000))],
+      "when the backup was exported over 5 minutes in the future",
+      () => [book, "--apply", "--backup", backupWith({ exportedAt: new Date(NOW.getTime() + 6 * 60_000).toISOString() })],
       "60 minutes",
     ],
-    ["when the backup is not bend's", () => [book, "--apply", "--backup", backupFile('{"app":"other","tables":{}}')], "not a backup"],
-    ["when the backup has no tables", () => [book, "--apply", "--backup", backupFile('{"app":"bend","sessions":[]}')], "not a backup"],
-    ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not a backup"],
+    ["when the backup's exportedAt is not a date", () => [book, "--apply", "--backup", backupWith({ exportedAt: "yesterday" })], "60 minutes"],
+    ["when the backup has no exportedAt", () => [book, "--apply", "--backup", backupWith({ exportedAt: undefined })], "not one written"],
+    ["when the backup is not bend's", () => [book, "--apply", "--backup", backupWith({ app: "other" })], "not one written"],
+    ["when the backup has another schemaVersion", () => [book, "--apply", "--backup", backupWith({ schemaVersion: 2 })], "not one written"],
+    ["when the backup has no tables", () => [book, "--apply", "--backup", backupWith({ tables: undefined })], "not one written"],
+    [
+      "when the backup is missing a table",
+      () => [book, "--apply", "--backup", backupWith({ tables: { ...realBackup.tables, audit_log: undefined } })],
+      "not one written",
+    ],
+    ["when a backup table is not a list", () => [book, "--apply", "--backup", backupWith({ tables: { ...realBackup.tables, sessions: {} } })], "not one written"],
+    ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not one written"],
   ])("%s, before connecting", async (_label, args, reason) => {
     expect(await run(args(), { db: pgliteDb(pg, "bend_app") })).toMatchObject({ code: 2, out: [], err: [expect.stringContaining(reason)], connected: 0 });
   });
@@ -649,6 +845,13 @@ describe("--apply refuses and inserts nothing", () => {
     const result = await run([bad, "--apply", "--backup", goodBackup()], { db: pgliteDb(pg, "bend_app") });
     expect(result).toMatchObject({ code: 2, err: [HINT, "Refusing to apply: the file has 6 validation errors. Nothing was inserted."] });
     expect(result.out.at(-1)).toBe("validation errors: 6");
+  });
+
+  // Stored, the session would be sealed with no sets, and a corrected rerun would skip it.
+  test("when a session declares done sets but Sets has none for it", async () => {
+    const result = await run([setless, "--apply", "--backup", goodBackup()], { db: pgliteDb(pg, "bend_app") });
+    expect(result).toMatchObject({ code: 2, err: [HINT, "Refusing to apply: the file has 1 validation errors. Nothing was inserted."] });
+    expect(await counts(pg)).toEqual({ sessions: 0, sets: 0 });
   });
 });
 
@@ -674,6 +877,31 @@ test("a database error stops the run at that session without its message, stores
   expect(await counts(pg)).toEqual({ sessions: 2, sets: 8 });
 
   expect((await run(args, { db: app })).out).toEqual([...fixtureSummary(3, 2), "inserted: 3", "skipped (already present): 2"]);
+  expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+  await pg.close();
+});
+
+test("a reply lost after the commit stops the run without saying the session was not stored, and a rerun skips it", async () => {
+  const pg = await migratedPglite();
+  const app = pgliteDb(pg, "bend_app");
+  // The third session in insert order (sheet row 9) is stored, then its reply is lost on the way back.
+  const lossy: Db = {
+    readOnlySnapshot: (queries) => app.readOnlySnapshot(queries),
+    query: async (text, params = []) => {
+      const rows = await app.query(text, params);
+      if (params[0] === REF[2]) throw new Error("Synthetic network failure");
+      return rows;
+    },
+  };
+  const args = [book, "--apply", "--backup", goodBackup(), "--map", mapFile];
+  const first = await run(args, { db: lossy });
+  expect(first).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 2", "skipped (already present): 0"] });
+  expect(first.err.at(-1)).toBe(
+    "Stopped at Sessions row 9: no answer from the database (no SQLSTATE), so whether that session was stored is unknown. A rerun skips it if it was. Rerun to continue.",
+  );
+  expect(await counts(pg)).toEqual({ sessions: 3, sets: 11 });
+
+  expect((await run(args, { db: app })).out).toEqual([...fixtureSummary(2, 3), "inserted: 2", "skipped (already present): 3"]);
   expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
   await pg.close();
 });
