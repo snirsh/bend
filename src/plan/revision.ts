@@ -1,8 +1,9 @@
 import type { CalendarDate, Plan } from "../engine/types.ts";
 import { at, bad, date, integer, list, object, ParseError, readPlan, text } from "../engine/validate.ts";
-import { weekStart, type TrainingDay, type WeekSettings } from "./week.ts";
+import { weekStart, type TrainingDay } from "./week.ts";
 
-type PerWeek = WeekSettings["slotsPerWeek"];
+/** plan_revisions.slots_per_week and the plan's minSessionsPerWeek: 1 to 5. */
+type PerWeek = 1 | 2 | 3 | 4 | 5;
 
 /** What plan_revisions.plan holds: the engine plan, and optionally a minimum number of sessions a week. */
 export type RevisionPlan = Plan & { readonly minSessionsPerWeek?: PerWeek };
@@ -11,7 +12,9 @@ export type RevisionPlan = Plan & { readonly minSessionsPerWeek?: PerWeek };
  * A plan revision the trainer proposes. The week settings are required rather than left to the column defaults: a
  * proposal that fell back to them would reset Snir's training days.
  */
-export type Proposal = WeekSettings & {
+export type Proposal = {
+  readonly trainingDays: readonly TrainingDay[];
+  readonly slotsPerWeek: PerWeek;
   readonly rationale: string;
   readonly plan: RevisionPlan;
   readonly effectiveWeek?: CalendarDate;
