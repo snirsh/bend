@@ -32,7 +32,10 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  // The API is live data: never answer it from the cache or let a stale build's worker touch it.
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
   const key = request.mode === "navigate" ? "/index.html" : request;
   event.respondWith(caches.match(key, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit ?? fetch(request)));
 });
