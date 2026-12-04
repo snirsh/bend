@@ -119,6 +119,8 @@ export const trainerFeed = async ({ db }: SignedIn): Promise<Reply> => ({
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Checked before any query: Postgres would refuse a malformed uuid with an error, not an empty result. */
+export const uuid = (v: unknown, path: string): string => (typeof v === "string" && UUID.test(v) ? v : bad(path, `must be a UUID, got ${JSON.stringify(v)}`));
 const MAX_ANSWER = 2000;
 /** db/migrations/0002_trainer_gate.sql refuses any other answer to a plan-approval question. */
 const APPROVAL_ANSWERS: readonly string[] = ["accept", "reject"];
@@ -131,7 +133,7 @@ const parseAnswer = (raw: string): { readonly questionId: string; readonly body:
     return bad("", "send a JSON object with questionId and body");
   }
   const o = object(value, "", ["questionId", "body"]);
-  const questionId = typeof o.questionId === "string" && UUID.test(o.questionId) ? o.questionId : bad("questionId", "must be a UUID");
+  const questionId = uuid(o.questionId, "questionId");
   const body = text(o.body, "body").trim();
   if (body.length > MAX_ANSWER) bad("body", `must be at most ${MAX_ANSWER} characters`);
   if (unstorableText(body)) bad("body", "has a character the database cannot store");

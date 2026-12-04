@@ -1,6 +1,8 @@
+import { calendarDate } from "./dates.ts";
 import {
   exerciseId,
   type Block,
+  type CalendarDate,
   type Category,
   type EquipmentKind,
   type Exercise,
@@ -70,6 +72,15 @@ export const integer = (v: unknown, path: string, min: number, max = Number.MAX_
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max
     ? v
     : bad(path, `must be an integer ${max === Number.MAX_SAFE_INTEGER ? `>= ${min}` : `from ${min} to ${max}`}, got ${JSON.stringify(v)}`);
+
+export const date = (v: unknown, path: string): CalendarDate => {
+  try {
+    if (typeof v === "string") return calendarDate(v);
+  } catch {
+    // Reported below with its path.
+  }
+  return bad(path, `must be a real YYYY-MM-DD date, got ${JSON.stringify(v)}`);
+};
 
 export const oneOf = <T extends string>(v: unknown, path: string, options: readonly T[]): T =>
   options.includes(v as T) ? (v as T) : bad(path, `must be one of ${options.join(", ")}, got ${JSON.stringify(v)}`);
