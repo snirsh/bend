@@ -560,6 +560,20 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let reports = 0;
 const freshReport = () => join(dir, `report-${++reports}.json`);
+/** `files` zipped to a new file with `entry`'s deflate data broken: a first byte of 0xFF is a block type deflate lacks. */
+const withCorruptEntry = (files: Record<string, Uint8Array>, entry: string): string => {
+  const archive = zipSync(files);
+  const name = new TextEncoder().encode(entry);
+  const view = new DataView(archive.buffer, archive.byteOffset);
+  let at = 0;
+  while (!(view.getUint32(at, true) === 0x04034b50 && archive.subarray(at + 30, at + 30 + name.length).every((b, i) => b === name[i]))) at++;
+  expect(view.getUint16(at + 8, true)).toBe(8); // deflated
+  archive[at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true)] = 0xff;
+  expect(() => unzipSync(archive)).toThrow();
+  const path = join(dir, `corrupt-${++reports}.xlsx`);
+  writeFileSync(path, archive);
+  return path;
+};
 const backupFile = (content: string, mtime = NOW): string => {
   const path = join(dir, `backup-${++reports}.json`);
   writeFileSync(path, content);
@@ -796,18 +810,46 @@ describe("a dry run", () => {
         '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>',
       ),
     );
-    const archive = zipSync(files);
-    // Find the entry and break its deflate data: a first byte of 0xFF is a block type deflate does not have.
-    const name = new TextEncoder().encode(entry);
-    const view = new DataView(archive.buffer, archive.byteOffset);
-    let at = 0;
-    while (!(view.getUint32(at, true) === 0x04034b50 && archive.subarray(at + 30, at + 30 + name.length).every((b, i) => b === name[i]))) at++;
-    expect(view.getUint16(at + 8, true)).toBe(8); // deflated
-    archive[at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true)] = 0xff;
-    const corrupt = join(dir, `corrupt-${++reports}.xlsx`);
-    writeFileSync(corrupt, archive);
-    expect(() => unzipSync(archive)).toThrow();
-    expect(await run([corrupt, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+    expect(await run([withCorruptEntry(files, entry), "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  /** Relationship Type URIs, as Excel writes them. */
+  const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  /** The fixture with its workbook relationships edited, written to a new file. */
+  const withRels = (edit: (rels: string) => string, files = unzipSync(readFileSync(book))) => {
+    const rels = strFromU8(files["xl/_rels/workbook.xml.rels"]!);
+    expect(edit(rels)).not.toBe(rels);
+    files["xl/_rels/workbook.xml.rels"] = strToU8(edit(rels));
+    const path = join(dir, `rels-${++reports}.xlsx`);
+    writeFileSync(path, zipSync(files));
+    return path;
+  };
+
+  test("a relationship type written with a character reference still names shared strings moved to another path", async () => {
+    const files = unzipSync(readFileSync(book));
+    files["xl/text.xml"] = files["xl/sharedStrings.xml"]!;
+    delete files["xl/sharedStrings.xml"];
+    const marked = withRels(
+      (rels) => rels.replace(/Type="[^"]*\/sharedStrings" Target="sharedStrings\.xml"/, `Type="${REL}/shared&#83;trings" Target="text.xml"`),
+      files,
+    );
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  test("a relationship whose type only ends in sharedStrings is not taken for the shared strings", async () => {
+    const marked = withRels((rels) =>
+      rels.replace("<Relationship ", '<Relationship Id="rIdX" Type="http://example.invalid/extension/sharedStrings" Target="extension.xml"/><Relationship '),
+    );
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  test("styles moved to a new path are read from there, and a corrupt file left at the usual path changes nothing", async () => {
+    const files = unzipSync(readFileSync(book));
+    files["xl/styles-current.xml"] = files["xl/styles.xml"]!;
+    const relinked = strFromU8(files["xl/_rels/workbook.xml.rels"]!).replace('Target="styles.xml"', 'Target="styles-current.xml"');
+    expect(relinked).toContain("styles-current.xml");
+    files["xl/_rels/workbook.xml.rels"] = strToU8(relinked);
+    expect(await run([withCorruptEntry(files, "xl/styles.xml"), "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
   });
 
   test.each(["styles", "sharedStrings"])("%s at the usual path are still read when the workbook has lost its relationship to them", async (type) => {

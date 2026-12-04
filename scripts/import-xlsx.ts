@@ -387,14 +387,14 @@ const decodeXml = (text: string): string =>
 const attribute = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1];
 
 type Target = { readonly id: string | undefined; readonly type: string; readonly path: string };
-/** Each part the workbook's relationships name: its id, its type (the end of the Type URI) and its archive path. */
+/** Each part the workbook's relationships name: its id, its type (the full Type URI) and its archive path. */
 const workbookTargets = (relsXml: string): Target[] =>
   [...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].flatMap(([tag]) => {
     // Attribute values may hold character references (shared&#83;trings.xml); the archive names the decoded path.
     const raw = attribute(tag, "Target");
     const target = raw === undefined ? undefined : decodeXml(raw);
     const path = target === undefined ? null : target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
-    return path === null ? [] : [{ id: attribute(tag, "Id"), type: (attribute(tag, "Type") ?? "").split("/").at(-1)!, path }];
+    return path === null ? [] : [{ id: attribute(tag, "Id"), type: decodeXml(attribute(tag, "Type") ?? ""), path }];
   });
 
 /**
@@ -457,8 +457,13 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   // What the reader uses and nothing more: the package index, the workbook, its relationships, the two sheets, and the
   // styles and shared strings, at the paths the relationships give, or at their usual paths when a relationship is missing. Other sheets, chart sheets,
   // images and drawings are never unpacked, so damage there changes nothing.
+  // Matched on the whole Type URI, Transitional or Strict, so an extension whose type merely ends the same is not taken.
+  const relationship = (name: string) => [
+    `http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}`,
+    `http://purl.oclc.org/ooxml/officeDocument/relationships/${name}`,
+  ];
   const used = Object.entries({ styles: "xl/styles.xml", sharedStrings: "xl/sharedStrings.xml" }).map(
-    ([type, usual]) => targets.find((t) => t.type === type)?.path ?? usual,
+    ([name, usual]) => targets.find((t) => relationship(name).includes(t.type))?.path ?? usual,
   );
   const packageParts = ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"];
   const keep = resolved && new Set([...packageParts, ...used, ...resolved]);
