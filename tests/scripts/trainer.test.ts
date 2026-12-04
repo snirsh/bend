@@ -328,6 +328,8 @@ describe("context", () => {
       insert into trainer_answers (question_id, body, created_at) values ('00000000-0000-4000-8000-0000000000d2', 'yes', '2026-10-02T00:00:00Z');
       insert into trainer_questions (id, body, options, created_at) values ('00000000-0000-4000-8000-0000000000d3', 'Knee ok?', '["yes", "no"]', '2026-11-25T00:00:00Z');
       insert into trainer_answers (id, question_id, body, created_at) values ('00000000-0000-4000-8000-0000000000e1', '00000000-0000-4000-8000-0000000000d3', 'no', '2026-11-25T08:00:00Z');
+      insert into trainer_questions (id, body, options, proposal_id, created_at)
+        values ('00000000-0000-4000-8000-0000000000d4', 'Adopt it?', '["accept", "reject"]', '00000000-0000-4000-8000-0000000000a2', '2026-11-26T01:00:00Z');
 
       insert into profile_facts (key, value, source, created_at) values ('sleep', '7', 'snir', '2026-10-01T00:00:00Z');
       insert into profile_facts (key, value, source, status, as_of, created_at) values ('sleep', '6', 'trainer', 'inferred', '2026-11-01', '2026-11-01T00:00:00Z');
@@ -385,6 +387,7 @@ describe("context", () => {
         id: "00000000-0000-4000-8000-0000000000d1",
         kind: "question",
         proposalId: null,
+        proposal: null,
         body: "Open since October?",
         options: null,
         context: null,
@@ -395,11 +398,34 @@ describe("context", () => {
         id: "00000000-0000-4000-8000-0000000000d3",
         kind: "question",
         proposalId: null,
+        proposal: null,
         body: "Knee ok?",
         options: ["yes", "no"],
         context: null,
         createdAt: "2026-11-25T00:00:00.000Z",
         answers: [{ id: "00000000-0000-4000-8000-0000000000e1", body: "no", createdAt: "2026-11-25T08:00:00.000Z" }],
+      },
+      {
+        id: "00000000-0000-4000-8000-0000000000d4",
+        kind: "plan-approval",
+        proposalId: "00000000-0000-4000-8000-0000000000a2",
+        proposal: {
+          id: "00000000-0000-4000-8000-0000000000a2",
+          author: "trainer",
+          status: "proposed",
+          reason: "Synthetic proposal",
+          basedOn: null,
+          effectiveWeek: null,
+          trainingDays: [0, 2, 4],
+          slotsPerWeek: 3,
+          plan: {},
+          createdAt: "2026-11-26T00:00:00.000Z",
+        },
+        body: "Adopt it?",
+        options: ["accept", "reject"],
+        context: null,
+        createdAt: "2026-11-26T01:00:00.000Z",
+        answers: [],
       },
     ]);
     expect(output.facts).toEqual([

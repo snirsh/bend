@@ -19,11 +19,11 @@ const signedIn = async () => {
 const one = async (db: Db, text: string, params: readonly unknown[] = []): Promise<string> => String((await db.query(text, params))[0]!.id);
 
 /** A trainer proposal. The database dates the trainer's rows itself, so only the owner's keep `createdAt`. */
-const propose = (db: Db, createdAt?: string) =>
+const propose = (db: Db, { plan = fixturePlan, createdAt }: { plan?: object; createdAt?: string } = {}) =>
   one(
     db,
     "insert into plan_revisions (author, status, reason, plan, training_days, created_at) values ('trainer', 'proposed', 'Synthetic proposal', $1::jsonb, '{0,2,4}', coalesce($2::timestamptz, now())) returning id::text as id",
-    [JSON.stringify(fixturePlan), createdAt ?? null],
+    [JSON.stringify(plan), createdAt ?? null],
   );
 
 const ask = (trainer: Db, proposal: string | null = null) =>
@@ -67,7 +67,7 @@ describe("GET /api/trainer/feed", () => {
        values ('app', 'active', 'Synthetic start', $1::jsonb, '{0,2,4}', 3, '2026-11-01', '2026-11-01T00:00:00Z') returning id::text as id`,
       [JSON.stringify(fixturePlan)],
     );
-    await propose(owner, "2026-10-01T00:00:00Z");
+    await propose(owner, { createdAt: "2026-10-01T00:00:00Z" });
     const pending = await propose(trainer);
     const [session] = await owner.query(
       "insert into sessions (source_ref, date, label, source) values ('sheet-1', '2026-11-02', 'M', 'import_xlsx') returning id::text as id",
@@ -127,6 +127,7 @@ describe("GET /api/trainer/feed", () => {
         id: open,
         kind: "question",
         proposalId: null,
+        proposal: null,
         body: "Sleep ok?",
         options: ["yes", "no"],
         context: "Synthetic context",
@@ -220,6 +221,44 @@ describe("approving a proposal", () => {
       activePlan: { author: "trainer", status: "active", basedOn: proposal, plan: fixturePlan },
       pendingProposals: [],
     });
+  });
+
+  test("a question about a proposal that is no longer pending still shows that proposal", async () => {
+    const { tab, trainer } = await signedIn();
+    const firstPlan = { ...fixturePlan, minSessionsPerWeek: 2 };
+    const first = await propose(trainer, { plan: firstPlan });
+    const firstQuestion = await ask(trainer, first);
+    const second = await propose(trainer);
+    const secondQuestion = await ask(trainer, second);
+    expect((await tab.post("/api/trainer/answers", { questionId: secondQuestion, body: "accept" })).status).toBe(200);
+    await activate(trainer, second);
+
+    const { body } = await tab.get("/api/trainer/feed");
+    expect(body.pendingProposals).toEqual([]);
+    expect(body.openQuestions).toEqual([
+      {
+        id: firstQuestion,
+        kind: "plan-approval",
+        proposalId: first,
+        proposal: {
+          id: first,
+          author: "trainer",
+          status: "proposed",
+          reason: "Synthetic proposal",
+          basedOn: null,
+          effectiveWeek: null,
+          trainingDays: [0, 2, 4],
+          slotsPerWeek: 3,
+          plan: firstPlan,
+          createdAt: expect.stringMatching(ISO),
+        },
+        body: "Adopt it?",
+        options: ["accept", "reject"],
+        context: null,
+        createdAt: expect.stringMatching(ISO),
+        answers: [],
+      },
+    ]);
   });
 
   test("a proposal an active row is based on is not pending, even when that row is dated before it", async () => {
