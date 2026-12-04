@@ -1,4 +1,5 @@
 import { calendarDate } from "./dates.ts";
+import { slots } from "./slots.ts";
 import {
   exerciseId,
   type Block,
@@ -160,7 +161,16 @@ export const readPlan = (v: unknown, path: string): Plan => {
     if (from === to) bad(where, "from and to must differ");
     return { from, to };
   });
-  return { catalog, days: { A: dayAt("A"), B: dayAt("B"), C: dayAt("C") }, bridgeSwaps };
+  const plan: Plan = { catalog, days: { A: dayAt("A"), B: dayAt("B"), C: dayAt("C") }, bridgeSwaps };
+  // Two swaps to one exercise would prescribe it twice in a bridge, and the workout logs sets by exercise id.
+  for (const letter of LETTERS) {
+    const seen = new Set<ExerciseId>();
+    for (const { exerciseId: id } of slots(plan.days[letter], "bridge", plan)) {
+      if (seen.has(id)) bad(at(at(path, "days"), letter), `prescribes exercise "${id}" twice in a bridge`);
+      seen.add(id);
+    }
+  }
+  return plan;
 };
 
 export type ParsedPlan = { readonly ok: true; readonly plan: Plan } | { readonly ok: false; readonly error: string };

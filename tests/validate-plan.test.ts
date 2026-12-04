@@ -76,6 +76,11 @@ describe("parsePlan", () => {
     ["a superset of one", () => raw((p) => (p.days.C.blocks[0].exercises = ["rdl"])), /^days\.C\.blocks\[0\]\.exercises: must hold exactly two/],
     ["a bridge swap from an id not in the catalog", () => raw((p) => (p.bridgeSwaps[0].from = "deadlift")), /^bridgeSwaps\[0\]\.from: must be a catalog id/],
     ["a bridge swap to the same exercise", () => raw((p) => (p.bridgeSwaps[0].to = p.bridgeSwaps[0].from)), /^bridgeSwaps\[0\]: from and to must differ/],
+    [
+      "two bridge swaps to one exercise on a day",
+      () => raw((p) => p.bridgeSwaps.push({ from: "bench", to: "curl" })),
+      /^days\.A: prescribes exercise "curl" twice in a bridge/,
+    ],
     ["a bridge swap with an unknown key", () => raw((p) => (p.bridgeSwaps[0].weeks = 2)), /^bridgeSwaps\[0\]\.weeks: unknown key/],
   ])("rejects %s, naming the path", (_, value, error) => {
     expect(parsePlan(value())).toEqual({ ok: false, error: expect.stringMatching(error) });
