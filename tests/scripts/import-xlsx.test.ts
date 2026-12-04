@@ -135,6 +135,7 @@ const SUMMARY_LABELS = [
   "unmapped exercise names",
   "possible_per_hand flags",
   "derived-total mismatches",
+  "not-done sets with weight or reps",
   "validation errors",
 ];
 
@@ -162,6 +163,7 @@ const fixtureSummary = (wouldInsert: number | string, alreadyPresent: number | s
   "unmapped exercise names: 1",
   "possible_per_hand flags: 2",
   "derived-total mismatches: 1",
+  "not-done sets with weight or reps: 1",
   "validation errors: 0",
 ];
 const OFFLINE = "not checked (offline)";
@@ -294,6 +296,16 @@ describe("planImport", () => {
     expect(suspects(planImport(sessions, new Map()))).toEqual([]);
     const map = new Map([CURL, "Synthetic dumbbell curl"].map((name) => [name, { id: "synthetic-curl", dumbbell: null }]));
     expect(suspects(planImport(sessions, map))).toEqual([[4, "median", 24]]);
+  });
+
+  test("a name as written that equals some catalog id is another exercise to the per-hand rules", () => {
+    // Two sessions of a mapped curl at 24, then an unmapped exercise whose name is that curl's catalog id, at 12.
+    const sessions = book([[[CURL, 24, 10]], [[CURL, 24, 10]], [["synthetic-curl", 12, 10]]]);
+    const map = new Map([
+      [CURL, { id: "synthetic-curl", dumbbell: null }],
+      ["synthetic-curl", { id: null, dumbbell: true }],
+    ]);
+    expect(suspects(planImport(sessions, map))).toEqual([]);
   });
 
   test("only dumbbell exercises are suspected, and a dumbbell set keeps 'combined' unless suspect, done or not", () => {
@@ -559,7 +571,7 @@ const goodBackup = (mtime = NOW) => backupFile(JSON.stringify(realBackup), mtime
 const backupWith = (fields: Record<string, unknown>) => backupFile(JSON.stringify({ ...realBackup, ...fields }));
 
 /** Runs the CLI in-process with `db` behind BEND_IMPORT_DATABASE_URL, and checks its output leaks nothing. */
-const run = async (args: readonly string[], options: { db?: Db; env?: Record<string, string> } = {}) => {
+const run = async (args: readonly string[], options: { db?: Db; env?: Record<string, string>; now?: () => Date } = {}) => {
   const env = options.env ?? ENV;
   const out: string[] = [];
   const err: string[] = [];
@@ -571,7 +583,7 @@ const run = async (args: readonly string[], options: { db?: Db; env?: Record<str
       if (!options.db) throw new Error("this run has no database");
       return options.db;
     },
-    now: () => NOW,
+    now: options.now ?? (() => NOW),
     print: (line) => out.push(line),
     warn: (line) => err.push(line),
   });
@@ -632,6 +644,8 @@ describe("a dry run", () => {
       { kind: "non_rotation_label", sheet: "Sessions", row: 8, ref: REF[3], label: "Intro" },
       { kind: "possible_per_hand", sheet: "Sets", row: 17, ref: REF[4], exercise: CURL, weight: 12, rule: "median", against: 24 },
       { kind: "possible_per_hand", sheet: "Sets", row: 18, ref: REF[4], exercise: CURL, weight: 12, rule: "median", against: 24 },
+      // Not done, but logged with a weight: flagged, and stored as written.
+      { kind: "not_done_with_values", sheet: "Sets", row: 19, ref: REF[4], exercise: CURL, weight: 12, reps: null },
     ]);
     expect(json.unmappedNames).toEqual([ROW]);
     expect(json.sessions).toEqual([5, 6, 9, 8, 10].map((row, i) => ({ ref: [REF[0], REF[1], REF[2], REF[3], REF[4]][i], sheet: "Sessions", row, status: "unchecked" })));
@@ -765,6 +779,37 @@ describe("a dry run", () => {
       code: 2,
       err: ["Refusing to read the input file: a cell lies far outside the data. Clear stray cells and save it again."],
     });
+  });
+
+  test("a Progress sheet whose compressed data is corrupt changes nothing, since it is never unpacked", async () => {
+    const archive = zipSync(unzipSync(readFileSync(book)));
+    // Find Progress's entry and break its deflate data: a first byte of 0xFF is a block type deflate does not have.
+    const name = new TextEncoder().encode("xl/worksheets/sheet3.xml");
+    const view = new DataView(archive.buffer, archive.byteOffset);
+    let at = 0;
+    while (!(view.getUint32(at, true) === 0x04034b50 && archive.subarray(at + 30, at + 30 + name.length).every((b, i) => b === name[i]))) at++;
+    expect(view.getUint16(at + 8, true)).toBe(8); // deflated
+    archive[at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true)] = 0xff;
+    const corrupt = join(dir, "progress-corrupt.xlsx");
+    writeFileSync(corrupt, archive);
+    expect(() => unzipSync(archive)).toThrow();
+    expect(await run([corrupt, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  test("a formula error in Done sets blocks, rather than reading as a count of 0", async () => {
+    const files = unzipSync(readFileSync(book));
+    const sessionsXml = strFromU8(files["xl/worksheets/sheet1.xml"]!);
+    // Row 10 is the second A session; Done sets is column D.
+    const broken = sessionsXml.replace(/<c r="D10"[^>]*>.*?<\/c>/, '<c r="D10" t="e"><f>NA()</f><v>#N/A</v></c>');
+    expect(broken).not.toBe(sessionsXml);
+    files["xl/worksheets/sheet1.xml"] = strToU8(broken);
+    const marked = join(dir, "done-sets-error.xlsx");
+    writeFileSync(marked, zipSync(files));
+    const report = freshReport();
+    expect(await run([marked, "--offline", "--map", mapFile, "--report", report])).toMatchObject({ code: 1 });
+    expect(JSON.parse(readFileSync(report, "utf8")).errors).toEqual([
+      { sheet: "Sessions", row: 10, column: "Done sets", problem: "is a spreadsheet error", value: "#N/A" },
+    ]);
   });
 
   test("a date that is not a real day in Progress changes nothing, since Progress is not read", async () => {
@@ -924,13 +969,15 @@ describe("as a real process, no failure names a file", () => {
 });
 
 describe("--apply", () => {
-  let pg: PGlite;
-  beforeAll(async () => {
-    pg = await migratedPglite();
-  });
-  afterAll(() => pg.close());
+  /** A fresh database with the fixture already applied, so each test stands on its own. */
+  const applied = async (): Promise<PGlite> => {
+    const pg = await migratedPglite();
+    expect((await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: pgliteDb(pg, "bend_app") })).code).toBe(0);
+    return pg;
+  };
 
   test("inserts every session and set as bend_app, stored as the sheet has them", async () => {
+    const pg = await migratedPglite();
     expect(await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: pgliteDb(pg, "bend_app") })).toEqual({
       code: 0,
       out: [...fixtureSummary(5, 0), "inserted: 5", "skipped (already present): 0"],
@@ -970,9 +1017,11 @@ describe("--apply", () => {
       [REF[4], 1, "synthetic-curl", CURL, 2, 12, null, 9, null, true],
       [REF[4], 1, "synthetic-curl", CURL, 3, 12, "combined", null, null, false],
     ]);
+    await pg.close();
   });
 
   test("a second apply inserts nothing, and a dry run then has nothing to insert", async () => {
+    const pg = await applied();
     const db = pgliteDb(pg, "bend_app");
     expect((await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db })).out).toEqual([
       ...fixtureSummary(0, 5),
@@ -981,9 +1030,11 @@ describe("--apply", () => {
     ]);
     expect((await run([book, "--map", mapFile], { db })).out).toEqual(fixtureSummary(0, 5));
     expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+    await pg.close();
   });
 
   test("a session stored after the lookup, as by a concurrent run, is skipped rather than stored twice", async () => {
+    const pg = await applied();
     const app = pgliteDb(pg, "bend_app");
     const blind: Db = { query: app.query, readOnlySnapshot: async (queries) => queries.map(() => []) };
     expect((await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: blind })).out).toEqual([
@@ -992,9 +1043,11 @@ describe("--apply", () => {
       "skipped (already present): 5",
     ]);
     expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+    await pg.close();
   });
 
   test("the imported sessions are sealed: no later set, update or delete", async () => {
+    const pg = await applied();
     const insertSet = `insert into session_sets (session_id, exercise_order, exercise_name, set_no, weight, reps, done)
       select id, 9, 'Synthetic press', 1, 50, 5, true from sessions where source_ref = $1`;
     await expect(pgliteDb(pg, "bend_app").query(insertSet, [REF[3]])).rejects.toThrow(/is already stored; its sets must be inserted with it/);
@@ -1004,6 +1057,27 @@ describe("--apply", () => {
     await expect(pg.query("delete from sessions where source = 'import_xlsx'")).rejects.toThrow(/append-only: DELETE on sessions/);
     await expect(pgliteDb(pg, "bend_app").query("delete from sessions")).rejects.toThrow(/permission denied/);
     expect(await counts(pg)).toEqual({ sessions: 5, sets: 16 });
+    await pg.close();
+  });
+
+  test("a backup that turns 60 minutes old during the run stops it before the next session", async () => {
+    const pg = await migratedPglite();
+    const app = pgliteDb(pg, "bend_app");
+    let clock = NOW;
+    // Each insert takes the clock past the backup's 60 minutes, so only the first session may go in.
+    const slow: Db = {
+      readOnlySnapshot: (queries) => app.readOnlySnapshot(queries),
+      query: async (text, params = []) => {
+        const rows = await app.query(text, params);
+        clock = new Date(NOW.getTime() + 61 * 60_000);
+        return rows;
+      },
+    };
+    const result = await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: slow, now: () => clock });
+    expect(result).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 1", "skipped (already present): 0"] });
+    expect(result.err.at(-1)).toBe("Stopped at Sessions row 6: the backup is now more than 60 minutes old. Take a new one and rerun.");
+    expect(await counts(pg)).toEqual({ sessions: 1, sets: 4 });
+    await pg.close();
   });
 });
 
@@ -1046,6 +1120,7 @@ describe("--apply refuses and inserts nothing", () => {
     ],
     ["when a backup table is not a list", () => [book, "--apply", "--backup", backupWith({ tables: { ...realBackup.tables, sessions: {} } })], "not one written"],
     ["when the backup is not JSON", () => [book, "--apply", "--backup", backupFile("not json")], "not one written"],
+    ["when the backup has no app session list", () => [book, "--apply", "--backup", backupWith({ sessions: undefined })], "not one written"],
     [
       "when the backup is a link to a .partial- file that backup.ts never finished",
       () => {

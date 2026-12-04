@@ -4,7 +4,7 @@
 // (connects to BEND_IMPORT_DATABASE_URL)
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises";
 import { parseArgs as parseFlags } from "node:util";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 import { readSheet, SheetNotFoundError, type CellValue } from "read-excel-file/node";
 import { neonDb, type Db } from "../server/db.ts";
 import { MAX_INTEGER, unstorableText } from "../server/sync.ts";
@@ -27,7 +27,11 @@ const EPS = 1e-9;
 const BACKUP_MAX_AGE_MS = 60 * 60_000;
 const BACKUP_MAX_AHEAD_MS = 5 * 60_000;
 
-export type Cell = CellValue | null;
+/** A cell whose formula gave an error (#N/A, #DIV/0!). The reader gives such a cell as empty, so it is marked here. */
+export class SheetError {
+  constructor(readonly code: string) {}
+}
+export type Cell = CellValue | SheetError | null;
 /** Each sheet's rows as read: index i is spreadsheet row i + 1, blank rows included. */
 export type Workbook = Readonly<Record<string, readonly (readonly Cell[])[]>>;
 /** Exercise name as written in the sheet, to its catalog id and whether it is a dumbbell exercise. */
@@ -80,7 +84,8 @@ export type Problem =
   | "not a number above 0"
   | "not a whole number from 0 to 2147483647"
   | "blank on a done set"
-  | "has a character the database cannot store";
+  | "has a character the database cannot store"
+  | "is a spreadsheet error";
 /**
  * A row that blocks --apply. `row` and `column` are null when the whole sheet or its header is missing. A repeated
  * header label has the header's row and the label as its column.
@@ -98,6 +103,16 @@ export type Flag =
       /** median: against the exercise's median done weight. jump: against the top weight of the session next to it. */
       readonly rule: "median" | "jump";
       readonly against: number;
+    }
+  | {
+      /** A set marked not done that still has a weight or reps. They are stored as written, never cleared. */
+      readonly kind: "not_done_with_values";
+      readonly sheet: "Sets";
+      readonly row: number;
+      readonly ref: string;
+      readonly exercise: string;
+      readonly weight: number | null;
+      readonly reps: number | null;
     }
   | {
       readonly kind: "derived_total_mismatch";
@@ -130,7 +145,8 @@ const DONE = new Map([
 const isLetter = (label: string): label is Letter => label === "A" || label === "B" || label === "C";
 
 /** A cell as text. A date cell is its UTC calendar date, so the text does not depend on the machine's time zone. */
-const str = (cell: CellValue): string => (cell instanceof Date && !Number.isNaN(cell.getTime()) ? cell.toISOString().slice(0, 10) : String(cell));
+const str = (cell: CellValue | SheetError): string =>
+  cell instanceof SheetError ? cell.code : cell instanceof Date && !Number.isNaN(cell.getTime()) ? cell.toISOString().slice(0, 10) : String(cell);
 const text = (cell: Cell): string => (cell === null ? "" : str(cell).trim());
 const blank = (cell: Cell): boolean => text(cell) === "";
 /** A Session ID in lower case, so one that differs only in case is the same session. */
@@ -172,7 +188,13 @@ const linesOf = <S extends SheetName>(workbook: Workbook, sheet: S, errors: Issu
   const columns = Object.entries(spec).map(([key, label]) => [key, header.indexOf(label)] as const);
   return data.flatMap((r, i) => {
     if (i <= headerAt) return [];
-    const cells = Object.fromEntries(columns.map(([key, j]) => [key, r[j] ?? null])) as Line<S>["cells"];
+    // An error result blocks wherever it is read, since read as empty it could pass for a count of 0 or a blank note.
+    for (const [key, j] of columns) {
+      const cell = r[j];
+      if (cell instanceof SheetError) errors.push({ sheet, row: i + 1, column: spec[key]!, problem: "is a spreadsheet error", value: cell.code });
+    }
+    // Reported once above, an error cell then reads as empty, so the later checks do not report it again as a bad value.
+    const cells = Object.fromEntries(columns.map(([key, j]) => [key, r[j] instanceof SheetError ? null : (r[j] ?? null)])) as Line<S>["cells"];
     return Object.values<Cell>(cells).every(blank) ? [] : [{ row: i + 1, cells }];
   });
 };
@@ -197,7 +219,8 @@ const perHand = (sessions: readonly (readonly Draft[])[]): Map<Draft, Suspect> =
     for (const draft of drafts) {
       const { exerciseId, exerciseName, done, weight } = draft.set;
       if (!draft.dumbbell || !done || weight === null) continue;
-      const key = exerciseId ?? exerciseName;
+      // Catalog ids and names as written are separate key spaces: a name that happens to equal some id is another exercise.
+      const key = exerciseId === null ? `name:${exerciseName}` : `id:${exerciseId}`;
       here.set(key, [...(here.get(key) ?? []), { draft, weight }]);
     }
     for (const [key, done] of here) visits.set(key, [...(visits.get(key) ?? []), done]);
@@ -336,6 +359,11 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
   for (const [{ ref, set }, suspect] of [...suspects].sort(([a], [b]) => a.set.row - b.set.row)) {
     flags.push({ kind: "possible_per_hand", sheet: "Sets", row: set.row, ref, exercise: set.exerciseName, ...suspect });
   }
+  for (const { ref, set } of ordered.flatMap((h) => drafts.get(h.ref) ?? []).sort((a, b) => a.set.row - b.set.row)) {
+    if (!set.done && (set.weight !== null || set.reps !== null)) {
+      flags.push({ kind: "not_done_with_values", sheet: "Sets", row: set.row, ref, exercise: set.exerciseName, weight: set.weight, reps: set.reps });
+    }
+  }
   return { sessions, errors, flags, unmappedNames: [...unmapped], rows: { Sessions: sessionLines.length, Sets: setLines.length } };
 };
 
@@ -377,15 +405,17 @@ const sheetParts = (workbookXml: string, relsXml: string): string[] | null => {
  */
 const MAX_GRID_CELLS = 10_000_000;
 const CELL_REF = /<(?:[^\s<>:/]+:)?(?:c\b[^>]*\br|dimension\b[^>]*\bref)\s*=\s*["'](?:[A-Z]+\d+:)?([A-Z]+)(\d+)["']/g;
+/** The 1-based column number of column letters: A is 1, Z is 26, AA is 27. */
+const columnNumber = (letters: string): number => [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0);
+/** A cell typed as an error (t="e"): its column letters, row and error text. */
+const ERROR_CELL =
+  /<(?:[^\s<>:/]+:)?c\b(?=[^>]*\bt\s*=\s*["']e["'])[^>]*\br\s*=\s*["']([A-Z]+)(\d+)["'][^>]*>(?:\s*<(?:[^\s<>:/]+:)?f\b[^>]*?(?:\/>|>[^<]*<\/(?:[^\s<>:/]+:)?f>))?\s*(?:<(?:[^\s<>:/]+:)?v>([^<]*)<)?/g;
 /** The rows times the columns out to the furthest cell or dimension that `xml` names. */
 const gridCells = (xml: string): number => {
   let [rows, columns] = [0, 0];
   for (const [, letters, row] of xml.matchAll(CELL_REF)) {
     rows = Math.max(rows, Number(row));
-    columns = Math.max(
-      columns,
-      [...letters!].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0),
-    );
+    columns = Math.max(columns, columnNumber(letters!));
   }
   return rows * columns;
 };
@@ -404,16 +434,17 @@ const realDay = (value: string): boolean => {
  */
 const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { refused: string }> => {
   const bytes = await readFile(path);
-  const parts = unzipSync(bytes, {
-    filter: (file) => file.name === "xl/workbook.xml" || file.name === "xl/_rels/workbook.xml.rels" || file.name.startsWith("xl/worksheets/"),
-  });
-  const workbookXml = strFromU8(parts["xl/workbook.xml"] ?? new Uint8Array());
+  const index = unzipSync(bytes, { filter: (file) => file.name === "xl/workbook.xml" || file.name === "xl/_rels/workbook.xml.rels" });
+  const workbookXml = strFromU8(index["xl/workbook.xml"] ?? new Uint8Array());
   if (MISREAD_DATES.test(workbookXml)) {
     return { refused: "Refusing to read the input file: it marks its 1904 date system in a form the reader misreads. Save it again from Excel or Sheets." };
   }
-  // Only Sessions and Sets are checked, so Progress changes nothing. When they cannot be found, every sheet is.
-  const checked =
-    sheetParts(workbookXml, strFromU8(parts["xl/_rels/workbook.xml.rels"] ?? new Uint8Array())) ?? Object.keys(parts).filter((name) => name.startsWith("xl/worksheets/"));
+  // Only Sessions and Sets are unpacked, checked and read, so Progress changes nothing, even when its data is corrupt.
+  // When they cannot be found, every sheet is.
+  const resolved = sheetParts(workbookXml, strFromU8(index["xl/_rels/workbook.xml.rels"] ?? new Uint8Array()));
+  const isSheet = (name: string) => /^xl\/worksheets\/[^/]+\.xml$/.test(name);
+  const parts = unzipSync(bytes, { filter: (file) => !isSheet(file.name) || resolved === null || resolved.includes(file.name) });
+  const checked = resolved ?? Object.keys(parts).filter(isSheet);
   const sheetXml = checked.flatMap((name) => (parts[name] ? [strFromU8(parts[name])] : []));
   if (sheetXml.some((xml) => gridCells(xml) > MAX_GRID_CELLS)) {
     return { refused: "Refusing to read the input file: a cell lies far outside the data. Clear stray cells and save it again." };
@@ -421,10 +452,27 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   if (sheetXml.some((xml) => [...xml.matchAll(TYPED_DATE)].some(([, value]) => !realDay(decodeXml(value!))))) {
     return { refused: "Refusing to read the input file: a cell typed as a date is not a real calendar day." };
   }
-  const read = (sheet: SheetName) =>
+  // The reader gives an error cell as empty, so error cells are found in the XML and marked in what it returns.
+  const errorCells = sheetXml.map((xml) =>
+    [...xml.matchAll(ERROR_CELL)].map(([, letters, row, value]) => ({ row: Number(row), column: columnNumber(letters!), code: decodeXml(value ?? "#ERROR") })),
+  );
+  if (resolved === null && errorCells.some((found) => found.length > 0)) {
+    return { refused: "Refusing to read the input file: a cell holds a spreadsheet error, and its Sessions and Sets sheets cannot be told apart." };
+  }
+  const archive = resolved === null ? bytes : zipSync(parts);
+  const read = (sheet: SheetName, i: number) =>
     // trim: false keeps Recovery and Notes as written. Every other cell is trimmed where it is read.
-    readSheet(bytes, sheet, { trim: false }).then(
-      (data) => [[sheet, data] as const],
+    readSheet(archive, sheet, { trim: false }).then(
+      (data) => {
+        const rows: Cell[][] = data.map((r) => [...r]);
+        for (const { row, column, code } of errorCells[i] ?? []) {
+          while (rows.length < row) rows.push([]);
+          const cells = rows[row - 1]!;
+          while (cells.length < column) cells.push(null);
+          cells[column - 1] = new SheetError(code);
+        }
+        return [[sheet, rows] as const];
+      },
       (error: unknown) => {
         if (error instanceof SheetNotFoundError) return [];
         throw error;
@@ -543,9 +591,18 @@ const recent = (at: number, now: Date): boolean => {
 const STALE_BACKUP = "Refusing to apply: the backup was not written in the last 60 minutes. Take a new one.";
 
 /**
- * Why `path` is not a fresh backup from scripts/backup.ts, or null when it is one: a file written and exported in the
- * last 60 minutes, with every table. Whether it is a backup of the database to import into is not checked.
+ * Why `path` is not a fresh backup from scripts/backup.ts, or when it stops being fresh: a file written and exported
+ * in the last 60 minutes, with the app's session list and every table. Whether it is a backup of the database to import
+ * into is not checked.
  */
+const freshBackup = async (given: string, now: Date): Promise<{ refused: string } | { expires: number }> => {
+  const refused = await staleBackup(given, now);
+  if (refused !== null) return { refused };
+  const path = await realpath(given);
+  const exportedAt = Date.parse((JSON.parse(await readFile(path, "utf8")) as { exportedAt: string }).exportedAt);
+  return { expires: Math.min((await stat(path)).mtimeMs, exportedAt) + BACKUP_MAX_AGE_MS };
+};
+
 const staleBackup = async (given: string, now: Date): Promise<string | null> => {
   // The file a link points at is the backup, so its own name is the one that must not be a .partial- name.
   const path = await realpath(given).catch(() => given);
@@ -556,8 +613,9 @@ const staleBackup = async (given: string, now: Date): Promise<string | null> => 
   const json: unknown = await readFile(path, "utf8")
     .then(JSON.parse)
     .catch(() => null);
-  const { app, schemaVersion, exportedAt, tables } = isObject(json) ? json : {};
-  if (app !== "bend" || schemaVersion !== 1 || typeof exportedAt !== "string" || !isObject(tables) || !TABLES.every((table) => Array.isArray(tables[table]))) {
+  const { app, schemaVersion, exportedAt, sessions, tables } = isObject(json) ? json : {};
+  const shaped = app === "bend" && schemaVersion === 1 && typeof exportedAt === "string" && Array.isArray(sessions);
+  if (!shaped || !isObject(tables) || !TABLES.every((table) => Array.isArray(tables[table]))) {
     return "Refusing to apply: the backup is not one written by bun scripts/backup.ts.";
   }
   return recent(Date.parse(exportedAt), now) ? null : STALE_BACKUP;
@@ -647,6 +705,7 @@ const SUMMARY: readonly (readonly [string, (t: Tally) => number | string])[] = [
   ["unmapped exercise names", ({ plan }) => plan.unmappedNames.length],
   ["possible_per_hand flags", ({ plan }) => flagged(plan, "possible_per_hand")],
   ["derived-total mismatches", ({ plan }) => flagged(plan, "derived_total_mismatch")],
+  ["not-done sets with weight or reps", ({ plan }) => flagged(plan, "not_done_with_values")],
   ["validation errors", ({ plan }) => plan.errors.length],
 ];
 
@@ -690,9 +749,11 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   }
   const url = env.BEND_IMPORT_DATABASE_URL || null;
   if (!offline && url === null) return refuse("Set BEND_IMPORT_DATABASE_URL to the database to import into, or pass --offline to check the file only.");
+  let backupExpires = Infinity;
   if (mode.apply) {
-    const stale = await staleBackup(mode.backup, io.now());
-    if (stale) return refuse(stale);
+    const fresh = await freshBackup(mode.backup, io.now());
+    if ("refused" in fresh) return refuse(fresh.refused);
+    backupExpires = fresh.expires;
   }
   const read = await readWorkbook(input).catch(() => null);
   if (read === null) return refuse("Cannot read the input file as an .xlsx workbook.");
@@ -745,6 +806,11 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
   let skipped = plan.sessions.length - missing.length;
   let failed: string | null = null;
   for (const session of missing) {
+    // The backup must still be under 60 minutes old when each session goes in, not only when the run started.
+    if (io.now().getTime() > backupExpires) {
+      failed = `Stopped at Sessions row ${session.row}: the backup is now more than 60 minutes old. Take a new one and rerun.`;
+      break;
+    }
     try {
       const [result] = await db.query(INSERT_SESSION, insertParams(session));
       if (Number(result?.sessions ?? 0) === 1) inserted++;
