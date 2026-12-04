@@ -188,6 +188,9 @@ const databaseFailure = (error: unknown): Outcome => {
 
 /** The trainer's connection string, or why it is refused. Only its role name is ever printed. */
 const connection = (env: Deps["env"], allowMismatch: boolean): { readonly url: string } | Outcome => {
+  if (env.BUN_CONFIG_VERBOSE_FETCH !== undefined) {
+    return fail(2, "Unset BUN_CONFIG_VERBOSE_FETCH: it makes Bun print request headers, and the Neon driver sends the connection string in one.");
+  }
   const url = env.BEND_TRAINER_DATABASE_URL;
   if (!url) return fail(2, "Set BEND_TRAINER_DATABASE_URL to the bend_trainer connection string.");
   let role: string;
@@ -252,9 +255,28 @@ export const run = async (argv: readonly string[], io: Io, deps: Deps): Promise<
   }
 };
 
+/**
+ * `json` with the connection string and its password, raw and decoded, replaced by <redacted>, also where JSON
+ * escapes them. A driver's error, or a row, could quote any of them.
+ */
+const redact = (json: string, url: string | undefined): string => {
+  if (!url) return json;
+  let raw = "";
+  let decoded = "";
+  try {
+    raw = new URL(url).password;
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // An unparsable URL still has its whole string redacted.
+  }
+  const secrets = [url, raw, decoded].filter((secret) => secret !== "");
+  return secrets.reduce((out, secret) => out.replaceAll(secret, "<redacted>").replaceAll(JSON.stringify(secret).slice(1, -1), "<redacted>"), json);
+};
+
 if (import.meta.main) {
   const io: Io = { stdin: () => Bun.stdin.text(), readFile: (path) => readFile(path, "utf8") };
   const { code, output } = await run(process.argv.slice(2), io, { env: process.env, db: neonDb, now: () => new Date() });
-  (code === 0 ? process.stdout : process.stderr).write(`${JSON.stringify(output, null, 2)}\n`);
+  const json = redact(JSON.stringify(output, null, 2), process.env.BEND_TRAINER_DATABASE_URL);
+  (code === 0 ? process.stdout : process.stderr).write(`${json}\n`);
   process.exitCode = code;
 }

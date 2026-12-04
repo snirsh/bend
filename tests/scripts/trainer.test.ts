@@ -318,6 +318,7 @@ describe("bad input exits 2 before any connection", () => {
     ["a URL that does not parse", { BEND_TRAINER_DATABASE_URL: `bend_trainer:${SECRET}@db.invalid` }, /^BEND_TRAINER_DATABASE_URL is not a valid URL\.$/],
     ["another role", { BEND_TRAINER_DATABASE_URL: `postgres://bend_app:${SECRET}@db.invalid/bend` }, /connects as "bend_app", not bend_trainer/],
     ["the owner", { BEND_TRAINER_DATABASE_URL: `postgres://neondb_owner:${SECRET}@db.invalid/bend` }, /connects as "neondb_owner", not bend_trainer/],
+    ["BUN_CONFIG_VERBOSE_FETCH set", { BEND_TRAINER_DATABASE_URL: URL_AS_TRAINER, BUN_CONFIG_VERBOSE_FETCH: "curl" }, /^Unset BUN_CONFIG_VERBOSE_FETCH/],
   ])("%s", async (_, env, error) => {
     const { deps, opened } = untouchable();
     expect(await run(["context"], io(), { ...deps, env })).toEqual({ code: 2, output: { error: expect.stringMatching(error) } });
@@ -479,11 +480,11 @@ describe("context", () => {
 
 describe("the CLI process", () => {
   /** Neon's driver posts to https://api.<host minus its first label>/sql; the preload sends it to the URL's own host and port. */
-  const cli = async (args: readonly string[], url: string) => {
+  const cli = async (args: readonly string[], url: string, env: Record<string, string> = {}) => {
     const proc = Bun.spawn({
       cmd: [process.execPath, "--preload", "./tests/scripts/local-neon.ts", "scripts/trainer.ts", ...args],
       cwd: ROOT,
-      env: { PATH: process.env.PATH ?? "", BEND_TRAINER_DATABASE_URL: url },
+      env: { PATH: process.env.PATH ?? "", BEND_TRAINER_DATABASE_URL: url, ...env },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -492,23 +493,33 @@ describe("the CLI process", () => {
     return { code, stdout, stderr };
   };
 
-  /** Answers every query as Neon answers a database error: HTTP 400 with the message and SQLSTATE. */
-  const refusingDatabase = async () => {
+  type DbError = { readonly message: string; readonly code: string };
+  /**
+   * Answers every query as Neon answers a database error: HTTP 400 with a message and a SQLSTATE, here built from the
+   * connection string the driver sent. `requests` counts the queries that reached it.
+   */
+  const database = async (error: (connectionString: string) => DbError) => {
+    let requests = 0;
     const server = createServer((request, response) => {
+      requests++;
       request.resume();
       request.on("end", () => {
         response.writeHead(400, { "content-type": "application/json" });
-        response.end(JSON.stringify({ message: 'password authentication failed for user "bend_trainer"', code: "28P01" }));
+        response.end(JSON.stringify(error(String(request.headers["neon-connection-string"]))));
       });
     });
     const sockets = new Set<Socket>();
     server.on("connection", (socket: Socket) => sockets.add(socket));
     await new Promise<void>((ok, fail) => server.once("error", fail).listen(47455, "127.0.0.1", () => ok()));
-    return () => {
-      for (const socket of sockets) socket.destroy();
-      return new Promise<void>((ok) => server.close(() => ok()));
+    return {
+      requests: () => requests,
+      close: () => {
+        for (const socket of sockets) socket.destroy();
+        return new Promise<void>((ok) => server.close(() => ok()));
+      },
     };
   };
+  const refusingDatabase = async () => (await database(() => ({ message: 'password authentication failed for user "bend_trainer"', code: "28P01" }))).close;
 
   // Port 9 on 127.0.0.1 is closed, so these never leave the machine.
   const CLOSED = (user: string) => `postgres://${user}:${SECRET}@127.0.0.1:9/bend`;
@@ -533,6 +544,44 @@ describe("the CLI process", () => {
       expect(JSON.parse(stderr)).toEqual({ error: 'password authentication failed for user "bend_trainer"', code: "28P01" });
     } finally {
       await close();
+    }
+  });
+
+  // The second password has the shape of a SQLSTATE, so the CLI prints the code that echoes it.
+  test.each([
+    ["synthetic%2Fsecret%22pw", 'synthetic/secret"pw', "28P01"],
+    ["PW5X1", "PW5X1", "PW5X1"],
+  ])("a database error that echoes the connection string and password %s prints them redacted", async (raw, decoded, code) => {
+    const url = `postgres://bend_trainer:${raw}@127.0.0.1:47455/bend`;
+    // The driver sends its own spelling of the URL, so the message quotes both.
+    const standIn = await database((sent) => {
+      const { password } = new URL(sent);
+      return { message: `cannot connect with ${url} (sent as ${sent}): password ${password} is ${decodeURIComponent(password)}`, code: code === raw ? password : code };
+    });
+    try {
+      const { code: exit, stdout, stderr } = await cli(["context"], url);
+      expect({ exit, stdout }).toEqual({ exit: 1, stdout: "" });
+      expect(JSON.parse(stderr)).toEqual({
+        error: expect.stringMatching(
+          /^cannot connect with <redacted> \(sent as postgresql:\/\/bend_trainer:<redacted>@127\.0\.0\.1:47455\/bend\?\S*\): password <redacted> is <redacted>$/,
+        ),
+        code: code === raw ? "<redacted>" : code,
+      });
+      for (const secret of [url, raw, decoded, JSON.stringify(decoded).slice(1, -1)]) expect(stderr).not.toContain(secret);
+    } finally {
+      await standIn.close();
+    }
+  });
+
+  test("with BUN_CONFIG_VERBOSE_FETCH set it exits 2 before any request, as Bun would print the connection string", async () => {
+    const standIn = await database(() => ({ message: "Synthetic refusal", code: "28P01" }));
+    try {
+      const { code, stdout, stderr } = await cli(["context"], `postgres://bend_trainer:${SECRET}@127.0.0.1:47455/bend`, { BUN_CONFIG_VERBOSE_FETCH: "curl" });
+      expect({ code, stdout, requests: standIn.requests() }).toEqual({ code: 2, stdout: "", requests: 0 });
+      expect(JSON.parse(stderr)).toEqual({ error: expect.stringMatching(/^Unset BUN_CONFIG_VERBOSE_FETCH/) });
+      expect(stderr).not.toContain(SECRET);
+    } finally {
+      await standIn.close();
     }
   });
 
