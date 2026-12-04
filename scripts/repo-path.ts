@@ -42,9 +42,12 @@ export const insideRepo = async (path: string): Promise<boolean | null> => {
 /** Why a path cannot be checked, when git cannot list this repository's checkouts. */
 export const UNCHECKED = "git could not list this repository's worktrees, so the path cannot be shown to be outside them.";
 
-/** The real path of a new file at `out` (its folder's real path plus its name), or null when its folder does not exist. */
+/**
+ * The real path of a new file at `out` (its folder's real path plus its name), or null when its folder does not exist.
+ * The folder is resolved as written, so in link/../file the .. is taken from where link points, as the file system does.
+ */
 export const newFilePath = (out: string): Promise<string | null> =>
-  realpath(dirname(resolve(out))).then(
+  realpath(dirname(out)).then(
     (folder) => resolve(folder, basename(out)),
     () => null,
   );

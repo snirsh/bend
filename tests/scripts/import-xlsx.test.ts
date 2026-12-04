@@ -753,6 +753,20 @@ describe("a dry run", () => {
     expect(existsSync(report)).toBe(false);
   });
 
+  test("refuses a workbook with one stray cell far outside the data, before the reader builds its grid", async () => {
+    const files = unzipSync(readFileSync(book));
+    const sets = strFromU8(files["xl/worksheets/sheet2.xml"]!);
+    const stray = sets.replace("</sheetData>", '<row r="1048576"><c r="XFD1048576" t="inlineStr"><is><t>x</t></is></c></row></sheetData>');
+    expect(stray).not.toBe(sets);
+    files["xl/worksheets/sheet2.xml"] = strToU8(stray);
+    const marked = join(dir, "stray-cell.xlsx");
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({
+      code: 2,
+      err: ["Refusing to read the input file: a cell lies far outside the data. Clear stray cells and save it again."],
+    });
+  });
+
   test("a date that is not a real day in Progress changes nothing, since Progress is not read", async () => {
     const files = unzipSync(readFileSync(book));
     const progress = strFromU8(files["xl/worksheets/sheet3.xml"]!);

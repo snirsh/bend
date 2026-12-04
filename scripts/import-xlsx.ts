@@ -371,6 +371,24 @@ const sheetParts = (workbookXml: string, relsXml: string): string[] | null => {
   });
   return paths.every((path): path is string => path !== null) ? paths : null;
 };
+/**
+ * The most cells the Sessions and Sets sheets may span. The reader builds a full grid out to the furthest cell, so one
+ * stray value pasted far away (XFD1048576) would need billions of entries. A real export spans a few thousand.
+ */
+const MAX_GRID_CELLS = 10_000_000;
+const CELL_REF = /<(?:[^\s<>:/]+:)?(?:c\b[^>]*\br|dimension\b[^>]*\bref)\s*=\s*["'](?:[A-Z]+\d+:)?([A-Z]+)(\d+)["']/g;
+/** The rows times the columns out to the furthest cell or dimension that `xml` names. */
+const gridCells = (xml: string): number => {
+  let [rows, columns] = [0, 0];
+  for (const [, letters, row] of xml.matchAll(CELL_REF)) {
+    rows = Math.max(rows, Number(row));
+    columns = Math.max(
+      columns,
+      [...letters!].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0),
+    );
+  }
+  return rows * columns;
+};
 /** Whether a typed date's text starts with a real calendar day. The reader would roll 2026-02-30 over to 2 March. */
 const realDay = (value: string): boolean => {
   const ymd = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -397,6 +415,9 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   const checked =
     sheetParts(workbookXml, strFromU8(parts["xl/_rels/workbook.xml.rels"] ?? new Uint8Array())) ?? Object.keys(parts).filter((name) => name.startsWith("xl/worksheets/"));
   const sheetXml = checked.flatMap((name) => (parts[name] ? [strFromU8(parts[name])] : []));
+  if (sheetXml.some((xml) => gridCells(xml) > MAX_GRID_CELLS)) {
+    return { refused: "Refusing to read the input file: a cell lies far outside the data. Clear stray cells and save it again." };
+  }
   if (sheetXml.some((xml) => [...xml.matchAll(TYPED_DATE)].some(([, value]) => !realDay(decodeXml(value!))))) {
     return { refused: "Refusing to read the input file: a cell typed as a date is not a real calendar day." };
   }

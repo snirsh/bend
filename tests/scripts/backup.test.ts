@@ -152,6 +152,12 @@ describe("the CLI", () => {
     expect(existsSync(path)).toBe(false);
   });
 
+  test("refuses an --out with the name an unfinished backup has, and writes nothing", () => {
+    const out = join(dir, "backup.json.partial-deadbeef");
+    expect(run(out)).toEqual({ code: 2, stderr: expect.stringContaining("under a .partial- name") });
+    expect(existsSync(out)).toBe(false);
+  });
+
   test("refuses to overwrite an existing file", () => {
     const out = join(dir, "existing.json");
     writeFileSync(out, "earlier backup");

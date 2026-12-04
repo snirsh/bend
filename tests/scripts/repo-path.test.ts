@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { insideAny, insideRepo, repoRoots } from "../../scripts/repo-path.ts";
+import { insideAny, insideRepo, newFilePath, repoRoots } from "../../scripts/repo-path.ts";
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
@@ -75,6 +75,19 @@ test("a folder git does not know as a checkout has no roots to compare against",
   const dir = mkdtempSync(join(tmpdir(), "bend-not-a-repo-"));
   try {
     expect(await repoRoots(dir)).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a new file's folder is resolved as written, so link/.. is the parent of where the link points", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "bend-dotdot-")));
+  try {
+    mkdirSync(join(dir, "private", "exports"), { recursive: true });
+    mkdirSync(join(dir, "downloads"));
+    symlinkSync(join(dir, "private", "exports"), join(dir, "downloads", "history"));
+    // Built by hand: join() would itself collapse the .. that this test is about.
+    expect(await newFilePath(`${dir}/downloads/history/../report.json`)).toBe(join(dir, "private", "report.json"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
