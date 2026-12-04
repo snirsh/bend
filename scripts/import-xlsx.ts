@@ -135,11 +135,16 @@ const text = (cell: Cell): string => (cell === null ? "" : str(cell).trim());
 const blank = (cell: Cell): boolean => text(cell) === "";
 /** A Session ID in lower case, so one that differs only in case is the same session. */
 const refOf = (cell: Cell): string => text(cell).toLowerCase();
-/** The UTC calendar date of a date cell, or null for anything else. */
+/**
+ * The earliest date read as a workout date. A cell holding only a time (7:30) or a duration reads as 30 December 1899
+ * or a few days after it, so anything this early is a time, not a date.
+ */
+const EARLIEST_DATE = "1990-01-01";
+/** The UTC calendar date of a date cell, or null for anything else, a time-only cell included. */
 const dateOf = (cell: Cell): string | null => {
   if (!(cell instanceof Date) || Number.isNaN(cell.getTime())) return null;
   const iso = cell.toISOString().slice(0, 10);
-  return /^(?!0000)\d{4}-\d\d-\d\d$/.test(iso) ? iso : null;
+  return /^\d{4}-\d\d-\d\d$/.test(iso) && iso >= EARLIEST_DATE ? iso : null;
 };
 const whole = (cell: Cell, min: number): number | null => (typeof cell === "number" && Number.isInteger(cell) && cell >= min && cell <= MAX_INTEGER ? cell : null);
 const positive = (cell: Cell): number | null => (typeof cell === "number" && Number.isFinite(cell) && cell > 0 ? cell : null);

@@ -398,6 +398,14 @@ describe("planImport", () => {
     ["a set whose session is not in Sessions", (_, x) => (x[1]![8] = ref(9)), [["Sets", 2, "Session ID", "not in Sessions"]]],
     ["a set dated off its session", (_, x) => (x[1]![1] = at("2026-03-02")), [["Sets", 2, "Date", "differs from its session"]]],
     ["a set date that is a number", (_, x) => (x[1]![1] = 46082), [["Sets", 2, "Date", "not a date"]]],
+    [
+      "a time-only date (7:30 reads as 30 December 1899) on both sheets",
+      (s, x) => ((s[1]![1] = new Date(Date.UTC(1899, 11, 30, 7, 30))), (x[1]![1] = new Date(Date.UTC(1899, 11, 30, 7, 30)))),
+      [
+        ["Sessions", 2, "Date", "not a date"],
+        ["Sets", 2, "Date", "not a date"],
+      ],
+    ],
     ["a set under another Workout", (_, x) => (x[1]![2] = "B"), [["Sets", 2, "Workout", "differs from its session"]]],
     ["an empty exercise name", (_, x) => (x[1]![3] = null), [["Sets", 2, "Exercise", "empty"]]],
     ["an exercise name with U+0000", (_, x) => (x[1]![3] = "Synthetic\u0000press"), [["Sets", 2, "Exercise", "has a character the database cannot store"]]],
