@@ -35,6 +35,14 @@ const post = async <T>(path: string, body: unknown, headers: Record<string, stri
   return json as T;
 };
 
+/** A success the client cannot read is not a success: the auth state changes only on the reply the server sends. */
+const unreadable = (): ServerError => new ServerError(0, "the server's reply was not understood");
+
+const signedInReply = (reply: unknown): SignedIn => {
+  if (isObject(reply) && typeof reply.credentialId === "string") return { credentialId: reply.credentialId };
+  throw unreadable();
+};
+
 /** First run only: the setup token is the operator's BEND_SETUP_TOKEN, and the server refuses once a passkey exists. */
 export const registerPasskey = async (setupToken: string, signal: AbortSignal): Promise<SignedIn> => {
   const headers = { "x-bend-setup-token": setupToken };
@@ -42,7 +50,7 @@ export const registerPasskey = async (setupToken: string, signal: AbortSignal): 
   signal.throwIfAborted();
   const response = await startRegistration({ optionsJSON });
   signal.throwIfAborted();
-  return post<SignedIn>("/api/auth/register/verify", response, headers, signal);
+  return signedInReply(await post<unknown>("/api/auth/register/verify", response, headers, signal));
 };
 
 /** A cancelled `signal` stops the ceremony between steps, so the browser's passkey prompt never opens after it. */
@@ -51,10 +59,13 @@ export const loginWithPasskey = async (signal: AbortSignal): Promise<SignedIn> =
   signal.throwIfAborted();
   const response = await startAuthentication({ optionsJSON });
   signal.throwIfAborted();
-  return post<SignedIn>("/api/auth/login/verify", response, {}, signal);
+  return signedInReply(await post<unknown>("/api/auth/login/verify", response, {}, signal));
 };
 
-export const logout = (): Promise<unknown> => post("/api/auth/logout", {});
+export const logout = async (): Promise<void> => {
+  const reply = await post<unknown>("/api/auth/logout", {});
+  if (!isObject(reply) || reply.ok !== true) throw unreadable();
+};
 
 /** Sends sessions as a backup file; the server stores the ones it has not seen and skips the rest. */
 export const syncSessions = (sessions: readonly LoggedSession[]): Promise<SyncResult> => post<SyncResult>("/api/sessions", toBackup(sessions, new Date().toISOString()));
