@@ -1,13 +1,13 @@
 // Writes the whole database to one JSON file: the app's BackupV1 sessions plus every table's rows.
 // Usage: bun scripts/backup.ts --out <file>   (connects to BEND_BACKUP_DATABASE_URL, else DATABASE_URL)
 import { randomBytes } from "node:crypto";
-import { link, lstat, open, realpath, rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { link, lstat, open, rm } from "node:fs/promises";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { toBackup, type BackupV1 } from "../src/app/backup.ts";
 import type { LoggedSession } from "../src/engine/types.ts";
 import { neonDb, type Db, type Row } from "../server/db.ts";
+import { outsideRepo } from "./repo-path.ts";
 
 /** Every table in the schema, with the columns that order its rows in the dump. */
 const ORDER = {
@@ -72,21 +72,6 @@ export const backup = async (db: Db, exportedAt: string): Promise<Backup> => {
 };
 
 const USAGE = "Usage: bun scripts/backup.ts --out <file>";
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-
-/** The real path of `out`, or why it is refused. Backups hold personal data, so none may land in the repo. */
-const outsideRepo = async (out: string): Promise<{ path: string } | { refused: string }> => {
-  let path: string;
-  try {
-    path = resolve(await realpath(dirname(resolve(out))), basename(out));
-  } catch {
-    return { refused: `The folder for ${out} does not exist.` };
-  }
-  const rel = relative(await realpath(ROOT), path);
-  const inside = !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
-  return inside ? { refused: `Refusing to write ${path}: it is inside the repository. Write backups outside it.` } : { path };
-};
-
 const refuse = (message: string): number => {
   console.error(message);
   return 2;
@@ -102,7 +87,7 @@ const main = async (args: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
   if (!out) return refuse(USAGE);
   const url = env.BEND_BACKUP_DATABASE_URL || env.DATABASE_URL;
   if (!url) return refuse("Set BEND_BACKUP_DATABASE_URL (or DATABASE_URL) to the database to back up.");
-  const target = await outsideRepo(out);
+  const target = await outsideRepo(out, "backups");
   if ("refused" in target) return refuse(target.refused);
 
   const existing = `Refusing to overwrite ${target.path}: it already exists.`;
