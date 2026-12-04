@@ -335,8 +335,31 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
  * so a file that spells it "true" would have every date read 1462 days early. Such a file is refused.
  */
 const MISREAD_DATES = /<(?:[^\s<>:/]+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?!(?:0|1|false)["'])/;
-/** A cell typed as a date (t="d") and its text value. */
-const TYPED_DATE = /<(?:[^\s<>:/]+:)?c\b[^>]*\bt\s*=\s*["']d["'][^>]*>\s*<(?:[^\s<>:/]+:)?v>([^<]*)</g;
+/** A cell typed as a date (t="d") and its text value, after the formula that computed it, if any. */
+const TYPED_DATE =
+  /<(?:[^\s<>:/]+:)?c\b[^>]*\bt\s*=\s*["']d["'][^>]*>(?:\s*<(?:[^\s<>:/]+:)?f\b[^>]*?(?:\/>|>[^<]*<\/(?:[^\s<>:/]+:)?f>))?\s*<(?:[^\s<>:/]+:)?v>([^<]*)</g;
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** XML text with its character and entity references decoded, as the reader sees it. */
+const decodeXml = (text: string): string =>
+  text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (ref, hex: string | undefined, dec: string | undefined, name: string | undefined) =>
+    hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : (ENTITIES[name!] ?? ref),
+  );
+/** The value of attribute `name` (a pattern) in the start tag `tag`. */
+const attribute = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1];
+
+/**
+ * The archive paths of the Sessions and Sets worksheets, found through the workbook's sheet list and its relationships.
+ * Null when either cannot be found, so the caller checks every worksheet instead.
+ */
+const sheetParts = (workbookXml: string, relsXml: string): string[] | null => {
+  const targets = new Map([...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].map(([tag]) => [attribute(tag, "Id"), attribute(tag, "Target")] as const));
+  const paths = (Object.keys(COLUMNS) as SheetName[]).map((sheet) => {
+    const tag = [...workbookXml.matchAll(/<(?:[^\s<>:/]+:)?sheet\b[^>]*>/g)].find(([t]) => decodeXml(attribute(t, "name") ?? "") === sheet)?.[0];
+    const target = tag ? targets.get(attribute(tag, "[\\w.-]+:id")) : undefined;
+    return target === undefined ? null : target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+  });
+  return paths.every((path): path is string => path !== null) ? paths : null;
+};
 /** Whether a typed date's text starts with a real calendar day. The reader would roll 2026-02-30 over to 2 March. */
 const realDay = (value: string): boolean => {
   const ymd = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -352,13 +375,18 @@ const realDay = (value: string): boolean => {
  */
 const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { refused: string }> => {
   const bytes = await readFile(path);
-  const parts = unzipSync(bytes, { filter: (file) => file.name === "xl/workbook.xml" || file.name.startsWith("xl/worksheets/") });
-  const workbookXml = parts["xl/workbook.xml"];
-  if (workbookXml && MISREAD_DATES.test(strFromU8(workbookXml))) {
+  const parts = unzipSync(bytes, {
+    filter: (file) => file.name === "xl/workbook.xml" || file.name === "xl/_rels/workbook.xml.rels" || file.name.startsWith("xl/worksheets/"),
+  });
+  const workbookXml = strFromU8(parts["xl/workbook.xml"] ?? new Uint8Array());
+  if (MISREAD_DATES.test(workbookXml)) {
     return { refused: "Refusing to read the input file: it marks its 1904 date system in a form the reader misreads. Save it again from Excel or Sheets." };
   }
-  const sheetXml = Object.entries(parts).flatMap(([name, data]) => (name.startsWith("xl/worksheets/") ? [strFromU8(data)] : []));
-  if (sheetXml.some((xml) => [...xml.matchAll(TYPED_DATE)].some(([, value]) => !realDay(value!)))) {
+  // Only Sessions and Sets are checked, so Progress changes nothing. When they cannot be found, every sheet is.
+  const checked =
+    sheetParts(workbookXml, strFromU8(parts["xl/_rels/workbook.xml.rels"] ?? new Uint8Array())) ?? Object.keys(parts).filter((name) => name.startsWith("xl/worksheets/"));
+  const sheetXml = checked.flatMap((name) => (parts[name] ? [strFromU8(parts[name])] : []));
+  if (sheetXml.some((xml) => [...xml.matchAll(TYPED_DATE)].some(([, value]) => !realDay(decodeXml(value!))))) {
     return { refused: "Refusing to read the input file: a cell typed as a date is not a real calendar day." };
   }
   const read = (sheet: SheetName) =>
@@ -623,6 +651,10 @@ export const main = async (args: readonly string[], env: Readonly<Record<string,
     const sessions = plan.sessions.map(({ ref, row }) => ({ ref, sheet: "Sessions", row, status: status(ref) }));
     const { errors, flags, unmappedNames } = plan;
     const json = `${JSON.stringify({ summary: Object.fromEntries(summary), errors, flags, unmappedNames, sessions }, null, 2)}\n`;
+    // The folder was checked before the lookup. Check it again now, so a folder swapped for a link meanwhile is caught.
+    if ((await newFilePath(parsed.report!)) !== report || (await insideRepo(report)) !== false) {
+      return refuse("Refusing to write the report: its folder changed after it was checked. Nothing was inserted.");
+    }
     try {
       // wx: never replace a file. 0600: the report names exercises and holds weights, dates and notes.
       const handle = await open(report, "wx", 0o600);

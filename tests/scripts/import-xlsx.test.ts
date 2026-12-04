@@ -1,5 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -643,12 +656,22 @@ describe("a dry run", () => {
       "xl/worksheets/sheet1.xml",
       (xml: string) => xml.replace(/<c r="(\w+)" s="\d+"><v>46027\.5<\/v><\/c>/, '<c r="$1" t="d"><v>2026-02-30T00:30:00Z</v></c>'),
     ],
+    [
+      "a cell typed as 30 February with its digits written as character references",
+      "xl/worksheets/sheet1.xml",
+      (xml: string) => xml.replace(/<c r="(\w+)" s="\d+"><v>46027\.5<\/v><\/c>/, '<c r="$1" t="d"><v>2026-02-&#51;0T00:30:00Z</v></c>'),
+    ],
+    [
+      "a cell typed as 30 February after its formula",
+      "xl/worksheets/sheet2.xml",
+      (xml: string) => xml.replace(/<c r="(\w+)" s="\d+"><v>46027\.5<\/v><\/c>/, '<c r="$1" t="d"><f>DATE(2026,2,30)</f><v>2026-02-30T00:30:00Z</v></c>'),
+    ],
   ])("refuses a workbook with %s", async (_label, part, edit) => {
     const files = unzipSync(readFileSync(book));
     const xml = strFromU8(files[part]!);
     expect(edit(xml)).not.toBe(xml);
     files[part] = strToU8(edit(xml));
-    const marked = join(dir, `refused-${part.replaceAll("/", "-")}`);
+    const marked = join(dir, `refused-${++reports}.xlsx`);
     writeFileSync(marked, zipSync(files));
     expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 2, out: [], err: [expect.stringMatching(/^Refusing to read the input file: /)] });
   });
@@ -676,6 +699,38 @@ describe("a dry run", () => {
     const report = target();
     expect(await run([book, "--offline", "--report", report])).toMatchObject({ code: 2, out: [], err: [expect.stringContaining("inside the repository")] });
     expect(existsSync(report)).toBe(false);
+  });
+
+  test("a date that is not a real day in Progress changes nothing, since Progress is not read", async () => {
+    const files = unzipSync(readFileSync(book));
+    const progress = strFromU8(files["xl/worksheets/sheet3.xml"]!);
+    const typed = progress.replace("</row>", '<c r="C1" t="d"><v>2026-02-30T00:30:00Z</v></c></row>');
+    expect(typed).not.toBe(progress);
+    files["xl/worksheets/sheet3.xml"] = strToU8(typed);
+    const marked = join(dir, "progress-bad-date.xlsx");
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
+  });
+
+  test("a report folder swapped for a link while the lookup runs is caught, and nothing is written through it", async () => {
+    const folder = join(dir, "swap-folder");
+    const elsewhere = join(dir, "swap-elsewhere");
+    mkdirSync(folder);
+    mkdirSync(elsewhere);
+    const pg = await migratedPglite();
+    const app = pgliteDb(pg, "bend_app");
+    const swapping: Db = {
+      query: app.query,
+      readOnlySnapshot: async (queries) => {
+        renameSync(folder, `${folder}-moved`);
+        symlinkSync(elsewhere, folder);
+        return app.readOnlySnapshot(queries);
+      },
+    };
+    const result = await run([book, "--report", join(folder, "report.json"), "--map", mapFile], { db: swapping });
+    await pg.close();
+    expect(result).toMatchObject({ code: 2, err: ["Refusing to write the report: its folder changed after it was checked. Nothing was inserted."] });
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
   test("refuses to overwrite an existing --report", async () => {
