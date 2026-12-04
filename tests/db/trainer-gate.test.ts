@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { PGlite } from "@electric-sql/pglite";
+import type { Db, Row } from "../../server/db.ts";
+import { migratedPglite, migrations, pgliteDb } from "./harness.ts";
+
+// The trainer logs in as bend_trainer, so these run as that login (pgliteDb with a role), never under SET ROLE alone:
+// the window starts at the trainer's first row in audit_log, whose actor is the login role.
+
+const ORDERS = [
+  ["0001, grants, 0002", 1],
+  ["0001, 0002, grants", migrations.length],
+] as const;
+
+const COPIED = ["plan", "training_days", "slots_per_week", "week_starts_on", "effective_week"] as const;
+type Copied = (typeof COPIED)[number];
+
+let counter = 0;
+
+const propose = async (db: Db, fields: Row = {}): Promise<string> => {
+  const row: Row = {
+    author: "trainer",
+    status: "proposed",
+    reason: "Synthetic proposal",
+    plan: JSON.stringify({ synthetic: ++counter }),
+    training_days: [0, 2, 4],
+    ...fields,
+  };
+  const columns = Object.keys(row);
+  const [inserted] = await db.query(
+    `insert into plan_revisions (${columns.join(", ")}) values (${columns.map((c, i) => (c === "plan" ? `$${i + 1}::jsonb` : `$${i + 1}`)).join(", ")}) returning id::text as id`,
+    Object.values(row),
+  );
+  return String(inserted!.id);
+};
+
+/** An active row based on `basedOn` that copies it, but for the `changed` columns (SQL expressions). */
+const activate = (db: Db, basedOn: string, changed: Partial<Record<Copied, string>> = {}) =>
+  db.query(
+    `insert into plan_revisions (author, status, reason, based_on, ${COPIED.join(", ")})
+     select 'trainer', 'active', 'Synthetic activation', p.id, ${COPIED.map((c) => changed[c] ?? `p.${c}`).join(", ")}
+     from plan_revisions p where p.id = $1
+     returning id::text as id, based_on::text as based_on`,
+    [basedOn],
+  );
+
+const ask = async (db: Db, proposal: string, options: string | null = '["accept", "reject"]'): Promise<string> => {
+  const [row] = await db.query("insert into trainer_questions (body, options, proposal_id) values ('Adopt it?', $1::jsonb, $2) returning id::text as id", [
+    options,
+    proposal,
+  ]);
+  return String(row!.id);
+};
+
+const answer = (db: Db, question: string, body: string, createdAt?: string) =>
+  createdAt === undefined
+    ? db.query("insert into trainer_answers (question_id, body) values ($1, $2)", [question, body])
+    : db.query("insert into trainer_answers (question_id, body, created_at) values ($1, $2, $3)", [question, body, createdAt]);
+
+/** A proposal and its approval question, answered in order with `answers`. */
+const answered = async (trainer: Db, app: Db, ...answers: string[]): Promise<string> => {
+  const proposal = await propose(trainer);
+  const question = await ask(trainer, proposal);
+  for (const [i, body] of answers.entries()) await answer(app, question, body, `2026-01-0${i + 1}T00:00:00Z`);
+  return proposal;
+};
+
+/** "ok", or the SQLSTATE the statement failed with. */
+const outcome = (work: Promise<unknown>): Promise<string> =>
+  work.then(
+    () => "ok",
+    (e: { code?: string }) => e.code ?? String(e),
+  );
+
+const PROPOSE_ONLY = { code: "P0001", message: expect.stringMatching(/^propose-only: /) };
+const refusal = (work: Promise<unknown>) =>
+  work.then(
+    () => null,
+    (e: { code?: string; message: string }) => ({ code: e.code, message: e.message }),
+  );
+
+/** A database whose trainer first wrote `daysAgo` days ago, as the audit trigger would have logged it. */
+const trainerSince = async (grantsAfter: number, daysAgo: number): Promise<PGlite> => {
+  const pg = await migratedPglite(grantsAfter);
+  await pg.query(
+    "insert into audit_log (actor, action, table_name, row_id, payload, at) values ('bend_trainer', 'INSERT', 'session_notes', 'synthetic', '{}', now() - make_interval(days => $1))",
+    [daysAgo],
+  );
+  return pg;
+};
+
+describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
+  let pg: PGlite;
+  let trainer: Db;
+  let app: Db;
+  let owner: Db;
+  beforeAll(async () => {
+    pg = await migratedPglite(grantsAfter);
+    trainer = pgliteDb(pg, "bend_trainer");
+    app = pgliteDb(pg, "bend_app");
+    owner = pgliteDb(pg);
+  });
+  afterAll(() => pg.close());
+
+  describe("within the trainer's first 14 days", () => {
+    test("activating a proposal nobody accepted is refused as propose-only", async () => {
+      const proposal = await propose(trainer);
+      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("a proposal that is only asked about, with no answer, is refused", async () => {
+      const proposal = await answered(trainer, app);
+      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("activating an accepted proposal is allowed, and the active row points at it", async () => {
+      const proposal = await answered(trainer, app, "accept");
+      expect(await activate(trainer, proposal)).toEqual([{ id: expect.any(String), based_on: proposal }]);
+    });
+
+    test("a later reject supersedes an earlier accept", async () => {
+      const proposal = await answered(trainer, app, "accept", "reject");
+      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("a later accept supersedes an earlier reject", async () => {
+      const proposal = await answered(trainer, app, "reject", "accept");
+      expect(await outcome(activate(trainer, proposal))).toBe("ok");
+    });
+
+    test("accepting another proposal does not let this one through", async () => {
+      await answered(trainer, app, "accept");
+      const proposal = await answered(trainer, app, "reject");
+      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("a proposal the trainer backdated by 30 days is still refused", async () => {
+      const proposal = await propose(trainer, { created_at: "2025-01-01T00:00:00Z" });
+      expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+  });
+
+  test.each([
+    ["the plan", { plan: `'{"changed": true}'::jsonb` }],
+    ["the training days", { training_days: "'{0,1}'::smallint[]" }],
+    ["the slots per week", { slots_per_week: "5" }],
+    ["the effective week", { effective_week: "'2026-01-04'::date" }],
+  ])("an active row that changes %s of an accepted proposal is refused", async (_, changed) => {
+    const proposal = await answered(trainer, app, "accept");
+    expect(await refusal(activate(trainer, proposal, changed))).toEqual({ code: "P0001", message: expect.stringContaining("must copy proposal") });
+  });
+
+  test("an active row with no based_on is refused", async () => {
+    const insert = trainer.query("insert into plan_revisions (author, status, reason, plan) values ('trainer', 'active', 'Synthetic', '{}')");
+    expect(await refusal(insert)).toEqual({ code: "P0001", message: expect.stringContaining("based on a proposed revision") });
+  });
+
+  test("an active row based on an active row is refused", async () => {
+    const [active] = await owner.query("insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic', '{}') returning id::text as id");
+    expect(await refusal(activate(trainer, String(active!.id)))).toEqual({ code: "P0001", message: expect.stringContaining("based on a proposed revision") });
+  });
+
+  test.each(["snir", "app"])("the trainer cannot write a plan revision as %s", async (author) => {
+    expect(await outcome(propose(trainer, { author }))).toBe("P0001");
+  });
+
+  test("the trainer cannot write a session note as snir", async () => {
+    const insert = trainer.query("insert into session_notes (author, kind, body) values ('snir', 'pre', 'Synthetic')");
+    expect(await outcome(insert)).toBe("P0001");
+    expect(await outcome(trainer.query("insert into session_notes (author, kind, body) values ('trainer', 'pre', 'Synthetic')"))).toBe("ok");
+  });
+
+  test("the owner still writes active plans by hand, for any author", async () => {
+    expect(await outcome(owner.query("insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic', '{}')"))).toBe("ok");
+    expect(await outcome(owner.query("insert into session_notes (author, kind, body) values ('snir', 'pre', 'Synthetic')"))).toBe("ok");
+  });
+
+  test("a plan-approval question must name a proposal", async () => {
+    const [active] = await owner.query("insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic', '{}') returning id::text as id");
+    expect(await outcome(ask(trainer, String(active!.id)))).toBe("P0001");
+    expect(await outcome(ask(trainer, crypto.randomUUID()))).toBe("P0001");
+  });
+
+  test.each([
+    ["other options", '["yes", "no"]'],
+    ["the options reversed", '["reject", "accept"]'],
+    ["no options", null],
+  ])("a plan-approval question with %s is refused", async (_, options) => {
+    expect(await outcome(ask(trainer, await propose(trainer), options))).toBe("23514");
+  });
+
+  test.each([
+    ["yes", "P0001"],
+    ["Accept", "P0001"],
+    ["accept", "ok"],
+    ["reject", "ok"],
+  ])("bend_app answering a plan-approval question with %p: %s", async (body, expected) => {
+    const question = await ask(trainer, await propose(trainer));
+    expect(await outcome(answer(app, question, body))).toBe(expected);
+  });
+
+  test("an ordinary question takes any answer", async () => {
+    const [question] = await trainer.query("insert into trainer_questions (body) values ('How did you sleep?') returning id::text as id");
+    expect(await outcome(answer(app, String(question!.id), "yes"))).toBe("ok");
+  });
+
+  test.each(["plan_revisions", "session_notes", "trainer_questions", "profile_facts"])("bend_app cannot insert into %s", async (table) => {
+    const rows: Record<string, string> = {
+      plan_revisions: "(author, status, reason, plan) values ('app', 'proposed', 'Synthetic', '{}')",
+      session_notes: "(author, kind, body) values ('snir', 'pre', 'Synthetic')",
+      trainer_questions: "(body) values ('Synthetic?')",
+      profile_facts: "(key, value, source) values ('synthetic', '1', 'test')",
+    };
+    expect(await outcome(app.query(`insert into ${table} ${rows[table]}`))).toBe("42501");
+  });
+
+  // grants.sql grants by table, so the columns 0002 adds are covered whichever ran first.
+  test("the trainer writes the new columns and both roles read them", async () => {
+    const proposal = await propose(trainer);
+    const question = await ask(trainer, proposal);
+    await trainer.query("insert into profile_facts (key, value, source, status) values ('synthetic-inferred', '1', 'test', 'inferred')");
+    for (const db of [trainer, app]) {
+      expect(await db.query("select proposal_id::text as proposal from trainer_questions where id = $1", [question])).toEqual([{ proposal }]);
+      expect(await db.query("select status from profile_facts where key = 'synthetic-inferred'")).toEqual([{ status: "inferred" }]);
+    }
+  });
+
+  test("a fact the owner inserts is confirmed by default, and an unknown status is refused", async () => {
+    const [fact] = await owner.query("insert into profile_facts (key, value, source) values ('synthetic-owner', '1', 'snir') returning status");
+    expect(fact).toEqual({ status: "confirmed" });
+    expect(await outcome(trainer.query("insert into profile_facts (key, value, source, status) values ('synthetic', '1', 'test', 'guessed')"))).toBe("23514");
+  });
+
+  describe("after the window", () => {
+    test("15 days after the trainer's first write, it activates a proposal nobody answered", async () => {
+      const fresh = await trainerSince(grantsAfter, 15);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await propose(db);
+      const activated = await outcome(activate(db, proposal));
+      await fresh.close();
+      expect(activated).toBe("ok");
+    });
+
+    test("13 days after the trainer's first write, it is still propose-only", async () => {
+      const fresh = await trainerSince(grantsAfter, 13);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await propose(db);
+      const refused = await refusal(activate(db, proposal));
+      await fresh.close();
+      expect(refused).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test("an active row must still copy its proposal", async () => {
+      const fresh = await trainerSince(grantsAfter, 15);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await propose(db);
+      const refused = await refusal(activate(db, proposal, { slots_per_week: "5" }));
+      await fresh.close();
+      expect(refused).toEqual({ code: "P0001", message: expect.stringContaining("must copy proposal") });
+    });
+  });
+});
