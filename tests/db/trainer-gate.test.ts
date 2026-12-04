@@ -78,14 +78,26 @@ const refusal = (work: Promise<unknown>) =>
     (e: { code?: string; message: string }) => ({ code: e.code, message: e.message }),
   );
 
-/** A database whose trainer first wrote `daysAgo` days ago, as the audit trigger would have logged it. */
-const trainerSince = async (grantsAfter: number, daysAgo: number): Promise<PGlite> => {
+/** A database whose trainer first wrote `ago` (an interval) ago, as the audit trigger would have logged it. */
+const trainerSince = async (grantsAfter: number, ago: string): Promise<PGlite> => {
   const pg = await migratedPglite(grantsAfter);
   await pg.query(
-    "insert into audit_log (actor, action, table_name, row_id, payload, at) values ('bend_trainer', 'INSERT', 'session_notes', 'synthetic', '{}', now() - make_interval(days => $1))",
-    [daysAgo],
+    "insert into audit_log (actor, action, table_name, row_id, payload, at) values ('bend_trainer', 'INSERT', 'session_notes', 'synthetic', '{}', now() - $1::interval)",
+    [ago],
   );
   return pg;
+};
+
+/**
+ * A POSIX time zone, UTC in winter and UTC+1 in summer, whose clocks went forward (or back) at midnight a week ago.
+ * Its days around that change are 23 (or 25) hours long.
+ */
+const clocksWentAWeekAgo = (direction: "forward" | "back"): string => {
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+  const year = weekAgo.getUTCFullYear();
+  const day = (Date.UTC(year, weekAgo.getUTCMonth(), weekAgo.getUTCDate()) - Date.UTC(year, 0, 1)) / 86_400_000;
+  const halfAYearOn = (day + 180) % 365;
+  return direction === "forward" ? `XST0XDT,${day}/0,${halfAYearOn}/0` : `XST0XDT,${halfAYearOn}/0,${day}/0`;
 };
 
 describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
@@ -252,7 +264,7 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
 
   describe("after the window", () => {
     test("15 days after the trainer's first write, it activates a proposal nobody answered", async () => {
-      const fresh = await trainerSince(grantsAfter, 15);
+      const fresh = await trainerSince(grantsAfter, "15 days");
       const db = pgliteDb(fresh, "bend_trainer");
       const proposal = await propose(db);
       const activated = await outcome(activate(db, proposal));
@@ -261,7 +273,7 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
     });
 
     test("13 days after the trainer's first write, it is still propose-only", async () => {
-      const fresh = await trainerSince(grantsAfter, 13);
+      const fresh = await trainerSince(grantsAfter, "13 days");
       const db = pgliteDb(fresh, "bend_trainer");
       const proposal = await propose(db);
       const refused = await refusal(activate(db, proposal));
@@ -269,8 +281,22 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       expect(refused).toMatchObject(PROPOSE_ONLY);
     });
 
+    // 14 calendar days across a change of clocks are 335 or 337 hours.
+    test.each([
+      ["forward", "335 hours 30 minutes", PROPOSE_ONLY],
+      ["back", "336 hours 30 minutes", null],
+    ] as const)("after the clocks went %s, it lasts 336 hours: first write %s ago", async (direction, ago, expected) => {
+      const fresh = await trainerSince(grantsAfter, ago);
+      await fresh.exec(`set timezone = '${clocksWentAWeekAgo(direction)}'`);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await propose(db);
+      const refused = await refusal(activate(db, proposal));
+      await fresh.close();
+      expect(refused).toEqual(expected);
+    });
+
     test("a proposal Snir last rejected stays blocked", async () => {
-      const fresh = await trainerSince(grantsAfter, 15);
+      const fresh = await trainerSince(grantsAfter, "15 days");
       const db = pgliteDb(fresh, "bend_trainer");
       const proposal = await answered(db, pgliteDb(fresh, "bend_app"), "accept", "reject");
       const refused = await refusal(activate(db, proposal));
@@ -279,7 +305,7 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
     });
 
     test("an active row must still copy its proposal", async () => {
-      const fresh = await trainerSince(grantsAfter, 15);
+      const fresh = await trainerSince(grantsAfter, "15 days");
       const db = pgliteDb(fresh, "bend_trainer");
       const proposal = await propose(db);
       const refused = await refusal(activate(db, proposal, { slots_per_week: "5" }));
