@@ -142,3 +142,13 @@ test("a history the engine rejects (the clock moved back past a session) shows t
   await expect(page.getByRole("alert")).toContainText("before the last session");
   await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
 });
+
+test("the clock moving back past a session while the app sits in the background: an error, the menu stays, no blank page", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+});

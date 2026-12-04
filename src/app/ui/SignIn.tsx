@@ -1,4 +1,4 @@
-import { WebAuthnError } from "@simplewebauthn/browser";
+import { WebAuthnAbortService, WebAuthnError } from "@simplewebauthn/browser";
 import { useEffect, useId, useRef, useState } from "react";
 import { loginWithPasskey, registerPasskey, ServerError, type Auth } from "../server.ts";
 
@@ -26,27 +26,35 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Once "Continue on this device" unmounts this screen, a ceremony still running must not bring it back.
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  // Leaving this screen cancels the attempt at once: no passkey prompt opens after it, and no result comes back.
+  const attempt = useRef<AbortController | null>(null);
+  const cancel = () => {
+    if (!attempt.current) return;
+    attempt.current.abort();
+    attempt.current = null;
+    WebAuthnAbortService.cancelCeremony();
+  };
+  useEffect(() => cancel, []);
 
-  const run = async (ceremony: () => Promise<unknown>) => {
+  const run = async (ceremony: (signal: AbortSignal) => Promise<unknown>) => {
+    cancel();
+    const controller = new AbortController();
+    attempt.current = controller;
+    const { signal } = controller;
     setBusy(true);
     setError(null);
     try {
-      await ceremony();
-      if (live.current) onAuth({ kind: "signed-in" });
+      await ceremony(signal);
+      if (!signal.aborted) onAuth({ kind: "signed-in" });
     } catch (e) {
-      if (!live.current) return;
+      if (signal.aborted) return;
       if (e instanceof ServerError && e.status === 409) onAuth({ kind: "signed-out", registered: !registered });
       else setError(failure(e, !registered));
     } finally {
-      if (live.current) setBusy(false);
+      if (!signal.aborted) {
+        attempt.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -65,7 +73,7 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
           <div className="sub">{registered ? "Use your passkey to sync sessions with your trainer." : "Enter the setup token once to create this app’s passkey."}</div>
         </div>
         {registered ? (
-          <button className="log-btn" type="button" disabled={busy} onClick={() => void run(loginWithPasskey)}>
+          <button className="log-btn" type="button" disabled={busy} onClick={() => void run((signal) => loginWithPasskey(signal))}>
             {busy ? waiting : "Sign in with passkey"}
           </button>
         ) : (
@@ -75,7 +83,7 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
               e.preventDefault();
               const given = token.trim();
               setToken("");
-              void run(() => registerPasskey(given));
+              void run((signal) => registerPasskey(given, signal));
             }}
           >
             <label className="big-lab" htmlFor={`${id}-token`}>
@@ -101,7 +109,14 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
             {error}
           </p>
         )}
-        <button className="tbtn block" type="button" onClick={onContinue}>
+        <button
+          className="tbtn block"
+          type="button"
+          onClick={() => {
+            cancel();
+            onContinue();
+          }}
+        >
           Continue on this device
         </button>
       </main>

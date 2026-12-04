@@ -209,3 +209,45 @@ test("a set is shown as logged only once its write commits; a reload while pendi
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   expect((await savedWorkout(page))?.logged.length).toBe(1);
 });
+
+test("an import that lands while the first set is still saving keeps both the set and the imported history", async ({ page }) => {
+  await page.goto("/");
+  await openWorkout(page);
+  // The set's write commits, but the app hears so only once released: the set stays mid-save while the import runs.
+  await page.evaluate(() => {
+    const w = window as unknown as { releaseWrite?: boolean };
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+      const tx = transaction.apply(this, args);
+      const stores = [args[0]].flat();
+      if (args[1] === "readwrite" && stores.length === 1 && stores[0] === "state") {
+        let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
+        Object.defineProperty(tx, "oncomplete", {
+          configurable: true,
+          get: () => heard,
+          set: (h) => {
+            heard = h;
+          },
+        });
+        tx.addEventListener("complete", (e) => {
+          const deliver = () => (w.releaseWrite ? heard?.call(tx, e) : setTimeout(deliver, 10));
+          deliver();
+        });
+      }
+      return tx;
+    } as IDBDatabase["transaction"];
+  });
+  await weightInput(page).fill("40");
+  await page.getByRole("radio", { name: "2", exact: true }).click();
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await importBackup(page, mockupHistory());
+  await page.evaluate(() => ((window as unknown as { releaseWrite?: boolean }).releaseWrite = true));
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await page.getByRole("button", { name: "Menu" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export backup" }).click();
+  const file = JSON.parse(await (await (await download).createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString("utf8")));
+  expect(file.sessions.map((s: { letter: string }) => s.letter)).toEqual(["A"]);
+  expect((await savedWorkout(page))?.logged.length).toBe(1);
+});

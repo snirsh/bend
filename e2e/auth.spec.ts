@@ -130,6 +130,62 @@ test("a probe that settles after the first tap leaves This Week in place and off
   await expect(signInHeading(page)).toBeVisible();
 });
 
+test("a menu opened by a click alone (assistive technology) also keeps This Week in place", async ({ page }) => {
+  await mockServer(page, "signed-out");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/health", async (route) => {
+    await answered;
+    await route.fulfill({ json: { db: "ok" } });
+  });
+  const status = page.waitForResponse("**/api/auth/status");
+  await page.goto("/");
+  await expect(thisWeek(page)).toBeVisible();
+  await page.getByRole("button", { name: "Menu" }).dispatchEvent("click");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  answer();
+  await status;
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(signInHeading(page)).toHaveCount(0);
+});
+
+test("Continue during a sign-in still waiting on the server: no passkey prompt opens, and the workout is left alone", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { passkeyPrompts: number };
+    w.passkeyPrompts = 0;
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (options) => {
+      w.passkeyPrompts++;
+      return get(options);
+    };
+  });
+  await mockServer(page, "signed-out");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const verify: string[] = [];
+  await page.route("**/api/auth/login/verify", (route) => {
+    verify.push(route.request().url());
+    return route.fulfill({ json: { credentialId: "synthetic" } });
+  });
+  await page.route("**/api/auth/login/options", async (route) => {
+    await answered;
+    await route
+      .fulfill({ json: { challenge: "c3ludGhldGljLWNoYWxsZW5nZQ", rpId: "localhost", allowCredentials: [], userVerification: "required", timeout: 60000 } })
+      .catch(() => {});
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(page.getByRole("button", { name: "Waiting for passkey…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await openWorkout(page);
+  answer();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { passkeyPrompts: number }).passkeyPrompts)).toBe(0);
+  expect(verify).toEqual([]);
+  await expect(page.getByText(/^session [ABC]/)).toBeVisible();
+  await expect(signInHeading(page)).toHaveCount(0);
+});
+
 test("after Continue on this device, the menu offers Sign in again", async ({ page }) => {
   await mockServer(page, "signed-out");
   await page.goto("/");

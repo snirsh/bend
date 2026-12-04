@@ -3,7 +3,7 @@ import { logout, probeAuth, type Auth } from "../server.ts";
 
 /**
  * Starts "checking" and never holds up the app: the probe settles in the background, and any failure is local.
- * Signed out, the Sign in screen is offered only if the probe settled before the first tap or key press, so it never
+ * Signed out, the Sign in screen is offered only if the probe settled before the first tap, click or key press, so it never
  * replaces a screen in use. Otherwise, and after "Continue on this device", sign-in waits in the menu.
  */
 export const useAuth = () => {
@@ -16,11 +16,11 @@ export const useAuth = () => {
     const touch = () => {
       touched = true;
     };
-    window.addEventListener("pointerdown", touch, true);
-    window.addEventListener("keydown", touch, true);
+    // Click as well: assistive technology can activate a control with a click and no pointer or key event.
+    const events = ["pointerdown", "keydown", "click"] as const;
+    for (const event of events) window.addEventListener(event, touch, true);
     const settled = () => {
-      window.removeEventListener("pointerdown", touch, true);
-      window.removeEventListener("keydown", touch, true);
+      for (const event of events) window.removeEventListener(event, touch, true);
     };
     void probeAuth(fetch).then((found) => {
       settled();

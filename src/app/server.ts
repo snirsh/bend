@@ -22,12 +22,13 @@ export class ServerError extends Error {
 }
 
 /** Every POST is same-origin JSON: the server refuses anything else (server/app.ts). */
-const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> => {
+const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> => {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
     credentials: "same-origin",
+    ...(signal ? { signal } : {}),
   });
   const json = await response.json();
   if (!response.ok) throw new ServerError(response.status, typeof json?.error === "string" ? json.error : `The server answered ${response.status}`);
@@ -35,15 +36,22 @@ const post = async <T>(path: string, body: unknown, headers: Record<string, stri
 };
 
 /** First run only: the setup token is the operator's BEND_SETUP_TOKEN, and the server refuses once a passkey exists. */
-export const registerPasskey = async (setupToken: string): Promise<SignedIn> => {
+export const registerPasskey = async (setupToken: string, signal: AbortSignal): Promise<SignedIn> => {
   const headers = { "x-bend-setup-token": setupToken };
-  const optionsJSON = await post<Parameters<typeof startRegistration>[0]["optionsJSON"]>("/api/auth/register/options", {}, headers);
-  return post<SignedIn>("/api/auth/register/verify", await startRegistration({ optionsJSON }), headers);
+  const optionsJSON = await post<Parameters<typeof startRegistration>[0]["optionsJSON"]>("/api/auth/register/options", {}, headers, signal);
+  signal.throwIfAborted();
+  const response = await startRegistration({ optionsJSON });
+  signal.throwIfAborted();
+  return post<SignedIn>("/api/auth/register/verify", response, headers, signal);
 };
 
-export const loginWithPasskey = async (): Promise<SignedIn> => {
-  const optionsJSON = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("/api/auth/login/options", {});
-  return post<SignedIn>("/api/auth/login/verify", await startAuthentication({ optionsJSON }));
+/** A cancelled `signal` stops the ceremony between steps, so the browser's passkey prompt never opens after it. */
+export const loginWithPasskey = async (signal: AbortSignal): Promise<SignedIn> => {
+  const optionsJSON = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("/api/auth/login/options", {}, {}, signal);
+  signal.throwIfAborted();
+  const response = await startAuthentication({ optionsJSON });
+  signal.throwIfAborted();
+  return post<SignedIn>("/api/auth/login/verify", response, {}, signal);
 };
 
 export const logout = (): Promise<unknown> => post("/api/auth/logout", {});

@@ -74,7 +74,8 @@ export const useSession = () => {
       try {
         await store.saveInProgress(workout);
         setSaveError(null);
-        setPhase({ ...phase, workout });
+        // Onto the phase as it is now: an import may have brought in history while the write ran.
+        setPhase((now) => (now.kind === "active" ? { ...now, workout } : now));
         return true;
       } catch (e) {
         failed("Your last change")(e);
