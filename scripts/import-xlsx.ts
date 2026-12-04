@@ -386,16 +386,23 @@ const decodeXml = (text: string): string =>
 /** The value of attribute `name` (a pattern) in the start tag `tag`. */
 const attribute = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1];
 
+/** The archive path of each part the workbook's relationships name, by relationship id: sheets, styles, shared strings. */
+const workbookTargets = (relsXml: string): Map<string | undefined, string> =>
+  new Map(
+    [...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].flatMap(([tag]) => {
+      const target = attribute(tag, "Target");
+      return target === undefined ? [] : [[attribute(tag, "Id"), target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`] as const];
+    }),
+  );
+
 /**
  * The archive paths of the Sessions and Sets worksheets, found through the workbook's sheet list and its relationships.
  * Null when either cannot be found, so the caller checks every worksheet instead.
  */
-const sheetParts = (workbookXml: string, relsXml: string): string[] | null => {
-  const targets = new Map([...relsXml.matchAll(/<(?:[^\s<>:/]+:)?Relationship\b[^>]*>/g)].map(([tag]) => [attribute(tag, "Id"), attribute(tag, "Target")] as const));
+const sheetParts = (workbookXml: string, targets: ReadonlyMap<string | undefined, string>): string[] | null => {
   const paths = (Object.keys(COLUMNS) as SheetName[]).map((sheet) => {
     const tag = [...workbookXml.matchAll(/<(?:[^\s<>:/]+:)?sheet\b[^>]*>/g)].find(([t]) => decodeXml(attribute(t, "name") ?? "") === sheet)?.[0];
-    const target = tag ? targets.get(attribute(tag, "[\\w.-]+:id")) : undefined;
-    return target === undefined ? null : target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+    return (tag ? targets.get(attribute(tag, "[\\w.-]+:id")) : undefined) ?? null;
   });
   return paths.every((path): path is string => path !== null) ? paths : null;
 };
@@ -441,9 +448,21 @@ const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { re
   }
   // Only Sessions and Sets are unpacked, checked and read, so Progress changes nothing, even when its data is corrupt.
   // When they cannot be found, every sheet is.
-  const resolved = sheetParts(workbookXml, strFromU8(index["xl/_rels/workbook.xml.rels"] ?? new Uint8Array()));
+  const targets = workbookTargets(strFromU8(index["xl/_rels/workbook.xml.rels"] ?? new Uint8Array()));
+  const resolved = sheetParts(workbookXml, targets);
   const isSheet = (name: string) => /^xl\/worksheets\/[^/]+\.xml$/.test(name);
-  const parts = unzipSync(bytes, { filter: (file) => !isSheet(file.name) || resolved === null || resolved.includes(file.name) });
+  // The package index, the workbook and the parts it names (styles, shared strings), with only the two sheets of all
+  // its sheets. Images, drawings and other sheets are never unpacked, so damage there changes nothing.
+  const keep =
+    resolved &&
+    new Set([
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "xl/workbook.xml",
+      "xl/_rels/workbook.xml.rels",
+      ...[...targets.values()].filter((t) => !isSheet(t) || resolved.includes(t)),
+    ]);
+  const parts = unzipSync(bytes, { filter: (file) => keep === null || keep.has(file.name) });
   const checked = resolved ?? Object.keys(parts).filter(isSheet);
   const sheetXml = checked.flatMap((name) => (parts[name] ? [strFromU8(parts[name])] : []));
   if (sheetXml.some((xml) => gridCells(xml) > MAX_GRID_CELLS)) {
@@ -596,29 +615,24 @@ const STALE_BACKUP = "Refusing to apply: the backup was not written in the last 
  * into is not checked.
  */
 const freshBackup = async (given: string, now: Date): Promise<{ refused: string } | { expires: number }> => {
-  const refused = await staleBackup(given, now);
-  if (refused !== null) return { refused };
-  const path = await realpath(given);
-  const exportedAt = Date.parse((JSON.parse(await readFile(path, "utf8")) as { exportedAt: string }).exportedAt);
-  return { expires: Math.min((await stat(path)).mtimeMs, exportedAt) + BACKUP_MAX_AGE_MS };
-};
-
-const staleBackup = async (given: string, now: Date): Promise<string | null> => {
   // The file a link points at is the backup, so its own name is the one that must not be a .partial- name.
   const path = await realpath(given).catch(() => given);
-  if (isPartialBackup(path)) return "Refusing to apply: the backup is a .partial- file that bun scripts/backup.ts never finished. Take a new one.";
+  if (isPartialBackup(path)) return { refused: "Refusing to apply: the backup is a .partial- file that bun scripts/backup.ts never finished. Take a new one." };
   const info = await stat(path).catch(() => null);
-  if (!info?.isFile()) return "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first.";
-  if (!recent(info.mtimeMs, now)) return STALE_BACKUP;
+  if (!info?.isFile()) return { refused: "Refusing to apply: the backup is not a file. Run bun scripts/backup.ts --out <file> first." };
+  if (!recent(info.mtimeMs, now)) return { refused: STALE_BACKUP };
   const json: unknown = await readFile(path, "utf8")
     .then(JSON.parse)
     .catch(() => null);
   const { app, schemaVersion, exportedAt, sessions, tables } = isObject(json) ? json : {};
   const shaped = app === "bend" && schemaVersion === 1 && typeof exportedAt === "string" && Array.isArray(sessions);
   if (!shaped || !isObject(tables) || !TABLES.every((table) => Array.isArray(tables[table]))) {
-    return "Refusing to apply: the backup is not one written by bun scripts/backup.ts.";
+    return { refused: "Refusing to apply: the backup is not one written by bun scripts/backup.ts." };
   }
-  return recent(Date.parse(exportedAt), now) ? null : STALE_BACKUP;
+  const exported = Date.parse(exportedAt);
+  if (!recent(exported, now)) return { refused: STALE_BACKUP };
+  // It stops being fresh 60 minutes after the older of its two times, both read above.
+  return { expires: Math.min(info.mtimeMs, exported) + BACKUP_MAX_AGE_MS };
 };
 
 /** The error code of a failed file operation, such as EACCES. Never its message: it names the path. */

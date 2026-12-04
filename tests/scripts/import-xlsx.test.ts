@@ -781,16 +781,21 @@ describe("a dry run", () => {
     });
   });
 
-  test("a Progress sheet whose compressed data is corrupt changes nothing, since it is never unpacked", async () => {
-    const archive = zipSync(unzipSync(readFileSync(book)));
-    // Find Progress's entry and break its deflate data: a first byte of 0xFF is a block type deflate does not have.
-    const name = new TextEncoder().encode("xl/worksheets/sheet3.xml");
+  test.each([
+    ["a Progress sheet", "xl/worksheets/sheet3.xml"],
+    ["an embedded image", "xl/media/image1.png"],
+  ])("%s whose compressed data is corrupt changes nothing, since it is never unpacked", async (_label, entry) => {
+    const files = unzipSync(readFileSync(book));
+    files["xl/media/image1.png"] = new Uint8Array(4096).fill(7);
+    const archive = zipSync(files);
+    // Find the entry and break its deflate data: a first byte of 0xFF is a block type deflate does not have.
+    const name = new TextEncoder().encode(entry);
     const view = new DataView(archive.buffer, archive.byteOffset);
     let at = 0;
     while (!(view.getUint32(at, true) === 0x04034b50 && archive.subarray(at + 30, at + 30 + name.length).every((b, i) => b === name[i]))) at++;
     expect(view.getUint16(at + 8, true)).toBe(8); // deflated
     archive[at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true)] = 0xff;
-    const corrupt = join(dir, "progress-corrupt.xlsx");
+    const corrupt = join(dir, `corrupt-${++reports}.xlsx`);
     writeFileSync(corrupt, archive);
     expect(() => unzipSync(archive)).toThrow();
     expect(await run([corrupt, "--offline", "--map", mapFile])).toMatchObject({ code: 0, out: fixtureSummary(OFFLINE, OFFLINE) });
@@ -1060,7 +1065,12 @@ describe("--apply", () => {
     await pg.close();
   });
 
-  test("a backup that turns 60 minutes old during the run stops it before the next session", async () => {
+  const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
+  test.each<[string, () => string, number]>([
+    ["written and exported now", () => goodBackup(), 61],
+    ["exported 30 minutes before it was written", () => backupWith({ exportedAt: minutes(-30).toISOString() }), 31],
+    ["written 30 minutes before now, exported now", () => goodBackup(minutes(-30)), 31],
+  ])("a backup %s that turns 60 minutes old during the run stops it before the next session", async (_label, backupPath, after) => {
     const pg = await migratedPglite();
     const app = pgliteDb(pg, "bend_app");
     let clock = NOW;
@@ -1069,11 +1079,11 @@ describe("--apply", () => {
       readOnlySnapshot: (queries) => app.readOnlySnapshot(queries),
       query: async (text, params = []) => {
         const rows = await app.query(text, params);
-        clock = new Date(NOW.getTime() + 61 * 60_000);
+        clock = minutes(after);
         return rows;
       },
     };
-    const result = await run([book, "--apply", "--backup", goodBackup(), "--map", mapFile], { db: slow, now: () => clock });
+    const result = await run([book, "--apply", "--backup", backupPath(), "--map", mapFile], { db: slow, now: () => clock });
     expect(result).toMatchObject({ code: 1, out: [...fixtureSummary(5, 0), "inserted: 1", "skipped (already present): 0"] });
     expect(result.err.at(-1)).toBe("Stopped at Sessions row 6: the backup is now more than 60 minutes old. Take a new one and rerun.");
     expect(await counts(pg)).toEqual({ sessions: 1, sets: 4 });
