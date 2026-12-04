@@ -334,7 +334,17 @@ export const planImport = (workbook: Workbook, map: ExerciseMap): Plan => {
  * A workbook whose dates count from 1904 says so with date1904 on workbookPr. read-excel-file reads only "1" as true,
  * so a file that spells it "true" would have every date read 1462 days early. Such a file is refused.
  */
-const MISREAD_DATES = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?!(?:0|1|false)["'])/;
+const MISREAD_DATES = /<(?:[^\s<>:/]+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?!(?:0|1|false)["'])/;
+/** A cell typed as a date (t="d") and its text value. */
+const TYPED_DATE = /<(?:[^\s<>:/]+:)?c\b[^>]*\bt\s*=\s*["']d["'][^>]*>\s*<(?:[^\s<>:/]+:)?v>([^<]*)</g;
+/** Whether a typed date's text starts with a real calendar day. The reader would roll 2026-02-30 over to 2 March. */
+const realDay = (value: string): boolean => {
+  const ymd = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!ymd) return true; // Not a calendar date at all: the reader gives no Date, and the row fails "not a date".
+  const [y, m, d] = ymd.slice(1).map(Number) as [number, number, number];
+  const day = new Date(Date.UTC(y, m - 1, d));
+  return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+};
 
 /**
  * The sheets planImport reads, and no other, so an unreadable Progress sheet changes nothing. A missing one is left out.
@@ -342,9 +352,14 @@ const MISREAD_DATES = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904\s*=\s*["'](?!(?:0|1
  */
 const readWorkbook = async (path: string): Promise<{ workbook: Workbook } | { refused: string }> => {
   const bytes = await readFile(path);
-  const workbookXml = unzipSync(bytes, { filter: (file) => file.name === "xl/workbook.xml" })["xl/workbook.xml"];
+  const parts = unzipSync(bytes, { filter: (file) => file.name === "xl/workbook.xml" || file.name.startsWith("xl/worksheets/") });
+  const workbookXml = parts["xl/workbook.xml"];
   if (workbookXml && MISREAD_DATES.test(strFromU8(workbookXml))) {
     return { refused: "Refusing to read the input file: it marks its 1904 date system in a form the reader misreads. Save it again from Excel or Sheets." };
+  }
+  const sheetXml = Object.entries(parts).flatMap(([name, data]) => (name.startsWith("xl/worksheets/") ? [strFromU8(data)] : []));
+  if (sheetXml.some((xml) => [...xml.matchAll(TYPED_DATE)].some(([, value]) => !realDay(value!)))) {
+    return { refused: "Refusing to read the input file: a cell typed as a date is not a real calendar day." };
   }
   const read = (sheet: SheetName) =>
     readSheet(bytes, sheet).then(

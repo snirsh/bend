@@ -632,6 +632,27 @@ describe("a dry run", () => {
     }
   });
 
+  test.each([
+    [
+      "a hyphenated namespace prefix on workbookPr",
+      "xl/workbook.xml",
+      (xml: string) => xml.replace("<workbookPr/>", '<ns-x:workbookPr xmlns:ns-x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" date1904="true"/>'),
+    ],
+    [
+      "a cell typed as 30 February",
+      "xl/worksheets/sheet1.xml",
+      (xml: string) => xml.replace(/<c r="(\w+)" s="\d+"><v>46027\.5<\/v><\/c>/, '<c r="$1" t="d"><v>2026-02-30T00:30:00Z</v></c>'),
+    ],
+  ])("refuses a workbook with %s", async (_label, part, edit) => {
+    const files = unzipSync(readFileSync(book));
+    const xml = strFromU8(files[part]!);
+    expect(edit(xml)).not.toBe(xml);
+    files[part] = strToU8(edit(xml));
+    const marked = join(dir, `refused-${part.replaceAll("/", "-")}`);
+    writeFileSync(marked, zipSync(files));
+    expect(await run([marked, "--offline", "--map", mapFile])).toMatchObject({ code: 2, out: [], err: [expect.stringMatching(/^Refusing to read the input file: /)] });
+  });
+
   test("map names are trimmed like the sheet's, and two names that trim to one are refused", async () => {
     const spaced = join(dir, "map-spaced.json");
     writeFileSync(spaced, JSON.stringify({ [`  ${PRESS} `]: "synthetic-press", [CURL]: { id: "synthetic-curl" } }));

@@ -24,27 +24,34 @@ test("the roots git lists hold this checkout's real path, and a file in it is in
   expect(await insideRepo(join(ROOT, "scripts", "report.json"))).toBe(true);
 });
 
-test("an inherited GIT_DIR naming another repository does not drop this checkout from the roots", () => {
-  const other = mkdtempSync(join(tmpdir(), "bend-other-repo-"));
+/** A throwaway repository at `dir`/main with a linked worktree at `linked`, both real paths. */
+const repoWithWorktree = (dir: string, linkedName: string) => {
+  const main = join(dir, "main");
+  const linked = join(dir, linkedName);
+  const git = (...args: string[]) => expect(Bun.spawnSync({ cmd: ["git", ...args], env: { PATH: process.env.PATH ?? "" }, stderr: "ignore" }).success).toBe(true);
+  git("init", "-q", main);
+  git("-C", main, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "synthetic");
+  git("-C", main, "worktree", "add", "-q", "--detach", linked);
+  return { main, linked };
+};
+
+test("an inherited GIT_DIR naming another repository hides neither this checkout nor its linked worktrees", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "bend-git-dir-")));
   try {
-    Bun.spawnSync({ cmd: ["git", "init", "-q", other] });
-    const script = `import { insideRepo } from ${JSON.stringify(join(ROOT, "scripts", "repo-path.ts"))}; console.log(await insideRepo(${JSON.stringify(join(ROOT, "scripts", "report.json"))}));`;
-    const child = Bun.spawnSync({ cmd: [process.execPath, "-e", script], env: { PATH: process.env.PATH ?? "", GIT_DIR: join(other, ".git") } });
-    expect(child.stdout.toString().trim()).toBe("true");
+    const { main, linked } = repoWithWorktree(dir, "linked");
+    Bun.spawnSync({ cmd: ["git", "init", "-q", join(dir, "other")] });
+    const script = `import { repoRoots } from ${JSON.stringify(join(ROOT, "scripts", "repo-path.ts"))}; console.log(JSON.stringify(await repoRoots(${JSON.stringify(main)})));`;
+    const child = Bun.spawnSync({ cmd: [process.execPath, "-e", script], env: { PATH: process.env.PATH ?? "", GIT_DIR: join(dir, "other", ".git") } });
+    expect(JSON.parse(child.stdout.toString())).toEqual(expect.arrayContaining([main, linked]));
   } finally {
-    rmSync(other, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("the roots include every linked worktree git lists, even one whose folder name holds a newline", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "bend-worktrees-")));
   try {
-    const main = join(dir, "main");
-    const linked = join(dir, "linked\nworktree");
-    const git = (...args: string[]) => expect(Bun.spawnSync({ cmd: ["git", ...args], stderr: "ignore" }).success).toBe(true);
-    git("init", "-q", main);
-    git("-C", main, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "synthetic");
-    git("-C", main, "worktree", "add", "-q", "--detach", linked);
+    const { main, linked } = repoWithWorktree(dir, "linked\nworktree");
     const roots = await repoRoots(main);
     expect(roots).toEqual(expect.arrayContaining([main, linked]));
     expect(insideAny(join(linked, "report.json"), roots ?? [])).toBe(true);
