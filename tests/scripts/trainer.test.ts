@@ -245,6 +245,8 @@ describe("bad input exits 2 before any connection", () => {
       /^plan\.days\.B\.blocks\[1\]\.exercise: must be a catalog id/,
     ],
     ["an unknown plan key", ["propose-plan"], proposal((p) => (p.plan.extra = 1)), /^plan\.extra: unknown key/],
+    ["a day with no blocks", ["propose-plan"], proposal((p) => (p.plan.days.B.blocks = [])), /^plan\.days\.B\.blocks: must hold at least one block/],
+    ["21 sets of an exercise", ["propose-plan"], proposal((p) => (p.plan.catalog[0].sets = 21)), /^plan\.catalog\[0\]\.sets: must be an integer from 1 to 20/],
     ["training day 5 (Friday)", ["propose-plan"], proposal((p) => (p.trainingDays = [0, 5])), /^trainingDays\[1\]: must be an integer from 0 to 4, got 5/],
     ["no training days", ["propose-plan"], proposal((p) => (p.trainingDays = [])), /^trainingDays: must name at least one day/],
     ["a repeated training day", ["propose-plan"], proposal((p) => (p.trainingDays = [2, 2])), /^trainingDays: must not repeat a day/],

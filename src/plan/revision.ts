@@ -30,10 +30,15 @@ const readProposal = (v: unknown): Proposal => {
   if (new Set(trainingDays).size < trainingDays.length) bad("trainingDays", "must not repeat a day");
   const effectiveWeek = o.effectiveWeek === undefined ? undefined : date(o.effectiveWeek, "effectiveWeek");
   if (effectiveWeek && weekStart(effectiveWeek) !== effectiveWeek) bad("effectiveWeek", `must be a Sunday, got ${effectiveWeek}`);
+  const plan = readPlan(engine, "plan");
+  // The shipped plan may leave a day empty while it is being written; a plan Snir is asked to adopt may not.
+  for (const [letter, { blocks }] of Object.entries(plan.days)) {
+    if (blocks.length === 0) bad(at(at("plan.days", letter), "blocks"), "must hold at least one block");
+  }
   return {
     rationale: text(o.rationale, "rationale"),
     plan: {
-      ...readPlan(engine, "plan"),
+      ...plan,
       ...(minSessionsPerWeek === undefined ? {} : { minSessionsPerWeek: integer(minSessionsPerWeek, "plan.minSessionsPerWeek", 1, 5) as PerWeek }),
     },
     trainingDays,

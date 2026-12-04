@@ -85,6 +85,9 @@ export const date = (v: unknown, path: string): CalendarDate => {
 export const oneOf = <T extends string>(v: unknown, path: string, options: readonly T[]): T =>
   options.includes(v as T) ? (v as T) : bad(path, `must be one of ${options.join(", ")}, got ${JSON.stringify(v)}`);
 
+/** Past these a plan is a typo, not a program: no exercise takes more than 20 sets or 100 reps a set. */
+const MAX_SETS = 20;
+const MAX_REPS = 100;
 const EQUIPMENT: readonly EquipmentKind[] = ["barbell", "smith", "dumbbell", "cable", "machine"];
 const CATEGORIES: readonly Category[] = ["compound", "isolation"];
 const LETTERS: readonly SessionLetter[] = ["A", "B", "C"];
@@ -92,14 +95,14 @@ const LETTERS: readonly SessionLetter[] = ["A", "B", "C"];
 const exercise = (v: unknown, path: string): Exercise => {
   const o = object(v, path, ["id", "name", "equipment", "category", "repRange", "sets"]);
   const range = object(o.repRange, at(path, "repRange"), ["min", "max"]);
-  const min = integer(range.min, at(at(path, "repRange"), "min"), 1);
+  const min = integer(range.min, at(at(path, "repRange"), "min"), 1, MAX_REPS);
   return {
     id: exerciseId(text(o.id, at(path, "id"))),
     name: text(o.name, at(path, "name")),
     equipment: oneOf(o.equipment, at(path, "equipment"), EQUIPMENT),
     category: oneOf(o.category, at(path, "category"), CATEGORIES),
-    repRange: { min, max: integer(range.max, at(at(path, "repRange"), "max"), min) },
-    sets: integer(o.sets, at(path, "sets"), 1),
+    repRange: { min, max: integer(range.max, at(at(path, "repRange"), "max"), min, MAX_REPS) },
+    sets: integer(o.sets, at(path, "sets"), 1, MAX_SETS),
   };
 };
 
