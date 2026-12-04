@@ -1,0 +1,24 @@
+import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { insideAny, insideRepo, repoRoots } from "../../scripts/repo-path.ts";
+
+const ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
+
+test.each([
+  ["a root itself", "/synthetic/main", true],
+  ["a file in a root", "/synthetic/main/report.json", true],
+  ["a file in another worktree of the repository", "/synthetic/worktrees/two/db/report.json", true],
+  ["a folder whose name starts with two dots", "/synthetic/main/..cache/report.json", true],
+  ["a sibling whose name starts like a root", "/synthetic/main-copy/report.json", false],
+  ["the folder above the roots", "/synthetic", false],
+  ["a file outside every root", "/elsewhere/report.json", false],
+])("insideAny: %s", (_label, path, inside) => {
+  expect(insideAny(path, ["/synthetic/main", "/synthetic/worktrees/two"])).toBe(inside);
+});
+
+test("the roots git lists hold this checkout's real path, and a file in it is inside the repository", async () => {
+  expect(await repoRoots()).toContain(ROOT);
+  expect(await insideRepo(join(ROOT, "scripts", "report.json"))).toBe(true);
+});

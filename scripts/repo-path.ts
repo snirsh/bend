@@ -5,19 +5,42 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** Whether `path`, a real path, is the repository or inside it. */
-export const insideRepo = async (path: string): Promise<boolean> => {
-  const rel = relative(await realpath(ROOT), path);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+/** Whether `path` is one of `roots` or inside one. */
+export const insideAny = (path: string, roots: readonly string[]): boolean =>
+  roots.some((root) => {
+    const rel = relative(root, path);
+    return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+  });
+
+/**
+ * The real path of every checkout of this repository, this one and each linked worktree, since a file in any of them
+ * can be committed. Only this checkout when git cannot list them.
+ */
+export const repoRoots = async (): Promise<string[]> => {
+  let listed: string[] = [];
+  try {
+    const git = Bun.spawnSync({ cmd: ["git", "-C", ROOT, "worktree", "list", "--porcelain"], stderr: "ignore" });
+    const lines = git.success ? git.stdout.toString().split("\n") : [];
+    listed = lines.flatMap((line) => (line.startsWith("worktree ") ? [line.slice("worktree ".length)] : []));
+  } catch {
+    // No git: this checkout alone.
+  }
+  return Promise.all((listed.length > 0 ? listed : [ROOT]).map((root) => realpath(root).catch(() => resolve(root))));
 };
 
-/** The real path of a new file at `out` (its folder's real path plus its name), or why it is refused. */
+/** Whether `path`, a real path, is in a checkout of this repository. */
+export const insideRepo = async (path: string): Promise<boolean> => insideAny(path, await repoRoots());
+
+/** The real path of a new file at `out` (its folder's real path plus its name), or null when its folder does not exist. */
+export const newFilePath = (out: string): Promise<string | null> =>
+  realpath(dirname(resolve(out))).then(
+    (folder) => resolve(folder, basename(out)),
+    () => null,
+  );
+
+/** The real path of a new file at `out`, or why it is refused. */
 export const outsideRepo = async (out: string, what: string): Promise<{ path: string } | { refused: string }> => {
-  let path: string;
-  try {
-    path = resolve(await realpath(dirname(resolve(out))), basename(out));
-  } catch {
-    return { refused: `The folder for ${out} does not exist.` };
-  }
+  const path = await newFilePath(out);
+  if (path === null) return { refused: `The folder for ${out} does not exist.` };
   return (await insideRepo(path)) ? { refused: `Refusing to write ${path}: it is inside the repository. Write ${what} outside it.` } : { path };
 };
