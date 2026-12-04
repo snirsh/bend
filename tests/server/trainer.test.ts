@@ -18,11 +18,12 @@ const signedIn = async () => {
 
 const one = async (db: Db, text: string, params: readonly unknown[] = []): Promise<string> => String((await db.query(text, params))[0]!.id);
 
-const propose = (trainer: Db, createdAt = "2026-11-02T08:00:00Z") =>
+/** A trainer proposal. The database dates the trainer's rows itself, so only the owner's keep `createdAt`. */
+const propose = (db: Db, createdAt?: string) =>
   one(
-    trainer,
-    "insert into plan_revisions (author, status, reason, plan, training_days, created_at) values ('trainer', 'proposed', 'Synthetic proposal', $1::jsonb, '{0,2,4}', $2) returning id::text as id",
-    [JSON.stringify(fixturePlan), createdAt],
+    db,
+    "insert into plan_revisions (author, status, reason, plan, training_days, created_at) values ('trainer', 'proposed', 'Synthetic proposal', $1::jsonb, '{0,2,4}', coalesce($2::timestamptz, now())) returning id::text as id",
+    [JSON.stringify(fixturePlan), createdAt ?? null],
   );
 
 const ask = (trainer: Db, proposal: string | null = null) =>
@@ -30,11 +31,12 @@ const ask = (trainer: Db, proposal: string | null = null) =>
     ? one(trainer, `insert into trainer_questions (body, options, context) values ('Sleep ok?', '["yes", "no"]', 'Synthetic context') returning id::text as id`)
     : one(trainer, `insert into trainer_questions (body, options, proposal_id) values ('Adopt it?', '["accept", "reject"]', $1) returning id::text as id`, [proposal]);
 
-const activate = (trainer: Db, proposal: string) =>
+const activate = (trainer: Db, proposal: string, createdAt?: string) =>
   trainer.query(
-    `insert into plan_revisions (author, status, reason, plan, based_on, effective_week, week_starts_on, training_days, slots_per_week)
-     select 'trainer', 'active', reason, plan, id, effective_week, week_starts_on, training_days, slots_per_week from plan_revisions where id = $1`,
-    [proposal],
+    `insert into plan_revisions (author, status, reason, plan, based_on, effective_week, week_starts_on, training_days, slots_per_week, created_at)
+     select 'trainer', 'active', reason, plan, id, effective_week, week_starts_on, training_days, slots_per_week, coalesce($2::timestamptz, now())
+     from plan_revisions where id = $1`,
+    [proposal, createdAt ?? null],
   );
 
 const answers = async (pg: PGlite) => (await pg.query("select question_id::text as question, body from trainer_answers order by created_at")).rows;
@@ -65,13 +67,13 @@ describe("GET /api/trainer/feed", () => {
        values ('app', 'active', 'Synthetic start', $1::jsonb, '{0,2,4}', 3, '2026-11-01', '2026-11-01T00:00:00Z') returning id::text as id`,
       [JSON.stringify(fixturePlan)],
     );
-    await propose(trainer, "2026-10-01T00:00:00Z");
+    await propose(owner, "2026-10-01T00:00:00Z");
     const pending = await propose(trainer);
     const [session] = await owner.query(
       "insert into sessions (source_ref, date, label, source) values ('sheet-1', '2026-11-02', 'M', 'import_xlsx') returning id::text as id",
     );
     for (let i = 0; i < 21; i++) {
-      await trainer.query("insert into session_notes (author, kind, session_id, body, created_at) values ('trainer', 'review', $1, $2, $3)", [
+      await owner.query("insert into session_notes (author, kind, session_id, body, created_at) values ('trainer', 'review', $1, $2, $3)", [
         session!.id,
         `Synthetic note ${i}`,
         `2026-11-03T00:${String(i).padStart(2, "0")}:00Z`,
@@ -105,7 +107,7 @@ describe("GET /api/trainer/feed", () => {
         trainingDays: [0, 2, 4],
         slotsPerWeek: 3,
         plan: fixturePlan,
-        createdAt: "2026-11-02T08:00:00.000Z",
+        createdAt: expect.stringMatching(ISO),
       },
     ]);
     expect(body.notes.map((n: { body: string }) => n.body)).toEqual(Array.from({ length: 20 }, (_, i) => `Synthetic note ${20 - i}`));
@@ -218,5 +220,20 @@ describe("approving a proposal", () => {
       activePlan: { author: "trainer", status: "active", basedOn: proposal, plan: fixturePlan },
       pendingProposals: [],
     });
+  });
+
+  test("a trainer activation dated far in the future does not outlast a later plan from the owner", async () => {
+    const { tab, pg, trainer } = await signedIn();
+    const proposal = await propose(trainer);
+    const question = await ask(trainer, proposal);
+    expect((await tab.post("/api/trainer/answers", { questionId: question, body: "accept" })).status).toBe(200);
+    await activate(trainer, proposal, "2100-01-01T00:00:00Z");
+    // PGlite's now() counts milliseconds, so the owner's row must come in a later one.
+    await Bun.sleep(5);
+    const later = await one(
+      pgliteDb(pg),
+      "insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic by hand', '{}') returning id::text as id",
+    );
+    expect((await tab.get("/api/trainer/feed")).body.activePlan).toMatchObject({ id: later, author: "snir" });
   });
 });

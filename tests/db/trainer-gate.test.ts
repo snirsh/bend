@@ -256,6 +256,22 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
     }
   });
 
+  const DATED: Readonly<Record<string, string>> = {
+    plan_revisions: "(author, status, reason, plan, created_at) values ('trainer', 'proposed', 'Synthetic', '{}', $1)",
+    session_notes: "(author, kind, body, created_at) values ('trainer', 'pre', 'Synthetic', $1)",
+    trainer_questions: "(body, created_at) values ('Synthetic?', $1)",
+    profile_facts: "(key, value, source, created_at) values ('synthetic', '1', 'test', $1)",
+    exercises: "(id, name, equipment, category, created_at) values ('synthetic-' || gen_random_uuid(), 'Synthetic', 'machine', 'isolation', $1)",
+  };
+  test.each(Object.keys(DATED).flatMap((table) => ["2100-01-01T00:00:00Z", "2000-01-01T00:00:00Z"].map((at) => [table, at])))(
+    "a row the trainer dates in %s at %s is stored at the time of its insert, while the owner's keeps its date",
+    async (table, at) => {
+      const insert = (db: Db) => db.query(`insert into ${table} ${DATED[table]} returning created_at = now() as now, created_at = $1 as given`, [at]);
+      expect(await insert(trainer)).toEqual([{ now: true, given: false }]);
+      expect(await insert(owner)).toEqual([{ now: false, given: true }]);
+    },
+  );
+
   test("a fact the owner inserts is confirmed by default, and an unknown status is refused", async () => {
     const [fact] = await owner.query("insert into profile_facts (key, value, source) values ('synthetic-owner', '1', 'snir') returning status");
     expect(fact).toEqual({ status: "confirmed" });

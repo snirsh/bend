@@ -18,9 +18,9 @@ alter table trainer_questions add constraint trainer_questions_approval_options
 alter table profile_facts add column status text not null default 'confirmed'
   check (status in ('confirmed', 'inferred', 'retracted'));
 
--- The window starts at the trainer's first write in audit_log. created_at would not do: the writer sets it, so
--- the trainer could backdate it, while audit_log is written only by the SECURITY DEFINER audit trigger. The window
--- lasts 336 hours, as a '14 days' interval would follow the session's time zone across a DST change.
+-- The window starts at the trainer's first write in audit_log, the one record of who wrote a row: the
+-- SECURITY DEFINER audit trigger fills it, and the trainer cannot insert there. It lasts 336 hours, as a
+-- '14 days' interval would follow the session's time zone across a DST change.
 -- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Snir's latest answer
 -- on a proposal decides it: 'accept' lets it through at any time, 'reject' blocks it for good, even after the
 -- window, and a later answer supersedes an earlier one. Activation must run at READ COMMITTED: there each query
@@ -74,6 +74,28 @@ $$;
 
 create trigger plan_revisions_trainer_gate before insert on plan_revisions
   for each row execute function bend_trainer_plan_gate();
+
+-- The trainer's rows carry the time of their insert, whatever created_at it gives: the current plan is the latest
+-- active row by created_at, so a future-dated one would outlast every later plan. The owner's inserts keep theirs.
+create function bend_trainer_created_at() returns trigger
+language plpgsql set search_path = pg_catalog, public as $$
+begin
+  if 'bend_trainer' in (session_user, current_user) then
+    new.created_at := now();
+  end if;
+  return new;
+end
+$$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['plan_revisions', 'session_notes', 'trainer_questions', 'profile_facts', 'exercises'] loop
+    execute format('create trigger %I before insert on %I for each row execute function bend_trainer_created_at()', t || '_trainer_created_at', t);
+  end loop;
+end
+$$;
 
 create function bend_trainer_note_author() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
