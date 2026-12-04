@@ -311,6 +311,20 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       expect(refused).toEqual(expected);
     });
 
+    test("only the trainer's writes to plans, notes, questions and facts start it", async () => {
+      const fresh = await migratedPglite(grantsAfter);
+      await fresh.exec(`
+        insert into audit_log (actor, action, table_name, row_id, payload, at) values
+          ('bend_app', 'INSERT', 'sessions', 'synthetic', '{}', now() - interval '30 days'),
+          ('postgres', 'INSERT', 'plan_revisions', 'synthetic', '{}', now() - interval '30 days'),
+          ('bend_trainer', 'INSERT', 'exercises', 'synthetic', '{}', now() - interval '30 days')`);
+      const db = pgliteDb(fresh, "bend_trainer");
+      const proposal = await propose(db);
+      const refused = await refusal(activate(db, proposal));
+      await fresh.close();
+      expect(refused).toMatchObject(PROPOSE_ONLY);
+    });
+
     test("a proposal Snir last rejected stays blocked", async () => {
       const fresh = await trainerSince(grantsAfter, "15 days");
       const db = pgliteDb(fresh, "bend_trainer");
