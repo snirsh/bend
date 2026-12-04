@@ -32,9 +32,16 @@ test("mid-week with one done Monday: two days left for one, no nudge", async ({ 
   await expect(nudge(page)).toHaveCount(0);
 });
 
-test("Thursday with nothing done nudges; Thursday with one done does not", async ({ page }) => {
+test("Thursday with nothing done: 2 is out of reach, so no nudge and no missed slot yet", async ({ page }) => {
   await openWeek(page, "2026-01-08");
-  await expect(nudge(page)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await expect(slots(page)).toHaveText(["Session A, Next", "Session B, Open", "Session C, Open"]);
+  await expect(nudge(page)).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("Thursday with one done and today open: today's workout reaches 2, no nudge", async ({ page }) => {
+  await openWeek(page, "2026-01-08");
   await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-08T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "A")] });
   await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
   await expect(nudge(page)).toHaveCount(0);

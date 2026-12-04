@@ -74,7 +74,8 @@ export const weekSlots = (history: readonly LoggedSession[], settings: WeekSetti
 
 /**
  * True when every training day left this week is needed to reach the minimum, and today's workout alone would
- * not reach it. Today counts as a day left only if it is a training day with nothing logged yet.
+ * not reach it. Once the minimum is out of reach it stays quiet: there is nothing left to nudge toward. Today
+ * counts as a day left only if it is a training day with nothing logged yet.
  */
 export const weekNudge = (history: readonly LoggedSession[], settings: WeekSettings, today: CalendarDate): boolean => {
   const done = weekSlots(history, settings, today).filter((s) => s.status === "done").length;
@@ -82,5 +83,5 @@ export const weekNudge = (history: readonly LoggedSession[], settings: WeekSetti
   const now = weekday(today);
   const todayCounts = isTrainingDay(settings, today) && !history.some((s) => s.date === today);
   const daysLeft = new Set(settings.trainingDays.filter((d) => d > now)).size + (todayCounts ? 1 : 0);
-  return daysLeft > 0 && needed >= daysLeft && needed > (todayCounts ? 1 : 0);
+  return daysLeft > 0 && needed === daysLeft && needed > (todayCounts ? 1 : 0);
 };
