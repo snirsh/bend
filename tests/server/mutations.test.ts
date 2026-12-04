@@ -61,7 +61,7 @@ test.each([
 test("no source file in api/, server/, scripts/ or src/ updates, deletes or alters the database", () => {
   const files = FOLDERS.flatMap((folder) => readdirSync(join(ROOT, folder), { recursive: true, encoding: "utf8" }).map((name) => join(folder, name)));
   const scanned = files.filter((f) => /\.(?:ts|tsx|js|mjs)$/.test(f) && !EXCLUDED.has(f));
-  expect(scanned).toEqual(expect.arrayContaining(["server/db.ts", "scripts/backup.ts", "scripts/import-xlsx.ts"]));
+  expect(scanned).toEqual(expect.arrayContaining(["server/db.ts", "scripts/backup.ts", "scripts/import-xlsx.ts", "server/trainer.ts"]));
   expect(scanned.filter((f) => MUTATION.test(readFileSync(join(ROOT, f), "utf8")))).toEqual([]);
 });
 

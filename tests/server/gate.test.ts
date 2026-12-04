@@ -13,6 +13,8 @@ const ROUTES = [
   ["GET", "/api/auth/status"],
   ["GET", "/api/me"],
   ["POST", "/api/sessions"],
+  ["GET", "/api/trainer/feed"],
+  ["POST", "/api/trainer/answers"],
 ] as const;
 
 /** A Db factory that counts connections and fails every query. */
