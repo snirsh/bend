@@ -64,7 +64,9 @@ export const App = () => {
   };
   const { phase } = session;
 
-  const screen = auth.kind === "signed-out" && signingIn && phase.kind === "week" ? "sign-in" : phase.kind;
+  const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
+  // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
+  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind;
   useHeadingFocus(screen);
 
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
@@ -74,7 +76,7 @@ export const App = () => {
   return (
     <div className="app">
       {/* Sign-in takes over only the home screen, so a workout in progress always resumes straight to its set. */}
-      {auth.kind === "signed-out" && screen === "sign-in" ? (
+      {auth.kind === "signed-out" && signInShown ? (
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
       ) : (
         <>

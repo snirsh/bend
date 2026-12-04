@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
 import {
+  holdWrites,
   importBackup,
   localDate,
   logPrefilled,
   logSetButton,
   mockupHistory,
   openWorkout,
+  releaseWrites,
   repsInput,
   restTime,
   savedHistory,
@@ -213,36 +215,13 @@ test("a set is shown as logged only once its write commits; a reload while pendi
 test("an import that lands while the first set is still saving keeps both the set and the imported history", async ({ page }) => {
   await page.goto("/");
   await openWorkout(page);
-  // The set's write commits, but the app hears so only once released: the set stays mid-save while the import runs.
-  await page.evaluate(() => {
-    const w = window as unknown as { releaseWrite?: boolean };
-    const transaction = IDBDatabase.prototype.transaction;
-    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
-      const tx = transaction.apply(this, args);
-      const stores = [args[0]].flat();
-      if (args[1] === "readwrite" && stores.length === 1 && stores[0] === "state") {
-        let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
-        Object.defineProperty(tx, "oncomplete", {
-          configurable: true,
-          get: () => heard,
-          set: (h) => {
-            heard = h;
-          },
-        });
-        tx.addEventListener("complete", (e) => {
-          const deliver = () => (w.releaseWrite ? heard?.call(tx, e) : setTimeout(deliver, 10));
-          deliver();
-        });
-      }
-      return tx;
-    } as IDBDatabase["transaction"];
-  });
+  await holdWrites(page, "state");
   await weightInput(page).fill("40");
   await page.getByRole("radio", { name: "2", exact: true }).click();
   await logSetButton(page).click();
   await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
   await importBackup(page, mockupHistory());
-  await page.evaluate(() => ((window as unknown as { releaseWrite?: boolean }).releaseWrite = true));
+  await releaseWrites(page);
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   await page.getByRole("button", { name: "Menu" }).click();
   const download = page.waitForEvent("download");
@@ -250,4 +229,33 @@ test("an import that lands while the first set is still saving keeps both the se
   const file = JSON.parse(await (await (await download).createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString("utf8")));
   expect(file.sessions.map((s: { letter: string }) => s.letter)).toEqual(["A"]);
   expect((await savedWorkout(page))?.logged.length).toBe(1);
+});
+
+test("Finish early waits while a set is still saving, then saves every set", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await logPrefilled(page);
+  await holdWrites(page, "state");
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("button", { name: /^Finish early/ })).toBeDisabled();
+  await releaseWrites(page);
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: "Tap again to save 2 sets and finish" }).click();
+  await expect(page.getByText("2 sets · 2 moves")).toBeVisible();
+});
+
+test("a second import while one is still running is turned away, so nothing is counted twice", async ({ page }) => {
+  await page.goto("/");
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Menu" }).click();
+  const file = { name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mockupHistory())) };
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-file").setInputFiles(file);
+  await expect(page.getByRole("alert")).toHaveText("An import is already running.");
+  await releaseWrites(page);
+  await expect(page.getByRole("status").filter({ hasText: "Imported 1 session" })).toBeVisible();
+  expect((await savedHistory(page)).length).toBe(1);
 });

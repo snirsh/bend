@@ -16,6 +16,7 @@ export const Menu = ({ session }: Props) => {
   const file = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [permission, setPermission] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
   const { phase, signOut, signIn } = session;
   const logged = phase.kind === "active" ? phase.workout.logged.length : 0;
@@ -85,9 +86,17 @@ export const Menu = ({ session }: Props) => {
             <button
               className="tbtn"
               type="button"
-              onClick={() => void signOut().then((ok) => ok || setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." }))}
+              // One request at a time: a late second logout would clear a sign-in made after the first.
+              disabled={signingOut}
+              onClick={() => {
+                setSigningOut(true);
+                void signOut().then((ok) => {
+                  setSigningOut(false);
+                  if (!ok) setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." });
+                });
+              }}
             >
-              Sign out
+              {signingOut ? "Signing out…" : "Sign out"}
             </button>
           )}
           <button className="tbtn" type="button" onClick={() => dialog.current?.close()}>
@@ -97,7 +106,7 @@ export const Menu = ({ session }: Props) => {
             <button
               className="tbtn danger"
               type="button"
-              disabled={logged === 0}
+              disabled={logged === 0 || session.saving}
               onClick={() => (confirming ? void session.finish().then((ok) => ok && dialog.current?.close()) : setConfirming(true))}
             >
               {logged === 0 ? "Finish early (log a set first)" : confirming ? `Tap again to save ${logged} set${logged === 1 ? "" : "s"} and finish` : "Finish early"}

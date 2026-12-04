@@ -146,3 +146,34 @@ export const savedHistory = (page: Page) =>
         };
       }),
   );
+
+/**
+ * The app's next readwrite transactions on `store` commit, but the app hears so only once `releaseWrites` runs.
+ * A write then stays pending on screen ("Saving…") while other work runs beside it.
+ */
+export const holdWrites = (page: Page, store: "state" | "sessions") =>
+  page.evaluate((store) => {
+    const w = window as unknown as { releaseWrites?: boolean };
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+      const tx = transaction.apply(this, args);
+      const stores = [args[0]].flat();
+      if (args[1] === "readwrite" && stores.length === 1 && stores[0] === store) {
+        let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
+        Object.defineProperty(tx, "oncomplete", {
+          configurable: true,
+          get: () => heard,
+          set: (h) => {
+            heard = h;
+          },
+        });
+        tx.addEventListener("complete", (e) => {
+          const deliver = () => (w.releaseWrites ? heard?.call(tx, e) : setTimeout(deliver, 10));
+          deliver();
+        });
+      }
+      return tx;
+    } as IDBDatabase["transaction"];
+  }, store);
+
+export const releaseWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { releaseWrites?: boolean }).releaseWrites = true));

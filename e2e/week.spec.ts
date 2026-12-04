@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logPrefilled, mockupHistory, openWeek, openWorkout, sessionOn } from "./helpers.ts";
+import { importBackup, logPrefilled, mockupHistory, openWeek, openWorkout, savedHistory, sessionOn } from "./helpers.ts";
 
 // The week of Sun 2026-01-04 .. Sat 2026-01-10, as in tests/week.test.ts.
 const slots = (page: Page) => page.locator(".slot");
@@ -151,4 +151,17 @@ test("the clock moving back past a session while the app sits in the background:
   await expect(page.getByRole("alert")).toContainText("before the last session");
   await expect(page.getByRole("button", { name: /^Start workout/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+});
+
+test("an import on an open workout after the clock moved back lands on This Week with the engine's error", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await openWorkout(page);
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.getByRole("button", { name: "Menu" }).click();
+  const backup = { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "C")] };
+  await page.getByTestId("import-file").setInputFiles({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)) });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+  expect((await savedHistory(page)).map((x) => x.date)).toEqual(["2026-01-08", "2026-01-05"]);
 });

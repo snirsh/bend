@@ -59,6 +59,13 @@ describe("probeAuth", () => {
       auth: { kind: "local" },
       asked: ["/api/health", "/api/me"],
     },
+    { name: "/api/me answering 200 with {} is local", answers: { ...healthy, "/api/me": json({}) }, auth: { kind: "local" }, asked: ["/api/health", "/api/me"] },
+    {
+      name: "/api/me answering 200 with a credentialId that is not a string is local",
+      answers: { ...healthy, "/api/me": json({ credentialId: 42 }) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me"],
+    },
     {
       name: "signed out with a passkey registered",
       answers: { ...signedOut, "/api/auth/status": json({ registered: true }) },

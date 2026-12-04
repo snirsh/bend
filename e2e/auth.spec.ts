@@ -76,6 +76,26 @@ test("signed in: This Week with Sign out in the menu, and signing out shows Sign
   expect(sent.filter((r) => r.path === "/api/auth/logout").map((r) => r.body)).toEqual(["{}"]);
 });
 
+test("Sign out sends one request at a time", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const sent: string[] = [];
+  await page.route("**/api/auth/logout", async (route) => {
+    sent.push(route.request().url());
+    await answered;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Signing out…" }).click({ force: true });
+  answer();
+  await expect(signInHeading(page)).toBeVisible();
+  expect(sent).toHaveLength(1);
+});
+
 test("a sign-out the server does not confirm keeps you signed in and says so", async ({ page }) => {
   await mockServer(page, "signed-in");
   await page.route("**/api/auth/logout", (route) => route.abort());
@@ -229,8 +249,9 @@ test("setup when a passkey already exists (409) switches to Sign in", async ({ p
   await page.route("**/api/auth/register/options", (route) => route.fulfill({ status: 409, json: { error: "a passkey is already registered" } }));
   await page.goto("/");
   await page.getByLabel("Setup token").fill(TOKEN);
-  await page.getByRole("button", { name: "Set up passkey" }).click();
+  await page.getByLabel("Setup token").press("Enter");
   await expect(signInHeading(page)).toBeVisible();
+  await expect(signInHeading(page)).toBeFocused();
 });
 
 test("a cancelled passkey request shows the cancel error, and the button waits while the request is open", async ({ page }) => {
