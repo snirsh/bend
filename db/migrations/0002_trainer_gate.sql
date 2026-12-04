@@ -22,7 +22,8 @@ alter table profile_facts add column status text not null default 'confirmed'
 -- the trainer could backdate it, while audit_log is written only by the SECURITY DEFINER audit trigger.
 -- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Snir's latest answer
 -- on a proposal decides it: 'accept' lets it through at any time, 'reject' blocks it for good, even after the
--- window, and a later answer supersedes an earlier one.
+-- window, and a later answer supersedes an earlier one. Activation must run at READ COMMITTED: there each query
+-- below sees the latest committed answer, while a REPEATABLE READ snapshot could predate a 'reject'.
 create function bend_trainer_plan_gate() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 declare
@@ -38,6 +39,9 @@ begin
   end if;
   if new.status is distinct from 'active' then
     return new;
+  end if;
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'activation must run at READ COMMITTED, so it sees Snir''s latest answer';
   end if;
   select * into proposal from public.plan_revisions where id = new.based_on;
   if not found or proposal.status <> 'proposed' then

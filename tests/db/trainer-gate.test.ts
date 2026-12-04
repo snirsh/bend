@@ -34,7 +34,7 @@ const propose = async (db: Db, fields: Row = {}): Promise<string> => {
 };
 
 /** An active row based on `basedOn` that copies it, but for the `changed` columns (SQL expressions). */
-const activate = (db: Db, basedOn: string, changed: Partial<Record<Copied, string>> = {}) =>
+const activate = (db: Pick<Db, "query">, basedOn: string, changed: Partial<Record<Copied, string>> = {}) =>
   db.query(
     `insert into plan_revisions (author, status, reason, based_on, ${COPIED.join(", ")})
      select 'trainer', 'active', 'Synthetic activation', p.id, ${COPIED.map((c) => changed[c] ?? `p.${c}`).join(", ")}
@@ -131,6 +131,26 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       await answered(trainer, app, "accept");
       const proposal = await answered(trainer, app);
       expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
+    });
+
+    test.each([
+      ["repeatable read", { code: "P0001", message: expect.stringContaining("must run at READ COMMITTED") }],
+      ["serializable", { code: "P0001", message: expect.stringContaining("must run at READ COMMITTED") }],
+      ["read committed", null],
+    ])("activating an accepted proposal in a %s transaction", async (isolation, expected) => {
+      const proposal = await answered(trainer, app, "accept");
+      await pg.exec("set session authorization bend_trainer");
+      try {
+        const refused = await refusal(
+          pg.transaction(async (tx) => {
+            await tx.exec(`set transaction isolation level ${isolation}`);
+            await activate({ query: async (text, params = []) => (await tx.query<Row>(text, [...params])).rows }, proposal);
+          }),
+        );
+        expect(refused).toEqual(expected);
+      } finally {
+        await pg.exec("set session authorization postgres");
+      }
     });
 
     test("a proposal the trainer backdated by 30 days is still refused", async () => {
