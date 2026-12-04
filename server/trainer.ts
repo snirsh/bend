@@ -1,7 +1,6 @@
 import { bad, object, ParseError, text } from "../src/engine/validate.ts";
 import type { Reply, SignedIn } from "./app.ts";
 import type { Db, Query } from "./db.ts";
-import { unstorableText } from "./sync.ts";
 
 // The trainer's read model, shared by GET /api/trainer/feed and `bun scripts/trainer.ts context`. Each query selects
 // one JSON `value`, built in SQL, so PGlite and Neon return the same shape.
@@ -138,7 +137,6 @@ const parseAnswer = (raw: string): { readonly questionId: string; readonly body:
   const questionId = uuid(o.questionId, "questionId");
   const body = text(o.body, "body").trim();
   if (body.length > MAX_ANSWER) bad("body", `must be at most ${MAX_ANSWER} characters`);
-  if (unstorableText(body)) bad("body", "has a character the database cannot store");
   return { questionId, body };
 };
 

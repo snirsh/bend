@@ -29,6 +29,8 @@ describe("parsePlan", () => {
     ["an empty id", () => raw((p) => (p.catalog[0].id = "")), /^catalog\[0\]\.id: must be a non-empty string/],
     ["a duplicate id", () => raw((p) => (p.catalog[2].id = p.catalog[0].id)), /^catalog\[2\]\.id: duplicate id "bench"/],
     ["a blank name", () => raw((p) => (p.catalog[0].name = " ")), /^catalog\[0\]\.name: must be a non-empty string/],
+    ["a NUL in a name", () => raw((p) => (p.catalog[0].name = "Bench\u0000")), /^catalog\[0\]\.name: has a character the database cannot store/],
+    ["a lone surrogate in an id", () => raw((p) => (p.catalog[0].id = "bench\ud800")), /^catalog\[0\]\.id: has a character the database cannot store/],
     ["unknown equipment", () => raw((p) => (p.catalog[0].equipment = "kettlebell")), /^catalog\[0\]\.equipment: must be one of barbell/],
     ["an unknown category", () => raw((p) => (p.catalog[0].category = "power")), /^catalog\[0\]\.category: must be one of compound, isolation/],
     ["a rep range from 0", () => raw((p) => (p.catalog[0].repRange.min = 0)), /^catalog\[0\]\.repRange\.min: must be an integer from 1 to 100, got 0/],

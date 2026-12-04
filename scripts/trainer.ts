@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { neonDb, type Db, type Row } from "../server/db.ts";
 import { iso, trainerContext, uuid } from "../server/trainer.ts";
-import { at, bad, date, integer, list, object, oneOf, ParseError, text } from "../src/engine/validate.ts";
+import { at, bad, date, integer, list, object, oneOf, ParseError, text, unstorableText } from "../src/engine/validate.ts";
 import { parseProposal } from "../src/plan/revision.ts";
 
 export type Io = { readonly stdin: () => Promise<string>; readonly readFile: (path: string) => Promise<string> };
@@ -36,9 +36,21 @@ const RETURNING = `returning id::text as id, ${iso("created_at")} as "createdAt"
 /** jsonb columns get their value as JSON text: both drivers would send a JS array as a Postgres array. */
 const JSONB = new Set(["plan", "options", "value"]);
 
+/** Refuses JSON that jsonb would not store as given: JSON.stringify writes Infinity as null, and jsonb refuses U+0000 and lone surrogates. */
+const storable = (v: unknown, path: string): void => {
+  if (typeof v === "number" && !Number.isFinite(v)) bad(path, `must be a finite number, got ${v}`);
+  if (typeof v === "string" && unstorableText(v)) bad(path, "has a character the database cannot store");
+  if (typeof v !== "object" || v === null) return;
+  for (const [key, item] of Object.entries(v)) {
+    if (unstorableText(key)) bad(path, "has a key with a character the database cannot store");
+    storable(item, Array.isArray(v) ? at(path, Number(key)) : at(path, key));
+  }
+};
+
 /** `row`'s keys are column names written in this file, never taken from input. */
 const insert = (table: Table, row: Row): Action => {
   const columns = Object.keys(row);
+  for (const c of columns) if (JSONB.has(c)) storable(row[c], c);
   const values = columns.map((c, i) => (JSONB.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`));
   return {
     write: {

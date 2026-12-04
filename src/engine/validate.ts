@@ -65,8 +65,13 @@ export const object = (v: unknown, path: string, required: readonly string[], op
 
 export const list = (v: unknown, path: string): readonly unknown[] => (Array.isArray(v) ? v : bad(path, "must be a list"));
 
-export const text = (v: unknown, path: string): string =>
-  typeof v === "string" && v.trim() !== "" ? v : bad(path, `must be a non-empty string, got ${JSON.stringify(v)}`);
+/** Postgres text cannot hold U+0000, and a lone surrogate cannot reach it through JSON. */
+export const unstorableText = (s: string): boolean => s.includes("\0") || /\p{Cs}/u.test(s);
+
+export const text = (v: unknown, path: string): string => {
+  if (typeof v !== "string" || v.trim() === "") return bad(path, `must be a non-empty string, got ${JSON.stringify(v)}`);
+  return unstorableText(v) ? bad(path, "has a character the database cannot store") : v;
+};
 
 export const integer = (v: unknown, path: string, min: number, max = Number.MAX_SAFE_INTEGER): number =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max
