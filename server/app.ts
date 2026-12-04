@@ -35,12 +35,13 @@ const HEALTH_DEADLINE_MS = 3_000;
 
 /**
  * A DATABASE_URL for the owner or the trainer answers too, and would run the API with rights it must not have.
- * So health is ok only for bend_app, and only while no table lets it update, delete or truncate.
+ * So health is ok only for bend_app, and only while no table lets it update, delete or truncate. UPDATE can be
+ * granted on single columns, which the table-level check does not see.
  */
 const HEALTH_SQL = `
   select current_user::text as role, exists (
-    select 1 from pg_tables t
-    where t.schemaname = 'public' and has_table_privilege(format('%I.%I', t.schemaname, t.tablename), 'UPDATE, DELETE, TRUNCATE')
+    select 1 from pg_tables t, format('%I.%I', t.schemaname, t.tablename) as name
+    where t.schemaname = 'public' and (has_table_privilege(name, 'UPDATE, DELETE, TRUNCATE') or has_any_column_privilege(name, 'UPDATE'))
   ) as rewrites`;
 
 /** What is wrong with the connection's role, or null. Role names are not secret, so the log may carry them. */

@@ -73,11 +73,23 @@ describe("health", () => {
     expect(await browser(deps).get("/api/health")).toMatchObject({ status: 200, body: { db: "ok" } });
   });
 
+  test("is ok as bend_app with INSERT on only some columns of a table", async () => {
+    const { pg, deps } = await provisioned({ DATABASE_URL: ENV.DATABASE_URL });
+    await pg.exec("grant insert (body) on session_notes to bend_app");
+    expect(await browser(deps).get("/api/health")).toMatchObject({ status: 200, body: { db: "ok" } });
+  });
+
   // A DATABASE_URL for the wrong role would run the API with more than INSERT and SELECT.
   test.each([
     ["the owner", undefined, "", 'GET /api/health: connected as "postgres", not bend_app'],
     ["bend_trainer", "bend_trainer", "", 'GET /api/health: connected as "bend_trainer", not bend_app'],
     ["bend_app with UPDATE on a table", "bend_app", "grant update on checkins to bend_app", "GET /api/health: bend_app has a table it can update, delete or truncate"],
+    [
+      "bend_app with UPDATE on one column",
+      "bend_app",
+      "grant update (note) on sessions to bend_app",
+      "GET /api/health: bend_app has a table it can update, delete or truncate",
+    ],
     [
       "bend_app with TRUNCATE on a table",
       "bend_app",
