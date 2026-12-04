@@ -28,6 +28,7 @@ describe("parsePlan", () => {
     ["an exercise with no sets", () => raw((p) => delete p.catalog[1].sets), /^catalog\[1\]\.sets: missing/],
     ["an empty id", () => raw((p) => (p.catalog[0].id = "")), /^catalog\[0\]\.id: must be a non-empty string/],
     ["a duplicate id", () => raw((p) => (p.catalog[2].id = p.catalog[0].id)), /^catalog\[2\]\.id: duplicate id "bench"/],
+    ["an exercise twice in one day", () => raw((p) => p.days.A.blocks.push(p.days.A.blocks[0])), /^days\.A\.blocks\[\d+\]: repeats exercise "/],
     ["a blank name", () => raw((p) => (p.catalog[0].name = " ")), /^catalog\[0\]\.name: must be a non-empty string/],
     ["a NUL in a name", () => raw((p) => (p.catalog[0].name = "Bench\u0000")), /^catalog\[0\]\.name: has a character the database cannot store/],
     ["a lone surrogate in an id", () => raw((p) => (p.catalog[0].id = "bench\ud800")), /^catalog\[0\]\.id: has a character the database cannot store/],

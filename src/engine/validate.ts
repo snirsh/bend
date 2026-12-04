@@ -128,7 +128,17 @@ const block = (v: unknown, path: string, ids: ReadonlySet<string>): Block => {
 const day = (v: unknown, path: string, letter: SessionLetter, ids: ReadonlySet<string>): PlanDay => {
   const o = object(v, path, ["letter", "blocks"]);
   if (o.letter !== letter) bad(at(path, "letter"), `must be ${letter}, got ${JSON.stringify(o.letter)}`);
-  return { letter, blocks: list(o.blocks, at(path, "blocks")).map((b, i) => block(b, at(at(path, "blocks"), i), ids)) };
+  const where = at(path, "blocks");
+  const blocks = list(o.blocks, where).map((b, i) => block(b, at(where, i), ids));
+  // The workout logs sets by exercise id, so an exercise in two blocks of one day would mix their sets.
+  const seen = new Set<ExerciseId>();
+  for (const [i, b] of blocks.entries()) {
+    for (const id of b.kind === "superset" ? b.exercises : [b.exercise]) {
+      if (seen.has(id)) bad(at(where, i), `repeats exercise "${id}" from earlier in the day`);
+      seen.add(id);
+    }
+  }
+  return { letter, blocks };
 };
 
 /** The engine `Plan` in `v`, built afresh, or a ParseError naming the first field that is wrong. */
