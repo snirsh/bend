@@ -17,7 +17,6 @@ import {
   weightInput,
 } from "./helpers.ts";
 
-
 test("This Week by keyboard: Tab reaches Start workout with a visible focus ring at every stop, and Enter opens it", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
   const start = page.getByRole("button", { name: /^Start workout/ });
