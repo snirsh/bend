@@ -6,6 +6,7 @@ const DB_NAME = "bend";
 const SESSIONS = "sessions";
 const STATE = "state";
 const IN_PROGRESS = "inProgress";
+const SYNCED_KEYS = "syncedKeys";
 
 export type Store = {
   /** Every stored session, in the order it was added. */
@@ -17,6 +18,10 @@ export type Store = {
   clearInProgress(): Promise<void>;
   /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
   finishSession(session: LoggedSession): Promise<void>;
+  /** The client keys the server has acknowledged. */
+  loadSyncedKeys(): Promise<ReadonlySet<string>>;
+  /** Adds keys to the stored set. Adding a key twice changes nothing, and sessions are never touched. */
+  markSynced(keys: readonly string[]): Promise<void>;
 };
 
 const done = <T>(request: IDBRequest<T>): Promise<T> =>
@@ -96,6 +101,15 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const key = sessionKey(session);
         if (!stored.some((s) => sessionKey(s) === key)) await done(sessions.add(session));
         await done(tx.objectStore(STATE).delete(IN_PROGRESS));
+      }),
+    loadSyncedKeys: () =>
+      transact(db, [STATE], "readonly", async (tx) => new Set(await done(tx.objectStore(STATE).get(SYNCED_KEYS) as IDBRequest<string[] | undefined>))),
+    // Read and write in one transaction, so two runs marking at once both land.
+    markSynced: (keys) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        const state = tx.objectStore(STATE);
+        const stored = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
+        state.put([...new Set([...(stored ?? []), ...keys])], SYNCED_KEYS);
       }),
   };
 };

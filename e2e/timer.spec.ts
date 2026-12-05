@@ -46,7 +46,10 @@ test("a rest that ends while hidden shows done on return", async ({ page }) => {
 });
 
 test("a paused rest keeps its remaining time through a reload", async ({ page }) => {
-  await page.getByRole("button", { name: "Pause" }).click();
+  // The row's movement loop has its own "Pause row loop" button once its lazy chunk loads, when the page is idle. Waiting
+  // for it means every run has both on screen, so the click below always picks the rest card's Pause, however fast CI is.
+  await expect(page.getByRole("button", { name: "Pause row loop" })).toBeVisible();
+  await page.locator('[data-timer="rest"]').getByRole("button", { name: "Pause", exact: true }).click();
   const paused = await restTime(page).innerText();
   await page.clock.fastForward(60_000);
   await page.reload();

@@ -1,5 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { probeAuth, type Auth } from "../../src/app/server.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { parseBackup } from "../../src/app/backup.ts";
+import { fetchFeed, logout, probeAuth, sendSessions, type Auth } from "../../src/app/server.ts";
+import { day, ex, rough, same, session } from "../fixtures/history.ts";
+import { ids } from "../fixtures/plan.ts";
 
 /** A response is built per request, since a body reads only once. */
 type Answer = (() => Response) | "network error" | "stall" | { readonly afterMs: number; readonly respond: () => Response };
@@ -131,5 +134,121 @@ describe("probeAuth", () => {
     const answers = { "/api/health": slow({ db: "ok" }), "/api/me": slow({ error: "not signed in" }, 401), "/api/auth/status": slow({ registered: true }) };
     expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(500))).toEqual({ kind: "signed-out", registered: true });
     expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(75))).toEqual({ kind: "local" });
+  });
+});
+
+const realFetch = globalThis.fetch;
+
+/** Replaces the global fetch with `answer` and records each request. */
+const serve = (answer: (init: RequestInit) => Promise<Response>) => {
+  const asked: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = ((url: string, init: RequestInit) => {
+    asked.push({ url, init });
+    return answer(init);
+  }) as unknown as typeof fetch;
+  return asked;
+};
+
+const stall = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+
+describe("sendSessions", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const sessions = [session(day(0), "A", [ex(ids.bench, same(3, 60, 8, 2))]), rough(day(2), "B", [ex(ids.squat, same(3, 80, 8, 2))])];
+
+  test("POSTs the sessions as a backup file the server can read, same-origin JSON, and resolves with the status", async () => {
+    const asked = serve(async () => new Response(JSON.stringify({ inserted: 1, duplicates: 1 }), { status: 200 }));
+    expect(await sendSessions(sessions)).toBe(200);
+    expect(asked).toHaveLength(1);
+    const [{ url, init }] = asked as [{ url: string; init: RequestInit }];
+    expect(url).toBe("/api/sessions");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+    const parsed = parseBackup(String(init.body), day(2));
+    expect(parsed.ok && parsed.backup.sessions).toEqual(sessions);
+  });
+
+  test.each([
+    ["a static host's index.html", new Response("<!doctype html><title>bend</title>", { status: 200, headers: { "Content-Type": "text/html" } })],
+    ["JSON that is not the server's reply", new Response(JSON.stringify({ ok: true }), { status: 200 })],
+    ["an empty body", new Response("", { status: 200 })],
+  ])("a 200 with %s is not a store: it resolves with 0", async (_, reply) => {
+    serve(async () => reply);
+    expect(await sendSessions(sessions)).toBe(0);
+  });
+
+  test.each([401, 409, 500, 503])("resolves with %p rather than throwing", async (status) => {
+    serve(async () => new Response(JSON.stringify({ error: "x" }), { status }));
+    expect(await sendSessions(sessions)).toBe(status);
+  });
+
+  test("a network failure rejects", async () => {
+    serve(() => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(sendSessions(sessions)).rejects.toThrow(TypeError);
+  });
+
+  test("a server that does not answer within the limit rejects", async () => {
+    serve(stall);
+    const started = performance.now();
+    await expect(sendSessions(sessions, AbortSignal.timeout(20))).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("fetchFeed", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const feed = { activePlan: null, pendingProposals: [], notes: [], openQuestions: [] };
+
+  test("GETs the feed same-origin and resolves with its JSON", async () => {
+    const asked = serve(async () => new Response(JSON.stringify(feed), { headers: { "Content-Type": "application/json" } }));
+    expect(await fetchFeed()).toEqual(feed);
+    expect(asked.map((r) => [r.url, r.init.method ?? "GET", r.init.credentials])).toEqual([["/api/trainer/feed", "GET", "same-origin"]]);
+  });
+
+  test.each([
+    ["a 404 before the feed ships", () => Promise.resolve(new Response(JSON.stringify({ error: "not found" }), { status: 404 }))],
+    ["a 401", () => Promise.resolve(new Response(JSON.stringify({ error: "not signed in" }), { status: 401 }))],
+    ["a 200 that is not JSON (a static host's index.html)", () => Promise.resolve(new Response("<!doctype html>"))],
+    ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("%s is null", async (_label, answer) => {
+    serve(answer);
+    expect(await fetchFeed()).toBeNull();
+  });
+
+  test("no answer within the limit is null, not a hang", async () => {
+    serve(stall);
+    const started = performance.now();
+    expect(await fetchFeed(AbortSignal.timeout(20))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("logout", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const stall = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+
+  test("a server that does not answer within the limit rejects, so Sign out can be tried again", async () => {
+    serve(stall);
+    const waited = new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 1_000));
+    const settled = logout(AbortSignal.timeout(20)).then(
+      () => "resolved",
+      () => "rejected",
+    );
+    expect(await Promise.race([settled, waited])).toBe("rejected");
+  });
+
+  test("with no limit given, the request still has one", async () => {
+    const asked = serve(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await logout();
+    expect(asked[0]!.init.signal).toBeInstanceOf(AbortSignal);
   });
 });

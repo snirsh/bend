@@ -57,7 +57,10 @@ export const Menu = ({ session }: Props) => {
       </button>
       <dialog className="menu" ref={dialog} aria-labelledby="menu-title" onClick={(e) => e.target === dialog.current && dialog.current.close()}>
         <h2 id="menu-title">Menu</h2>
-        <p>Everything stays on this device. Import adds sessions to your history and never removes any.</p>
+        <p>
+          {signOut ? "Sessions are saved on this device and sent to your server." : "Everything stays on this device."} Import adds sessions to your history and never
+          removes any.
+        </p>
         <div className="menu-actions">
           <button className="tbtn" type="button" onClick={exportNow}>
             Export backup

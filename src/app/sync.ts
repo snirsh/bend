@@ -1,0 +1,118 @@
+import type { LoggedSession } from "../engine/types.ts";
+import type { Auth } from "./server.ts";
+import { sessionKey } from "./backup.ts";
+import { pendingSessions } from "./outbox.ts";
+import type { Store } from "./storage.ts";
+
+/** What became of one request to POST /api/sessions. */
+export type Delivery = "stored" | "signed-out" | "unprovisioned" | "refused" | "failed";
+
+/** The server's replies (server/app.ts). A duplicate is a session the server has, so 409 counts as stored. */
+const DELIVERY: Readonly<Record<number, Delivery>> = {
+  200: "stored",
+  409: "stored",
+  401: "signed-out",
+  503: "unprovisioned",
+  400: "refused",
+  403: "refused",
+  413: "refused",
+  415: "refused",
+};
+
+/** Any status the table does not name is "failed", and the next run tries again. */
+export const deliveryOf = (status: number): Delivery => DELIVERY[status] ?? "failed";
+
+/** Sessions per request, so a long stretch offline never becomes one huge request. */
+const BATCH = 25;
+
+export type SyncStore = Pick<Store, "loadHistory" | "loadSyncedKeys" | "markSynced">;
+
+export type SyncRun = { readonly delivery: Delivery | "nothing"; readonly synced: ReadonlySet<string> };
+
+/**
+ * Sends the sessions the server has not acknowledged, in local order and in batches, starting from what is stored now.
+ * A batch is marked synced only once the server stored it, and the run stops at the first batch it did not. A re-run after
+ * a crash at any point resends the same sessions with the same client keys, and the server skips the ones it has.
+ */
+export const syncPending = async (store: SyncStore, send: (sessions: readonly LoggedSession[]) => Promise<number>): Promise<SyncRun> => {
+  const [local, stored] = await Promise.all([store.loadHistory(), store.loadSyncedKeys()]);
+  const synced = new Set(stored);
+  const pending = pendingSessions(local, stored);
+  for (let i = 0; i < pending.length; i += BATCH) {
+    const batch = pending.slice(i, i + BATCH);
+    const delivery = await send(batch).then(deliveryOf, (): Delivery => "failed");
+    if (delivery !== "stored") return { delivery, synced };
+    const keys = batch.map(sessionKey);
+    await store.markSynced(keys);
+    for (const key of keys) synced.add(key);
+  }
+  return { delivery: pending.length > 0 ? "stored" : "nothing", synced };
+};
+
+/** What a run reads when it starts, from the app as it is now rather than when the trigger was set up. */
+export type SyncNow = {
+  readonly store: SyncStore | null;
+  /** The app's auth state as it is held, the same value until it changes: a new value is a new sign-in or sign-out. */
+  readonly auth: Auth;
+  readonly online: boolean;
+};
+
+export type SyncDeps = {
+  readonly now: () => SyncNow;
+  readonly send: (sessions: readonly LoggedSession[]) => Promise<number>;
+  /** The keys the server has acknowledged after each run. */
+  readonly learn: (synced: ReadonlySet<string>) => void;
+  readonly onSignedOut: () => void;
+};
+
+/**
+ * One run at a time, only while signed in and online. A trigger during a run runs it again once it ends, so a session
+ * finished mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects:
+ * a storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
+ * run started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
+ * request was in flight leaves the new sign-in alone, and the run goes again for it.
+ */
+export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
+  // `busy` is cleared in the loop's finally, which runs before `loop()` returns when the run ends without awaiting.
+  let busy = false;
+  let current: Promise<void> = Promise.resolve();
+  let again = false;
+  const loop = async () => {
+    try {
+      do {
+        again = false;
+        try {
+          const { store, auth, online } = deps.now();
+          if (!store || auth.kind !== "signed-in" || !online) return;
+          const run = await syncPending(store, (batch) => {
+            const current = deps.now();
+            if (current.auth.kind !== "signed-in" || !current.online) return Promise.reject(new Error("sync stopped"));
+            return deps.send(batch);
+          });
+          deps.learn(run.synced);
+          if (run.delivery === "signed-out") {
+            if (deps.now().auth === auth) {
+              deps.onSignedOut();
+              return;
+            }
+            again = true;
+          }
+        } catch {
+          // Storage failed and the sessions are still stored. A trigger that came during this run still runs; with none,
+          // the next trigger tries again.
+        }
+      } while (again);
+    } finally {
+      busy = false;
+    }
+  };
+  return () => {
+    if (busy) {
+      again = true;
+      return current;
+    }
+    busy = true;
+    current = loop();
+    return current;
+  };
+};

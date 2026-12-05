@@ -2,17 +2,21 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise } from "../../engine/types.ts";
+import { sessionKey } from "../backup.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
+import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { useAuth } from "./useAuth.ts";
 import { activePlan, useSession } from "./useSession.ts";
+import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
-import { Week } from "./Week.tsx";
+import { useTrainerNotes } from "./useTrainerNotes.ts";
+import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
   const cues = import.meta.env.DEV ? devFixtureCues : undefined;
@@ -50,19 +54,27 @@ const useHeadingFocus = (screen: string) => {
 export const App = () => {
   const timers = useTimers();
   const base = useSession();
-  const { auth, setAuth, signOut, signingOut, signOutError, signingIn, defer, offerSignIn } = useAuth();
+  const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
+  const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
+  const notes = useTrainerNotes(auth);
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
-    // Every way of finishing stops the rest and starts the cooldown.
+    // Every way of finishing stops the rest, starts the cooldown and sends the session.
     finish: async () => {
       const saved = await base.finish();
       if (saved) {
         timers.act("rest", skip);
         timers.act("cooldown", start);
+        sync();
       }
       return saved;
+    },
+    importFile: async (file) => {
+      const result = await base.importFile(file);
+      if (result.ok) sync();
+      return result;
     },
   };
   const { phase } = session;
@@ -83,13 +95,14 @@ export const App = () => {
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
       ) : (
         <>
-          {phase.kind === "week" && <Week history={phase.history} session={session} />}
+          {phase.kind === "week" && <Week history={phase.history} session={session} notes={notes} />}
           {phase.kind === "active" && (
             <Active
               workout={phase.workout}
               history={phase.history}
               session={session}
               timers={timers}
+              notes={notes}
               onLog={(set) => {
                 void session.log(set).then((saved) => saved && timers.act("rest", start));
               }}
@@ -100,7 +113,7 @@ export const App = () => {
               {session.saveError}
             </p>
           )}
-          {phase.kind === "finished" && <Finished logged={phase.session} session={session} timers={timers} />}
+          {phase.kind === "finished" && <Finished logged={phase.session} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />}
           {phase.kind === "failed" && (
             <>
               <AppBar meta="could not open storage" session={session} />
@@ -138,17 +151,20 @@ const Active = ({
   history,
   session,
   timers,
+  notes,
   onLog,
 }: {
   workout: InProgress;
   history: readonly LoggedSession[];
   session: SessionApi;
   timers: TimersApi;
+  notes: readonly TrainerNote[];
   onLog: (set: LoggedSet) => void;
 }) => {
   const next = upNext(workout, history);
   const slot = next?.slot;
-  const { letter, mode } = workout.prescription;
+  const { letter, mode, date } = workout.prescription;
+  const forToday = notesFor(notes, letter, date);
   const blockSlots = slot ? workout.order.filter((o) => o.block === slot.block) : [];
   const blockIds = [...new Set(blockSlots.map((o) => o.exerciseId))];
   const pairTitle = blockIds.map((id) => cueFor(id, nameOf(id)).label).join(" + ");
@@ -191,6 +207,8 @@ const Active = ({
         <Ticker workout={workout} next={next ? { weight: next.weight, reps: next.reps } : null} />
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
+        {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
+        {forToday.length > 0 && <TrainerNotes notes={forToday} />}
       </main>
     </>
   );
@@ -448,7 +466,7 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   );
 };
 
-const Finished = ({ logged, session, timers }: { logged: LoggedSession; session: SessionApi; timers: TimersApi }) => {
+const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; synced: boolean; session: SessionApi; timers: TimersApi }) => {
   const sets = logged.exercises.reduce((n, e) => n + e.sets.length, 0);
   return (
     <>
@@ -457,8 +475,12 @@ const Finished = ({ logged, session, timers }: { logged: LoggedSession; session:
         <div className="pair">
           <h1>Session {logged.letter} saved</h1>
           <div className="sub">
-            {sets} sets · {logged.exercises.length} moves{logged.tags.includes("rough-night") ? " · rough night" : ""}
+            {sets} set{sets === 1 ? "" : "s"} · {logged.exercises.length} move{logged.exercises.length === 1 ? "" : "s"}
+            {logged.tags.includes("rough-night") ? " · rough night" : ""}
           </div>
+          <p className="sub" role="status">
+            {synced ? "Synced" : "Saved on this device"}
+          </p>
         </div>
         <section className="now done-card" aria-labelledby="saved-list">
           <h2 className="kicker" id="saved-list" style={{ margin: 0 }}>

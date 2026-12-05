@@ -2,10 +2,16 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { importBackup, logPrefilled, mockServer, mockupHistory, openWeek, openWorkout, sessionOn } from "./helpers.ts";
+import { finishEarly, importBackup, logPrefilled, mockServer, mockupHistory, openWeek, openWorkout, sessionOn, syncLine, trainerFeed, trainerNote } from "./helpers.ts";
 
 /** Where the raw axe results go. Outside the repo by default. */
 const OUT = process.env.AXE_OUT ?? join(process.env.HOME ?? ".", "code/bend-loops-notes/proof/axe");
+
+// Session A is next on Sunday 2026-01-04 with nothing logged, so both notes match.
+const NOTES = trainerFeed(
+  trainerNote("a", "2026-01-03", "Slow the squat down.\nThree seconds on the way down."),
+  trainerNote("week", "2026-01-02", "Two sessions this week is plenty.", { kind: "week", letter: null, weekStart: "2026-01-04" }),
+);
 
 const states: Record<string, (page: Page) => Promise<void>> = {
   fresh: async (page) => {
@@ -57,6 +63,31 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByLabel("Setup token").fill("synthetic-setup-token-0123");
     await page.getByRole("button", { name: "Set up passkey" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
+  },
+  "week-with-notes": async (page) => {
+    await mockServer(page, "signed-in", NOTES);
+    await openWeek(page, "2026-01-04");
+    await expect(page.locator(".notes li")).toHaveCount(2);
+  },
+  "workout-with-notes": async (page) => {
+    await mockServer(page, "signed-in", NOTES);
+    await openWeek(page, "2026-01-04");
+    await expect(page.locator(".notes li")).toHaveCount(2);
+    await openWorkout(page);
+    await expect(page.locator(".notes li")).toHaveCount(2);
+  },
+  "finished-synced": async (page) => {
+    await mockServer(page, "signed-in");
+    await page.goto("/");
+    await openWorkout(page);
+    await finishEarly(page);
+    await expect(syncLine(page)).toHaveText("Synced");
+  },
+  "finished-saved-on-device": async (page) => {
+    await page.goto("/");
+    await openWorkout(page);
+    await finishEarly(page);
+    await expect(syncLine(page)).toHaveText("Saved on this device");
   },
   finished: async (page) => {
     await page.goto("/");

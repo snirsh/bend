@@ -187,7 +187,7 @@ button:disabled {
   line-height: 1.05;
 }
 .pair .sub {
-  margin-top: 4px;
+  margin: 4px 0 0;
   font-size: 13px;
   color: var(--muted);
 }
@@ -536,6 +536,20 @@ button:disabled {
   font-size: 13px;
   color: var(--muted);
 }
+.notes {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.notes p {
+  margin: 0 0 2px;
+  font-size: 14px;
+  color: var(--fg);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 
 /* Set ticker */
 .strip {
@@ -861,4 +875,23 @@ button:disabled {
 }
 .save-error {
   margin: 8px 20px 0;
+}
+
+/* At 320 px the default gutters leave 254 px for six RIR segments. Narrower gutters keep each one a 44 px target through 359 px. */
+@media (max-width: 359px) {
+  .appbar {
+    padding-inline: 12px;
+  }
+  .main {
+    padding: 0 12px;
+  }
+  .save-error {
+    margin-inline: 12px;
+  }
+  .now {
+    padding-inline: 8px;
+  }
+  .rir-seg {
+    gap: 2px;
+  }
 }

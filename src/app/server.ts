@@ -3,7 +3,6 @@ import type { LoggedSession } from "../engine/types.ts";
 import { toBackup } from "./backup.ts";
 
 export type SignedIn = { readonly credentialId: string };
-export type SyncResult = { readonly inserted: number; readonly duplicates: number };
 
 /** Where this device stands with the server. "local" covers every server that is missing, unhealthy or unreachable. */
 export type Auth =
@@ -90,8 +89,37 @@ export const logout = async (limit?: AbortSignal): Promise<void> => {
   if (!isObject(reply) || reply.ok !== true) throw unreadable();
 };
 
-/** Sends sessions as a backup file; the server stores the ones it has not seen and skips the rest. */
-export const syncSessions = (sessions: readonly LoggedSession[]): Promise<SyncResult> => post<SyncResult>("/api/sessions", toBackup(sessions, new Date().toISOString()));
+// vercel.json stops the function at 10 s and the rest is for the network, so a hung request never holds anything waiting.
+const REQUEST_MS = 15_000;
+
+/**
+ * POSTs the sessions as a backup file and resolves with the HTTP status: the server stores the ones it has not seen and
+ * skips the rest. A network failure, or no answer within the time limit, rejects. `limit` replaces the default limit.
+ * A 200 counts only with the server's own reply: a page a proxy or static host answers with resolves with 0, so the
+ * sessions stay pending rather than being marked synced.
+ */
+export const sendSessions = async (sessions: readonly LoggedSession[], limit?: AbortSignal): Promise<number> => {
+  const response = await fetch("/api/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(toBackup(sessions, new Date().toISOString())),
+    credentials: "same-origin",
+    signal: limit ?? AbortSignal.timeout(REQUEST_MS),
+  });
+  if (response.status !== 200) return response.status;
+  const reply: unknown = await response.json().catch(() => undefined);
+  return isObject(reply) && typeof reply.inserted === "number" && typeof reply.duplicates === "number" ? 200 : 0;
+};
+
+/** The trainer feed's JSON body, or null for any other status, an unreadable body, a network failure or no answer in time. */
+export const fetchFeed = async (limit?: AbortSignal): Promise<unknown> => {
+  try {
+    const response = await fetch("/api/trainer/feed", { credentials: "same-origin", signal: limit ?? AbortSignal.timeout(REQUEST_MS) });
+    return response.status === 200 ? await response.json() : null;
+  } catch {
+    return null;
+  }
+};
 
 type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
 

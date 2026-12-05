@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession } from "../../src/engine/types.ts";
+import { sessionKey } from "../../src/app/backup.ts";
 import { openStore } from "../../src/app/storage.ts";
 import { logSet, startWorkout, toLoggedSession } from "../../src/app/workout.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
@@ -82,5 +83,43 @@ describe("storage", () => {
     await expect(store.finishSession(unstorable)).rejects.toThrow();
     expect(await store.loadHistory()).toEqual([]);
     expect(await store.loadInProgress()).toEqual(started);
+  });
+
+  test("a new store has no synced keys", async () => {
+    expect(await (await openStore(new IDBFactory())).loadSyncedKeys()).toEqual(new Set());
+  });
+
+  test("synced keys add up and stay after reopening", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    await store.markSynced([sessionKey(a0)]);
+    await store.markSynced([sessionKey(b2), sessionKey(c4)]);
+    expect(await (await openStore(idb)).loadSyncedKeys()).toEqual(new Set([a0, b2, c4].map(sessionKey)));
+  });
+
+  test("marking a key twice, or nothing at all, changes nothing", async () => {
+    const store = await openStore(new IDBFactory());
+    await store.markSynced([sessionKey(a0), sessionKey(a0)]);
+    await store.markSynced([sessionKey(a0)]);
+    await store.markSynced([]);
+    expect([...(await store.loadSyncedKeys())]).toEqual([sessionKey(a0)]);
+  });
+
+  test("two marks at once both land", async () => {
+    const store = await openStore(new IDBFactory());
+    await Promise.all([store.markSynced([sessionKey(a0)]), store.markSynced([sessionKey(b2)])]);
+    expect(await store.loadSyncedKeys()).toEqual(new Set([a0, b2].map(sessionKey)));
+  });
+
+  test("marking sessions synced leaves the history and the workout in progress as they were", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    await store.addSessions([a0, b2]);
+    const started = workout();
+    await store.saveInProgress(started);
+    await store.markSynced([sessionKey(a0), sessionKey(b2)]);
+    const reopened = await openStore(idb);
+    expect(await reopened.loadHistory()).toEqual([a0, b2]);
+    expect(await reopened.loadInProgress()).toEqual(started);
   });
 });

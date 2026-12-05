@@ -70,7 +70,7 @@ test("signed in: This Week with Sign out in the menu, and signing out shows Sign
   await page.goto("/");
   await expect(thisWeek(page)).toBeVisible();
   await page.getByRole("button", { name: "Menu" }).click();
-  await expect(page.getByText("Everything stays on this device.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Sessions are saved on this device and sent to your server.", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(signInHeading(page)).toBeVisible();
   expect(sent.filter((r) => r.path === "/api/auth/logout").map((r) => r.body)).toEqual(["{}"]);

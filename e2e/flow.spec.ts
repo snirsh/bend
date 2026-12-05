@@ -56,6 +56,43 @@ test("prefills from last time, steps by the equipment increment, and advances in
   await expect(weightInput(page)).toHaveValue("82.5");
 });
 
+test("RIR runs from 0 to 5+, 5+ logs 5, and the six choices fit the phone width", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await expect(page.getByRole("radio")).toHaveText(["0", "1", "2", "3", "4", "5+"]);
+  await page.getByRole("radio", { name: "5 or more" }).click();
+  await logSetButton(page).click();
+  await expect.poll(async () => (await savedWorkout(page))?.logged).toEqual([{ weight: 80, reps: 8, rir: 5 }]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+for (const width of [320, 359]) {
+  test(`on a ${width} px screen every RIR segment keeps a 44 px target and nothing overflows`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await page.goto("/");
+    await openWorkout(page);
+    const boxes = await page.getByRole("radio").evaluateAll((items) => items.map((item) => item.getBoundingClientRect()).map(({ width, height }) => ({ width, height })));
+    expect(boxes).toHaveLength(6);
+    for (const box of boxes) {
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
+
+test("an imported RIR above 5 prefills 5+", async ({ page }) => {
+  const history = mockupHistory();
+  const [squat] = history.sessions[0]!.exercises;
+  squat!.sets = squat!.sets.map((set) => ({ ...set, rir: 8 }));
+  await page.goto("/");
+  await importBackup(page, history);
+  await openWorkout(page);
+  await expect(page.getByText("last 8", { exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "5 or more" })).toBeChecked();
+});
+
 test("a reload mid-workout resumes at the same set with rough night kept", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());

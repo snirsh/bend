@@ -3,11 +3,12 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { useId, useRef, useState } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
 import type { LoggedSet, Mode } from "../../engine/types.ts";
-import type { UpNext } from "../workout.ts";
+import { MAX_LOGGED_RIR, type UpNext } from "../workout.ts";
 import { activePlan } from "./useSession.ts";
 
-/** RIR choices. "4+" logs 4: progression only asks whether RIR is at most 2. */
-const RIR = ["0", "1", "2", "3", "4"] as const;
+/** RIR choices 0 up to the top one, which reads "5+" and logs 5. */
+const RIR = Array.from({ length: MAX_LOGGED_RIR + 1 }, (_, i) => String(i));
+const TOP = String(MAX_LOGGED_RIR);
 
 const formatKg = (kg: number) => String(Math.round(kg * 100) / 100);
 
@@ -25,7 +26,7 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
   const [weight, setWeight] = useState<number | null>(next.weight);
   const typed = useRef<number | null>(null);
   const [reps, setReps] = useState<number | null>(next.reps);
-  const [rir, setRir] = useState<string | null>(next.last ? String(Math.min(next.last.rir, 4)) : null);
+  const [rir, setRir] = useState<string | null>(next.last ? String(Math.min(next.last.rir, MAX_LOGGED_RIR)) : null);
   const ids = { weight: useId(), reps: useId(), rir: useId(), hint: useId() };
   const exercise = activePlan.catalog.find((e) => e.id === next.exercise.exerciseId);
   const increment = exercise ? INCREMENTS_KG[exercise.equipment] : 2.5;
@@ -125,8 +126,8 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
         </div>
         <SegmentedControl className="rir-seg" value={rir} onValueChange={setRir} aria-labelledby={ids.rir}>
           {RIR.map((v) => (
-            <SegmentedControlItem key={v} value={v} aria-label={v === "4" ? "4 or more" : v}>
-              {v === "4" ? "4+" : v}
+            <SegmentedControlItem key={v} value={v} aria-label={v === TOP ? `${v} or more` : v}>
+              {v === TOP ? `${v}+` : v}
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
