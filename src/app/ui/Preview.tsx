@@ -35,7 +35,12 @@ export const Preview = ({ history, session, notes, letter, onBack, onStart }: Pr
       <main className="main">
         <div className="pair">
           <h1>Session {letter}</h1>
-          {preview.kind === "ready" && preview.exercises.length > 0 && <div className="sub">{summary(preview.exercises)}</div>}
+          {preview.kind === "ready" && preview.exercises.length > 0 && (
+            <div className="sub">
+              {summary(preview.exercises)}
+              {mode}
+            </div>
+          )}
         </div>
         {preview.kind === "refused" ? (
           <p className="notice" data-tone="error" role="alert">

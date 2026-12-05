@@ -57,6 +57,7 @@ test("a gap of 7 days previews the deload: one set fewer and 10% lighter, as the
   await openWeek(page, "2026-01-14", [sessionOn("2026-01-05", "A")]);
   await openPreview(page, "Session B, Next");
   await expect(page.getByText("session B preview · deload", { exact: true })).toBeVisible();
+  await expect(page.getByText("6 sets · 3 moves · deload", { exact: true })).toBeVisible();
   await expect(exercises(page).locator(".last [aria-hidden]")).toHaveText(["2 × 5–10", "2 × 8–10", "2 × 8–10"]);
   await expect(exercises(page).locator(".target").first()).toHaveText("70 kg");
   await startHere(page).click();

@@ -1,4 +1,4 @@
-import { useEffect, useId, useReducer, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef } from "react";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { todaysStart } from "../preview.ts";
@@ -89,11 +89,11 @@ export const useRefreshOnShow = () => {
 };
 
 /**
- * On mount, focuses the control this screen was left from and scrolls it into view, so the way back lands where the user
- * was. Nothing happens when `find` returns none.
+ * On mount, before the first paint, focuses the control this screen was left from and scrolls it into view, so the way
+ * back lands where the user was. Nothing happens when `find` returns none.
  */
 export const useReturnFocus = (find: () => HTMLElement | null | undefined) => {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = find();
     if (!el) return;
     el.focus({ preventScroll: true });
@@ -159,7 +159,7 @@ export const Week = ({ history, session, notes, focus, onPreview, onProgress }: 
                       <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </span>
-                  {/* The letter and the status are two words to anything that reads the text, such as voice control matching the label. */}{" "}
+                  {/* A space, so the letter and the status read as two words, as in the label. */}{" "}
                   <span className="slot-status">
                     {slot.status === "done" && (
                       <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">

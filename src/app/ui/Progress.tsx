@@ -235,7 +235,7 @@ const Sessions = ({ history, focus, onOpen }: { history: readonly LoggedSession[
                   aria-label={`${dayIn(row.date, now)}, Session ${row.letter}, ${plural(row.sets, "set")}`}
                   onClick={() => onOpen(row.key)}
                 >
-                  {/* Spaces between the parts, so they read as separate words, as in the label. */}
+                  {/* Spaces, so the parts read as separate words, as in the label. */}
                   <span className="history-date">{dayIn(row.date, now)}</span> <span>Session {row.letter}</span> <span className="last">{plural(row.sets, "set")}</span>
                   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
                     <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
