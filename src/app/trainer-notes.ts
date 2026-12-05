@@ -57,7 +57,7 @@ export const parseFeedNotes = (body: unknown): readonly TrainerNote[] => {
 export const notesFor = (notes: readonly TrainerNote[], letter: SessionLetter, today: CalendarDate, limit = 2): readonly TrainerNote[] => {
   const sunday = weekStart(today);
   return notes
-    .filter((note) => note.letter === letter || (note.kind === "week" && note.weekStart === sunday))
+    .filter((note) => (note.kind === "week" ? note.weekStart === sunday : note.letter === letter))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, limit);
 };

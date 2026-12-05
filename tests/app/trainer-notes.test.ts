@@ -107,6 +107,15 @@ describe("notesFor", () => {
     expect(ids(notesFor(notes, "A", calendarDate("2026-01-11")))).toEqual(["next-week"]);
   });
 
+  test("a week note with a letter still matches only its week", () => {
+    const notes = [
+      note("old-week-A", "2026-01-01T09:00:00.000Z", { kind: "week", letter: "A", weekStart: calendarDate("2025-12-28") }),
+      note("this-week-B", "2026-01-03T09:00:00.000Z", { kind: "week", letter: "B", weekStart: calendarDate("2026-01-04") }),
+    ];
+    expect(ids(notesFor(notes, "A", wednesday))).toEqual(["this-week-B"]);
+    expect(ids(notesFor(notes, "A", calendarDate("2025-12-28")))).toEqual(["old-week-A"]);
+  });
+
   test("a review note tied to a session but no letter never matches", () => {
     expect(notesFor([note("review", "2026-01-06T09:00:00.000Z", { kind: "review", letter: null })], "A", wednesday)).toEqual([]);
   });

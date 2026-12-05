@@ -40,10 +40,10 @@ export const useSync = (store: Store | null, auth: Auth, onSignedOut: () => void
 
   useEffect(() => {
     const wake = () => document.visibilityState === "visible" && sync();
-    window.addEventListener("online", wake);
+    window.addEventListener("online", sync);
     document.addEventListener("visibilitychange", wake);
     return () => {
-      window.removeEventListener("online", wake);
+      window.removeEventListener("online", sync);
       document.removeEventListener("visibilitychange", wake);
     };
   }, [sync]);

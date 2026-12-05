@@ -7,6 +7,9 @@ const SUNDAY = "2026-01-04";
 const notesCard = (page: Page) => page.getByRole("region", { name: "Trainer notes" });
 const EMPTY = "No notes yet. Notes from your trainer will show here.";
 
+// The fixtures stamp createdAt at UTC noon. noteDay is local, so pin UTC for the "Jan 3" / "Jan 2" assertions.
+test.use({ timezoneId: "UTC" });
+
 test("the notes for the next session and this week show on This Week and at the end of the workout, newest first", async ({ page }) => {
   await mockServer(
     page,
