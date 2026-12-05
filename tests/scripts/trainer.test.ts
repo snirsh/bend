@@ -250,11 +250,7 @@ describe("--dry-run", () => {
     ],
     [["activate-plan", "--proposal", id], undefined, { activate: id }],
     [["note", "--session", id], { body: "Good" }, { table: "session_notes", row: { author: "trainer", kind: "review", session_id: id, body: "Good" } }],
-    [
-      ["note", "--week", "2026-12-06", "--letter", "B"],
-      { body: "Good" },
-      { table: "session_notes", row: { author: "trainer", kind: "week", letter: "B", week_start: "2026-12-06", body: "Good" } },
-    ],
+    [["note", "--week", "2026-12-06"], { body: "Good" }, { table: "session_notes", row: { author: "trainer", kind: "week", week_start: "2026-12-06", body: "Good" } }],
     [
       ["ask"],
       { kind: "plan-approval", proposal: id, body: "Adopt?" },
@@ -309,6 +305,7 @@ describe("bad input exits 2 before any connection", () => {
     ["a --letter that is not A, B or C", ["note", "--letter", "D"], { body: "x" }, /^--letter: /],
     ["a --week that is not a Sunday", ["note", "--week", "2026-12-07"], { body: "x" }, /^--week: must be a Sunday, got 2026-12-07/],
     ["a --week that is not a date", ["note", "--week", "next"], { body: "x" }, /^--week: /],
+    ["a week note with a letter", ["note", "--week", "2026-12-06", "--letter", "B"], { body: "x" }, /^--letter: cannot go with --week unless --session is given/],
     ["a question naming a proposal", ["ask"], { body: "x", proposal: "00000000-0000-4000-8000-000000000001" }, /^proposal: unknown key/],
     [
       "a plan-approval question with options",

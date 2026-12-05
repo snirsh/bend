@@ -163,6 +163,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     writes: true,
     action: ({ session, letter, week }, input) => {
       if (session === undefined && letter === undefined && week === undefined) bad("", "a note needs --session, --letter or --week");
+      // The app shows a note with a letter before every workout of that letter, so a week note must not carry one.
+      if (session === undefined && week !== undefined && letter !== undefined) bad("--letter", "cannot go with --week unless --session is given");
       const row: Row = {
         author: "trainer",
         kind: session !== undefined ? "review" : week !== undefined ? "week" : "pre",
