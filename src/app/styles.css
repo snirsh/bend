@@ -790,7 +790,8 @@ button:disabled {
 /* The section label and the way to Progress share one row. The button sits out of the flow, so its 44 px hit area adds no height. */
 .section-head {
   position: relative;
-  margin: 6px 0;
+  /* The Progress button's 44 px target, centred on the 14 px heading, ends here, above the slots it would cover. */
+  margin: 6px 0 15px;
 }
 .section-head h2 {
   margin: 0;

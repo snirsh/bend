@@ -317,3 +317,16 @@ test("right after Start this workout, a tap the browser counts as new focuses th
   await page.mouse.click(field.x + field.width / 2, field.y + field.height - 2);
   await expect(page.getByLabel("Weight", { exact: true })).toBeFocused();
 });
+
+test("at every width, a tap on the top edge of each slot opens its preview, not Progress above it", async ({ page }) => {
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    for (const name of SLOTS) {
+      const box = (await slot(page, name).boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + 2);
+      await expect(page.getByRole("heading", { level: 1, name: name.slice(0, "Session A".length) })).toBeVisible();
+      await back(page).click();
+    }
+  }
+});
