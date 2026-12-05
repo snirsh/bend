@@ -2,7 +2,24 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finishEarly, importBackup, logPrefilled, mockServer, mockupHistory, openWeek, openWorkout, sessionOn, syncLine, trainerFeed, trainerNote } from "./helpers.ts";
+import {
+  CHECKINS,
+  finishEarly,
+  importBackup,
+  logPrefilled,
+  mockServer,
+  mockupHistory,
+  openProgress,
+  openWeek,
+  openWorkout,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
+  progressBody,
+  sessionOn,
+  syncLine,
+  trainerFeed,
+  trainerNote,
+} from "./helpers.ts";
 
 /** Where the raw axe results go. Outside the repo by default. */
 const OUT = process.env.AXE_OUT ?? join(process.env.HOME ?? ".", "code/bend-loops-notes/proof/axe");
@@ -87,6 +104,16 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator(".notes li")).toHaveCount(2);
     await openWorkout(page);
     await expect(page.locator(".notes li")).toHaveCount(2);
+  },
+  "progress-empty": async (page) => {
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+  },
+  "progress-full": async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByRole("region", { name: "Sleep" })).toBeVisible();
   },
   "finished-synced": async (page) => {
     await mockServer(page, "signed-in");
