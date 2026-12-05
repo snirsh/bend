@@ -51,12 +51,13 @@ const QUESTION = `json_build_object('id', q.id, 'kind', case when q.proposal_id 
     from trainer_answers a where a.question_id = q.id
   ), '[]'))`;
 
-/** Every open question, plus those asked at or after `since` (an ISO timestamp, or null for none), oldest first. */
+/** Every open question, plus those asked or answered at or after `since` (an ISO timestamp, or null for none), oldest first. */
 const questions = (since: string | null): Query => ({
   text: `
     select coalesce(json_agg(${QUESTION} order by q.created_at, q.id), '[]') as value
     from trainer_questions q
-    where not exists (select 1 from trainer_answers a where a.question_id = q.id) or q.created_at >= $1::timestamptz`,
+    where not exists (select 1 from trainer_answers a where a.question_id = q.id) or q.created_at >= $1::timestamptz
+      or exists (select 1 from trainer_answers a where a.question_id = q.id and a.created_at >= $1::timestamptz)`,
   params: [since],
 });
 
@@ -102,6 +103,14 @@ const FACTS: Query = {
     from (select distinct on (key) * from profile_facts order by key, created_at desc, id desc) f`,
 };
 
+const CHECKINS: Query = {
+  text: `
+    select coalesce(json_agg(json_build_object('date', c.date, 'sleepHours', round(c.sleep_hours, 2)::float8,
+      'bodyweightKg', case when c.bodyweight_kg >= 1 and c.bodyweight_kg < 1000 then c.bodyweight_kg::float8 end)
+      order by c.date desc, c.created_at desc, c.id desc), '[]') as value
+    from (select * from checkins order by date desc, created_at desc, id desc limit 30) c`,
+};
+
 /** Runs the named queries in one snapshot and returns each one's `value` under its name. */
 export const snapshot = async <K extends string>(db: Db, queries: Readonly<Record<K, Query>>): Promise<Record<K, unknown>> => {
   const names = Object.keys(queries) as K[];
@@ -109,7 +118,6 @@ export const snapshot = async <K extends string>(db: Db, queries: Readonly<Recor
   return Object.fromEntries(names.map((name, i) => [name, results[i]![0]!.value])) as Record<K, unknown>;
 };
 
-/** What the trainer reads before it writes: sessions, notes and questions since `since`, and the current state. */
 export const trainerContext = (db: Db, since: Date) => {
   const at = since.toISOString();
   return snapshot(db, {
@@ -119,6 +127,7 @@ export const trainerContext = (db: Db, since: Date) => {
     questions: questions(at),
     facts: FACTS,
     notes: notesSince(at),
+    checkins: CHECKINS,
   });
 };
 

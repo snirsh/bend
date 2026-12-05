@@ -69,6 +69,8 @@ test("no source file in api/, server/, scripts/ or src/ updates, deletes or alte
       "server/trainer.ts",
       "server/progress.ts",
       "scripts/trainer.ts",
+      "scripts/routine.ts",
+      "scripts/routine-core.ts",
       "src/plan/revision.ts",
     ]),
   );
