@@ -33,6 +33,9 @@ export type UpNext = {
 
 const ROUGH_NIGHT: SessionTag = "rough-night";
 
+/** The highest RIR the app logs, shown as "5+": progression only asks whether RIR is at most 2. Imports keep the engine's 0-10. */
+export const MAX_LOGGED_RIR = 5;
+
 export const startWorkout = (prescription: Prescription, plan: Plan): InProgress => {
   const blocks = plan.days[prescription.letter].blocks
     .map((b) =>
@@ -47,9 +50,9 @@ export const startWorkout = (prescription: Prescription, plan: Plan): InProgress
   return { version: 1, prescription, order, logged: [], tags: [] };
 };
 
-/** Logs the set for the next slot. Throws a RangeError for a set the engine would reject. */
+/** Logs the set for the next slot. Throws a RangeError for a set the engine would reject, or an RIR above `MAX_LOGGED_RIR`. */
 export const logSet = (s: InProgress, set: LoggedSet): InProgress => {
-  const problem = setProblem(set);
+  const problem = setProblem(set) ?? (set.rir > MAX_LOGGED_RIR ? `RIR must be at most ${MAX_LOGGED_RIR}, got ${set.rir}` : null);
   if (problem) throw new RangeError(problem);
   return s.logged.length < s.order.length ? { ...s, logged: [...s.logged, set] } : s;
 };

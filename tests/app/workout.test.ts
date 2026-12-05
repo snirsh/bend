@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession, LoggedSet } from "../../src/engine/types.ts";
-import { type InProgress, logSet, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
+import { type InProgress, logSet, MAX_LOGGED_RIR, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 
@@ -59,6 +59,15 @@ describe("logging", () => {
     ["RIR above 10", set(60, 8, 11)],
   ])("a set the engine would reject (%s) is refused", (_label, bad) => {
     expect(() => logSet(start([], 0), bad)).toThrow(RangeError);
+  });
+
+  test("the app logs RIR 0 to 5", () => {
+    expect(MAX_LOGGED_RIR).toBe(5);
+    for (const rir of [0, 1, 2, 3, 4, 5]) expect(logSet(start([], 0), set(60, 8, rir)).logged).toEqual([set(60, 8, rir)]);
+  });
+
+  test.each([6, -1, 1.5, Number.NaN])("RIR %p is refused", (rir) => {
+    expect(() => logSet(start([], 0), set(60, 8, rir))).toThrow(RangeError);
   });
 });
 
@@ -153,6 +162,20 @@ describe("finishing", () => {
       exerciseId: ids.bench,
       weight: 60,
     });
+  });
+
+  test("a finished session tagged rough night does not move progression on", () => {
+    const before = [session(day(0), "A", [ex(ids.bench, same(3, 60, 8, 2))]), session(day(2), "B"), session(day(4), "C")];
+    // Every bench set at the top of its range with RIR 2 would add an increment.
+    const topSets = logAll(start(before, 6), set(60, 10, 2), set(50, 10, 2), set(60, 10, 2), set(50, 10, 2), set(60, 10, 2), set(50, 10, 2));
+    const benchAfter = (s: InProgress) => {
+      const logged = toLoggedSession(s);
+      if (!logged) throw new Error("expected a session");
+      const history = [...before, logged, session(day(8), "B"), session(day(10), "C")];
+      return nextSession(history, fixturePlan, day(12)).exercises.find((e) => e.exerciseId === ids.bench);
+    };
+    expect(benchAfter(topSets)).toMatchObject({ weight: 62.5, targetReps: 8 });
+    expect(benchAfter(setRoughNight(topSets, true))).toMatchObject({ weight: 60, targetReps: 9 });
   });
 
   test("the rough-night switch tags the session once and can be turned off", () => {
