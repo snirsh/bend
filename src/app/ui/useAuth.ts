@@ -87,8 +87,14 @@ export const useAuth = () => {
     return true;
   }, []);
 
-  /** The server answered a request with 401. The App shows Sign in only on This Week, so a workout on screen stays. */
-  const expire = useCallback(() => setAuth((now) => (now.kind === "signed-in" ? { kind: "signed-out", registered: true } : now)), []);
+  /**
+   * The server answered a request with 401. The App shows Sign in only on This Week, so a workout on screen stays and Sign
+   * in waits for the way home. With This Week already on screen, Sign in waits in the menu instead of replacing it.
+   */
+  const expire = useCallback((weekOnScreen: boolean) => {
+    if (weekOnScreen) setDeferred(true);
+    setAuth((now) => (now.kind === "signed-in" ? { kind: "signed-out", registered: true } : now));
+  }, []);
 
   const defer = useCallback(() => setDeferred(true), []);
   const offerSignIn = useCallback(() => setDeferred(false), []);

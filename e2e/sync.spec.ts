@@ -183,3 +183,55 @@ test("opened with the server out of reach, the app signs in and syncs once the d
   await page.getByRole("button", { name: "Menu" }).click();
   await expect(page.getByRole("dialog").getByRole("button", { name: "Sign out" })).toBeVisible();
 });
+
+test("a 401 while This Week is on screen keeps it there, and Sign in waits in the menu", async ({ page }) => {
+  await mockServer(page, "unprovisioned");
+  await page.goto("/");
+  await importBackup(page, mockupHistory(WEDNESDAY));
+  await page.unroute("**/api/**");
+
+  await mockServer(page, "signed-in");
+  const bodies = await recordSyncs(page, (route) => route.fulfill({ status: 401, json: { error: "not signed in" } }));
+  await page.reload();
+  await expect.poll(() => bodies.length).toBe(1);
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toBeVisible();
+  await expect(signInHeading(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign in" }).click();
+  await expect(signInHeading(page)).toBeVisible();
+});
+
+test("a session finished while a sync is in flight is sent once that sync ends", async ({ page }) => {
+  await mockServer(page, "unprovisioned");
+  await page.goto("/");
+  await importBackup(page, mockupHistory(WEDNESDAY));
+  await page.unroute("**/api/**");
+
+  await mockServer(page, "signed-in");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bodies = await recordSyncs(page, async (route, nth) => {
+    if (nth === 1) await held;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect.poll(() => bodies.length).toBe(1);
+  await openWorkout(page);
+  await finishEarly(page);
+  await expect(syncLine(page)).toHaveText("Saved on this device");
+  expect(bodies).toHaveLength(1);
+
+  release();
+  await expect(syncLine(page)).toHaveText("Synced");
+  const [imported, finished] = await savedHistory(page);
+  expect(sessionsIn(bodies)).toEqual([[imported], [finished]]);
+});
+
+test("signed in, an import is sent without waiting for another trigger", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  const bodies = await recordSyncs(page);
+  await openSignedIn(page);
+  await importBackup(page, mockupHistory(WEDNESDAY));
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(sessionsIn(bodies)).toEqual([await savedHistory(page)]);
+});

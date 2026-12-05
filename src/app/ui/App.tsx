@@ -55,7 +55,7 @@ export const App = () => {
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
-  const { synced, sync } = useSync(base.store, auth, expire);
+  const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
   const notes = useTrainerNotes(auth);
   const session: SessionApi = {
     ...base,
@@ -70,6 +70,11 @@ export const App = () => {
         sync();
       }
       return saved;
+    },
+    importFile: async (file) => {
+      const result = await base.importFile(file);
+      if (result.ok) sync();
+      return result;
     },
   };
   const { phase } = session;

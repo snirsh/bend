@@ -20,7 +20,8 @@ export const useSync = (store: Store | null, auth: Auth, onSignedOut: () => void
   const again = useRef(false);
 
   // Keys only ever join the set, so a load that lands after a run cannot take one away.
-  const learn = useCallback((keys: ReadonlySet<string>) => setSynced((known) => new Set([...known, ...keys])), []);
+  // The same set when nothing is new, so a run with nothing to send renders nothing.
+  const learn = useCallback((keys: ReadonlySet<string>) => setSynced((known) => ([...keys].every((key) => known.has(key)) ? known : new Set([...known, ...keys]))), []);
 
   const sync = useCallback(() => {
     if (running.current) {
