@@ -183,7 +183,7 @@ describe("writes as bend_trainer", () => {
   });
 });
 
-const NO_PROPOSAL = "no such proposal, or the database lacks the gate of db/migrations/0002_trainer_gate.sql";
+const NO_PROPOSAL = "no such proposal, or the gate of db/migrations/0002_trainer_gate.sql is missing or disabled";
 
 describe("activate-plan", () => {
   test("is refused inside the 14-day window, then allowed once Snir accepts, and copies the proposal", async () => {
@@ -228,6 +228,20 @@ describe("activate-plan", () => {
     ],
   ])("of %s is no such proposal", async (_, id) => {
     expect(await run(["activate-plan", "--proposal", await id()], io(), asTrainer(pg))).toEqual({ code: 1, output: { error: NO_PROPOSAL } });
+  });
+
+  test("with the gate disabled by the owner it activates nothing", async () => {
+    const fresh = await migratedPglite();
+    const deps = asTrainer(fresh);
+    const { id } = (await run(["propose-plan"], io(proposal()), deps)).output as { id: string };
+    const question = (await run(["ask"], io({ kind: "plan-approval", proposal: id, body: "Adopt it?" }), deps)).output as { id: string };
+    await pgliteDb(fresh, "bend_app").query("insert into trainer_answers (question_id, body) values ($1, 'accept')", [question.id]);
+    await fresh.exec("alter table plan_revisions disable trigger plan_revisions_trainer_gate");
+    const result = await run(["activate-plan", "--proposal", id], io(), deps);
+    const active = (await fresh.query("select count(*)::int as n from plan_revisions where status = 'active'")).rows;
+    await fresh.close();
+    expect(result).toEqual({ code: 1, output: { error: NO_PROPOSAL } });
+    expect(active).toEqual([{ n: 0 }]);
   });
 
   // Without 0002 the trainer's grants would let the copy in unchecked, so the CLI must not report an activation there.

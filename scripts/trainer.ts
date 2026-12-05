@@ -71,12 +71,15 @@ const insert = (table: Table, row: Row): Action => {
 const COPIED = "effective_week, week_starts_on, training_days, slots_per_week";
 /**
  * One statement, so the active row is an exact copy of the proposal the database checks it against. It inserts nothing
- * where migration 0002 is missing, as there the gate would not run.
+ * where migration 0002 is missing or its gate is disabled, as there the gate would not run.
  */
 const ACTIVATE = `
   insert into plan_revisions (author, status, reason, plan, based_on, ${COPIED})
   select 'trainer', 'active', reason, plan, id, ${COPIED} from plan_revisions where id = $1 and status = 'proposed'
-    and exists (select 1 from pg_trigger where tgname = 'plan_revisions_trainer_gate' and tgrelid = 'public.plan_revisions'::regclass)
+    and exists (
+      select 1 from pg_trigger
+      where tgname = 'plan_revisions_trainer_gate' and tgrelid = 'public.plan_revisions'::regclass and tgenabled <> 'D'
+    )
   ${RETURNING}`;
 
 /**
@@ -163,7 +166,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
           table: "plan_revisions",
           statement: { text: ACTIVATE, params: [id] },
           dryRun: { dryRun: true, activate: id },
-          missing: "no such proposal, or the database lacks the gate of db/migrations/0002_trainer_gate.sql",
+          missing: "no such proposal, or the gate of db/migrations/0002_trainer_gate.sql is missing or disabled",
         },
       };
     },
