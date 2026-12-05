@@ -176,23 +176,21 @@ export const nextLetter = (ctx: Context): SessionLetter => {
 const isNudge = (n: Note): boolean => n.body === nudgeText(n.letter) || n.body === nudgeText(null);
 
 /**
- * Pairs trainer reviews with their notes for the next workout. In date order, each trainer pre note that is not a nudge
- * belongs to the latest review still without one. `waiting` holds the reviews left without one, oldest first.
+ * The trainer reviews still without their note for the next workout, oldest first. In date order, each trainer pre note
+ * that is not a nudge belongs to the latest review still without one. Only reviews of app sessions in view take part:
+ * the routine never writes a next note for any other, so one could never stop waiting.
  */
-const followUps = (notes: readonly Note[]): { readonly done: ReadonlySet<string>; readonly waiting: readonly string[] } => {
+const waitingReviews = ({ notes, sessions }: Context): readonly string[] => {
+  const advanceable = new Set(sessions.filter((s) => s.source !== "import_xlsx").map((s) => s.id));
   const waiting: string[] = [];
-  const done = new Set<string>();
   // A review and its follow-up can share a millisecond, so a tie puts the review first.
   const order = (n: Note) => `${n.createdAt}${n.kind === "review" ? 0 : 1}`;
   for (const n of [...notes].sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0))) {
     if (n.author !== "trainer") continue;
-    if (n.kind === "review") waiting.push(n.id);
-    else if (n.kind === "pre" && !isNudge(n)) {
-      const review = waiting.pop();
-      if (review !== undefined) done.add(review);
-    }
+    if (n.kind === "review" && n.sessionId !== null && advanceable.has(n.sessionId)) waiting.push(n.id);
+    else if (n.kind === "pre" && !isNudge(n)) waiting.pop();
   }
-  return { done, waiting };
+  return waiting;
 };
 
 const reviewOf = (notes: readonly Note[], session: Session): Note | undefined =>
@@ -202,16 +200,17 @@ const reviewOf = (notes: readonly Note[], session: Session): Note | undefined =>
  * What a session still needs from the trainer. A next note goes to the latest review still without one, so while a
  * later review also waits, this one waits too: only the latest is offered, and each note lands on its own review.
  */
-export const sessionNeeds = ({ notes }: Context, session: Session): SessionNeed[] => {
-  const review = reviewOf(notes, session);
+export const sessionNeeds = (ctx: Context, session: Session): SessionNeed[] => {
+  const review = reviewOf(ctx.notes, session);
   if (!review) return ["review", "next"];
-  return followUps(notes).waiting.at(-1) === review.id ? ["next"] : [];
+  return waitingReviews(ctx).at(-1) === review.id ? ["next"] : [];
 };
 
 /** The session whose review gets its next note before this one's, or null when this one is not waiting behind another. */
-export const waitsBehind = ({ notes }: Context, session: Session): string | null => {
+export const waitsBehind = (ctx: Context, session: Session): string | null => {
+  const { notes } = ctx;
   const review = reviewOf(notes, session);
-  const { waiting } = followUps(notes);
+  const waiting = waitingReviews(ctx);
   if (!review || !waiting.includes(review.id) || waiting.at(-1) === review.id) return null;
   return notes.find((n) => n.id === waiting.at(-1))?.sessionId ?? null;
 };

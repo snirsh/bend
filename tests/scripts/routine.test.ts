@@ -221,6 +221,21 @@ describe("session", () => {
     expect(due.orders.filter((o) => o.duty === "session")).toEqual([]);
   });
 
+  test("a trainer review of a spreadsheet session does not hold back an app session's next note", async () => {
+    const { pg, sessions } = await seeded();
+    const [sheet] = (
+      await pg.query<{ id: string }>(
+        "insert into sessions (source_ref, date, label, source) values ('synthetic-sheet', '2026-12-02', 'Sheet', 'import_xlsx') returning id::text as id",
+      )
+    ).rows;
+    await run(["session", "--session", sessions.tuesday], io(words), recording(pg, FRIDAY, 2).deps);
+    const sheetReview = await runTrainer(["note", "--session", sheet!.id], io({ body: "Synthetic sheet review." }), recording(pg, FRIDAY).deps);
+    const next = await run(["session", "--session", sessions.tuesday], io({ next: words.next }), recording(pg, FRIDAY).deps);
+    await pg.close();
+    expect(sheetReview.code).toBe(0);
+    expect(next).toEqual({ code: 0, output: { written: [ROW], skipped: ["review"] } });
+  });
+
   test("takes a session id in capitals", async () => {
     const { pg, sessions } = await seeded();
     const result = await run(["session", "--session", sessions.tuesday.toUpperCase()], io(words), recording(pg, FRIDAY).deps);

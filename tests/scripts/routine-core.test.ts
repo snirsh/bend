@@ -276,6 +276,17 @@ describe("reviewsDue", () => {
     expect(due([...afterSecond, note("pre", "2026-12-04T08:05:00.000Z", { letter: "C" })])).toEqual([]);
   });
 
+  test("a review of a spreadsheet session, which the routine never follows up, does not hold back an app session's next note", () => {
+    const app = session("2026-12-02");
+    const sheet = session("2026-12-03", { source: "import_xlsx", label: "Sheet", letter: null });
+    const notes = [note("review", "2026-12-02T18:00:00.000Z", { sessionId: app.id }), note("review", "2026-12-03T18:00:00.000Z", { sessionId: sheet.id })];
+    const ctx = context({ sessions: [app, sheet], notes });
+    expect(reviewsDue(ctx, today).map((o) => [o.session.id, o.needs])).toEqual([[app.id, ["next"]]]);
+    expect(waitsBehind(ctx, app)).toBeNull();
+    const followed = context({ sessions: [app, sheet], notes: [...notes, note("pre", "2026-12-04T08:00:00.000Z", { letter: "B" })] });
+    expect(reviewsDue(followed, today)).toEqual([]);
+  });
+
   test("a review that waits for its next note stays due after the review window", () => {
     const old = session("2026-11-20");
     expect(reviewsDue(context({ sessions: [old], notes: [note("review", "2026-11-20T18:00:00.000Z", { sessionId: old.id })] }), today)).toMatchObject([
