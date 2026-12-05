@@ -568,6 +568,24 @@ describe("context", () => {
     expect(checkins.at(-1)).toEqual({ date: "2026-10-05", sleepHours: 6.5, bodyweightKg: 70.4 });
   });
 
+  test("rounds sleep to hundredths and sends a bodyweight outside 1 to 1000 kg as null, so an extreme row cannot fail the read", async () => {
+    const fresh = await migratedPglite();
+    await fresh.exec(`
+      insert into checkins (date, sleep_hours, bodyweight_kg) values
+        ('2026-11-05', 7.256, 1e400), ('2026-11-04', null, 0.5), ('2026-11-03', null, 1000), ('2026-11-02', 6, 999.9), ('2026-11-01', null, 1);
+    `);
+    const result = await run(["context"], io(), asTrainer(fresh));
+    await fresh.close();
+    expect(result.code).toBe(0);
+    expect((result.output as { checkins: unknown[] }).checkins).toEqual([
+      { date: "2026-11-05", sleepHours: 7.26, bodyweightKg: null },
+      { date: "2026-11-04", sleepHours: null, bodyweightKg: null },
+      { date: "2026-11-03", sleepHours: null, bodyweightKg: null },
+      { date: "2026-11-02", sleepHours: 6, bodyweightKg: 999.9 },
+      { date: "2026-11-01", sleepHours: null, bodyweightKg: 1 },
+    ]);
+  });
+
   test("covers the last 4 weeks by default", async () => {
     const fresh = await migratedPglite();
     await fresh.exec(`

@@ -105,7 +105,8 @@ const FACTS: Query = {
 
 const CHECKINS: Query = {
   text: `
-    select coalesce(json_agg(json_build_object('date', c.date, 'sleepHours', c.sleep_hours::float8, 'bodyweightKg', c.bodyweight_kg::float8)
+    select coalesce(json_agg(json_build_object('date', c.date, 'sleepHours', round(c.sleep_hours, 2)::float8,
+      'bodyweightKg', case when c.bodyweight_kg >= 1 and c.bodyweight_kg < 1000 then c.bodyweight_kg::float8 end)
       order by c.date desc, c.created_at desc, c.id desc), '[]') as value
     from (select * from checkins order by date desc, created_at desc, id desc limit 30) c`,
 };
