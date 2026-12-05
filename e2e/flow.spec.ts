@@ -247,6 +247,24 @@ test("Finish early waits while a set is still saving, then saves every set", asy
   await expect(page.getByText("2 sets · 2 moves")).toBeVisible();
 });
 
+test("a Rough night toggle that starts after Finish early does not bring the workout back", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await logPrefilled(page);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Tap again to save 1 set and finish" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("switch", { name: "Rough night" }).click({ force: true });
+  await releaseWrites(page);
+  await expect(page.getByRole("heading", { name: /^Session [ABC] saved$/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^(Training day|Done for today|Rest day)$/);
+  expect(await savedWorkout(page)).toBeNull();
+});
+
 test("a second import while one is still running is turned away, so nothing is counted twice", async ({ page }) => {
   await page.goto("/");
   await holdWrites(page, "sessions");

@@ -71,7 +71,7 @@ export const useSession = () => {
    */
   const update = useCallback(
     async (change: (w: InProgress) => InProgress): Promise<boolean> => {
-      if (!store || phase.kind !== "active" || saving) return false;
+      if (!store || phase.kind !== "active" || saving || savingNow.current) return false;
       const workout = change(phase.workout);
       savingNow.current = true;
       setSaving(true);
@@ -98,9 +98,13 @@ export const useSession = () => {
   /** Saves the session. Returns false when nothing was logged, so there is nothing to save. */
   const finish = useCallback(async (): Promise<boolean> => {
     // A set still saving is not in `phase` yet; finishing now would save the session without it.
-    if (!store || phase.kind !== "active" || saving) return false;
+    if (!store || phase.kind !== "active" || saving || savingNow.current) return false;
     const session = toLoggedSession(phase.workout);
     if (!session) return false;
+    // Mark this finish pending before the first await, so a Rough-night toggle (or any
+    // other update) cannot write the workout back after finishSession has deleted it.
+    savingNow.current = true;
+    setSaving(true);
     try {
       await store.finishSession(session);
       const history = await store.loadHistory();
@@ -108,13 +112,22 @@ export const useSession = () => {
       setPhase({ kind: "finished", history, session });
       return true;
     } catch (e) {
+      savingNow.current = false;
+      setSaving(false);
       failed("The session")(e);
       return false;
+    } finally {
+      // After a successful finish, leave savingNow set so a stale `update` from this
+      // render cannot write the workout back once finishSession has deleted it.
+      // startNext clears it when a new workout begins. The saving flag is released so
+      // the finished screen is usable.
+      setSaving(false);
     }
   }, [store, phase, saving]);
 
   const startNext = useCallback(() => {
     if (phase.kind !== "week" && phase.kind !== "finished") return;
+    savingNow.current = false;
     try {
       setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
     } catch {
@@ -125,8 +138,9 @@ export const useSession = () => {
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {
-    // While a save runs, its first set may be on its way to disk.
-    if (saving) return;
+    // While a save runs, its first set may be on its way to disk. A finished session
+    // is already stored, so going back to This Week is always ok.
+    if (phase.kind !== "finished" && (saving || savingNow.current)) return;
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) setPhase({ kind: "week", history: phase.history });
   }, [phase, saving]);
 

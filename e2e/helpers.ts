@@ -148,8 +148,8 @@ export const savedHistory = (page: Page) =>
   );
 
 /**
- * The app's next readwrite transactions on `store` commit, but the app hears so only once `releaseWrites` runs.
- * A write then stays pending on screen ("Saving…") while other work runs beside it.
+ * The app's next readwrite transactions that include `store` commit, but the app hears so only once `releaseWrites` runs.
+ * A write then stays pending on screen ("Saving…") while other work runs beside it. This includes a finish, which writes sessions and state together.
  */
 export const holdWrites = (page: Page, store: "state" | "sessions") =>
   page.evaluate((store) => {
@@ -158,7 +158,7 @@ export const holdWrites = (page: Page, store: "state" | "sessions") =>
     IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
       const tx = transaction.apply(this, args);
       const stores = [args[0]].flat();
-      if (args[1] === "readwrite" && stores.length === 1 && stores[0] === store) {
+      if (args[1] === "readwrite" && stores.includes(store)) {
         let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
         Object.defineProperty(tx, "oncomplete", {
           configurable: true,
