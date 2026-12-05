@@ -65,9 +65,13 @@ test("offline: the session is saved on this device, then sent once the device is
 test("an unprovisioned server is never sent a session, whatever wakes the app", async ({ page, context }) => {
   await mockServer(page, "unprovisioned");
   const sent: string[] = [];
+  let healthAnswers = 0;
   page.on("request", (r) => {
     const { pathname } = new URL(r.url());
     if (pathname.startsWith("/api/")) sent.push(`${r.method()} ${pathname}`);
+  });
+  page.on("response", (r) => {
+    if (new URL(r.url()).pathname === "/api/health") healthAnswers += 1;
   });
   const health = page.waitForResponse("**/api/health");
   await page.goto("/");
@@ -79,9 +83,8 @@ test("an unprovisioned server is never sent a session, whatever wakes the app", 
   await context.setOffline(true);
   await context.setOffline(false);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  // Each wake asks health again, and an unprovisioned answer stays local.
-  await expect.poll(() => sent.filter((r) => r === "GET /api/health").length).toBeGreaterThanOrEqual(2);
-  await page.waitForTimeout(300);
+  // Each wake asks health again, and an unprovisioned answer stays local. Wait for those answers, not only the requests.
+  await expect.poll(() => healthAnswers).toBeGreaterThanOrEqual(2);
   expect(sent.filter((r) => !r.startsWith("GET /api/health"))).toEqual([]);
   await expect(syncLine(page)).toHaveText("Saved on this device");
 });
