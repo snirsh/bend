@@ -226,3 +226,24 @@ test("a double tap on Start this workout ends where one tap does: the workout's 
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   expect(await page.evaluate(() => String(getSelection()))).toBe("");
 });
+
+test("a double tap on the edge of Start this workout, over where the weight stepper appears, leaves the weight as prescribed", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  await startHere(page).dblclick({ position: { x: 290, y: 10 } });
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("two quick taps on the edge of Start this workout leave the weight as prescribed", async ({ page }) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const box = (await startHere(page).boundingBox())!;
+    for (const _ of [1, 2]) await page.touchscreen.tap(box.x + 290, box.y + 10);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
+  });
+});

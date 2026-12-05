@@ -1,5 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectVisibleFocus, HISTORY_SESSIONS, mockServer, openProgress, openWeek, PREVIEW_DAY, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
+import {
+  expectVisibleFocus,
+  HISTORY_SESSIONS,
+  pastDoubleTap,
+  mockServer,
+  openProgress,
+  openWeek,
+  PREVIEW_DAY,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
+  progressBody,
+} from "./helpers.ts";
 
 const sessions = (page: Page) => page.getByRole("region", { name: "Sessions", exact: true });
 const rows = (page: Page) => sessions(page).getByRole("listitem").getByRole("button");
@@ -113,6 +124,7 @@ test("signed in, opening a session and coming back reads the review once for the
   await expect(page.getByText("Good start to the week.")).toBeVisible();
   await page.waitForLoadState("networkidle");
   expect(reads).toHaveLength(1);
+  await pastDoubleTap(page);
   await page.getByRole("button", { name: "This week", exact: true }).click();
   await openProgress(page);
   await expect.poll(() => reads.length).toBe(2);

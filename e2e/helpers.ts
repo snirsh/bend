@@ -411,3 +411,6 @@ export const holdWrites = (page: Page, store: "state" | "sessions") =>
   }, store);
 
 export const releaseWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { releaseWrites?: boolean }).releaseWrites = true));
+
+/** A tap within 500 ms and 30 px of the tap that swapped the screen is the second half of a double tap, and the app drops it. A person reads the new screen first. */
+export const pastDoubleTap = (page: Page) => page.waitForTimeout(500);

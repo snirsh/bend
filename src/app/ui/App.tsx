@@ -53,35 +53,50 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
+const CARRY_MS = 500;
+const CARRY_PX = 30;
+const PRESS_EVENTS = ["pointerup", "mousedown", "mouseup"] as const;
+
 /**
- * The second tap of a double tap belongs to the screen the first tap left. When the first tap swapped the screen, the
- * second lands on whatever took the old control's place: its press neither focuses nor selects, and its click is dropped
- * before any handler sees it. Swaps are counted, not timed, so a coarse clock cannot hide one.
+ * The second tap of a double tap belongs to the screen the first tap left. When the screen swapped since the last press,
+ * a press within the double-tap time and distance of it lands on whatever took the old control's place, so the whole
+ * press is dropped, from pointerdown to click, before any control sees it. Pointer events carry no click count, and
+ * controls such as the weight steppers act on pointerdown, so the press is told by where and when it starts.
  */
 const useDropCarriedTap = (screen: string) => {
   const swaps = useRef(0);
-  const seen = useRef(0);
   useLayoutEffect(() => {
     swaps.current += 1;
   }, [screen]);
   useEffect(() => {
-    const carried = (e: MouseEvent) => e.detail > 1 && swaps.current !== seen.current;
-    const onPress = (e: MouseEvent) => {
-      if (carried(e)) e.preventDefault();
+    let last = { at: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
+    let carried = false;
+    const drop = (e: Event) => {
+      if (!carried) return;
+      e.preventDefault();
+      e.stopPropagation();
     };
-    const onClick = (e: MouseEvent) => {
-      if (carried(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      seen.current = swaps.current;
+    const press = (e: PointerEvent) => {
+      carried = swaps.current !== last.swaps && e.timeStamp - last.at < CARRY_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < CARRY_PX;
+      if (!carried) last = { at: e.timeStamp, x: e.clientX, y: e.clientY, swaps: swaps.current };
+      drop(e);
     };
-    document.addEventListener("mousedown", onPress, true);
-    document.addEventListener("click", onClick, true);
+    const click = (e: MouseEvent) => {
+      drop(e);
+      carried = false;
+    };
+    const key = () => {
+      carried = false;
+    };
+    window.addEventListener("pointerdown", press, true);
+    for (const type of PRESS_EVENTS) window.addEventListener(type, drop, true);
+    window.addEventListener("click", click, true);
+    window.addEventListener("keydown", key, true);
     return () => {
-      document.removeEventListener("mousedown", onPress, true);
-      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("pointerdown", press, true);
+      for (const type of PRESS_EVENTS) window.removeEventListener(type, drop, true);
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("keydown", key, true);
     };
   }, []);
 };
