@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { Plan, SessionLetter } from "../../src/engine/types.ts";
-import { todaysStart } from "../../src/app/preview.ts";
+import { nextSession } from "../../src/engine/prescribe.ts";
+import type { LoggedSession, Plan, SessionLetter } from "../../src/engine/types.ts";
+import type { MovementCue } from "../../src/app/cues.ts";
+import { previewDay, todaysStart, type DayPreview } from "../../src/app/preview.ts";
+import type { TrainerNote } from "../../src/app/trainer-notes.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
+import { pick } from "../helpers.ts";
 
 // day(0) is Thursday 2026-01-01: a training day under DEFAULT_WEEK (Sunday to Thursday). day(1) is Friday, a rest day.
 const THURSDAY = 0;
@@ -36,5 +40,124 @@ describe("todaysStart", () => {
     const rule = todaysStart([a(SUNDAY)], fixturePlan, DEFAULT_WEEK, day(FRIDAY));
     expect(rule.kind).toBe("refused");
     expect(rule.kind === "refused" && rule.message).toContain("before the last session");
+  });
+});
+
+const benchCue: MovementCue = { setup: "Synthetic setup.", points: ["Synthetic point one.", "Synthetic point two."], mistake: "Synthetic mistake." };
+const CUES: ReadonlyMap<string, MovementCue> = new Map([[ids.bench, benchCue]]);
+
+const note = (id: string, letter: SessionLetter | null, createdAt: string, over: Partial<TrainerNote> = {}): TrainerNote => ({
+  id,
+  kind: "pre",
+  letter,
+  weekStart: null,
+  body: `Synthetic note ${id}.`,
+  createdAt,
+  ...over,
+});
+
+const ready = (preview: DayPreview) => {
+  if (preview.kind !== "ready") throw new Error(`expected a ready preview, got ${preview.kind}`);
+  return preview;
+};
+
+const preview = (history: readonly LoggedSession[], today: number, letter: SessionLetter, notes: readonly TrainerNote[] = [], plan: Plan = fixturePlan) =>
+  previewDay(history, plan, DEFAULT_WEEK, day(today), letter, notes, CUES);
+
+describe("previewDay", () => {
+  test("lists the letter's exercises in plan order with the catalog's sets and rep range", () => {
+    const dayA = ready(preview([], THURSDAY, "A"));
+    expect(dayA.letter).toBe("A");
+    expect(dayA.mode).toBe("normal");
+    expect(dayA.exercises.map((e) => [e.name, e.sets, e.repRange.min, e.repRange.max])).toEqual([
+      ["Bench", 3, 8, 10],
+      ["Row", 3, 8, 12],
+      ["RDL", 3, 5, 10],
+    ]);
+    expect(ready(preview([], THURSDAY, "B")).exercises.map((e) => [e.exerciseId, e.sets])).toEqual([
+      [ids.squat, 3],
+      [ids.raise, 2],
+      [ids.calf, 1],
+    ]);
+  });
+
+  test("each weight is the one the workout gets: the next letter's from nextSession, and another letter's for the same exercise", () => {
+    // Bench 60, row 50 and RDL 80 were each in range, so each holds. After A and B, C (RDL + curl) is next on Monday.
+    const history = [a(THURSDAY), session(day(SUNDAY), "B", [ex(ids.squat, same(3, 70, 8, 2))])];
+    const next = nextSession(history, fixturePlan, day(SUNDAY + 1));
+    expect(next.letter).toBe("C");
+    for (const e of ready(preview(history, SUNDAY + 1, "C")).exercises) expect(e.weight).toBe(pick(next, e.exerciseId).weight);
+    const dayA = ready(preview(history, SUNDAY + 1, "A"));
+    expect(dayA.exercises.map((e) => e.weight)).toEqual([60, 50, 80]);
+    expect(dayA.exercises.find((e) => e.exerciseId === ids.rdl)?.weight).toBe(pick(next, ids.rdl).weight);
+  });
+
+  test("an exercise never logged has no weight", () => {
+    expect(ready(preview([a(THURSDAY)], SUNDAY, "C")).exercises.map((e) => [e.exerciseId, e.weight])).toEqual([
+      [ids.rdl, 80],
+      [ids.curl, null],
+    ]);
+  });
+
+  test("a deload shows the deload sets and weights, a bridge its RPE and swaps", () => {
+    const deload = ready(preview([a(THURSDAY)], THURSDAY + 8, "A"));
+    expect(deload.mode).toBe("deload");
+    expect(deload.exercises.map((e) => [e.sets, e.weight])).toEqual([
+      [2, 52.5],
+      [2, 45],
+      [2, 70],
+    ]);
+    const bridge = ready(preview([a(THURSDAY)], THURSDAY + 17, "A"));
+    expect(bridge.mode).toBe("bridge");
+    expect(bridge.exercises.map((e) => [e.exerciseId, e.sets, e.targetRpe])).toEqual([
+      [ids.bench, 2, 5],
+      [ids.row, 2, 5],
+      [ids.curl, 2, undefined],
+    ]);
+  });
+
+  test("an exercise's cue comes from the cue map, and an exercise without one has none", () => {
+    const [bench, row] = ready(preview([], THURSDAY, "A")).exercises;
+    expect(bench?.cue).toBe(benchCue);
+    expect(row?.cue).toBeNull();
+  });
+
+  test("shows the notes for its own letter and this week, newest first, not another letter's", () => {
+    const notes = [
+      note("a-old", "A", "2025-12-30T12:00:00.000Z"),
+      note("b", "B", "2025-12-31T12:00:00.000Z"),
+      note("week", null, "2025-12-29T12:00:00.000Z", { kind: "week", weekStart: day(-4) }),
+    ];
+    expect(ready(preview([], THURSDAY, "A", notes)).notes.map((n) => n.id)).toEqual(["a-old", "week"]);
+    expect(ready(preview([], THURSDAY, "B", notes)).notes.map((n) => n.id)).toEqual(["b", "week"]);
+    expect(ready(preview([], THURSDAY, "C", notes)).notes.map((n) => n.id)).toEqual(["week"]);
+  });
+
+  test("only today's next letter can start, as the primary action on a training day", () => {
+    const history = [a(THURSDAY)];
+    expect(ready(preview(history, SUNDAY, "B")).start).toEqual({ anyway: false });
+    expect(ready(preview(history, SUNDAY, "A")).start).toBeNull();
+    expect(ready(preview(history, SUNDAY, "C")).start).toBeNull();
+  });
+
+  test("the next letter starts anyway on a rest day and on a day with a session logged", () => {
+    expect(ready(preview([a(THURSDAY)], FRIDAY, "B")).start).toEqual({ anyway: true });
+    expect(ready(preview([a(SUNDAY)], SUNDAY, "B")).start).toEqual({ anyway: true });
+  });
+
+  test("a plan day with no exercises yet has none and does not start, even when it is next", () => {
+    const empty = ready(preview([a(THURSDAY)], SUNDAY, "B", [], withEmptyDay("B")));
+    expect(empty.exercises).toEqual([]);
+    expect(empty.start).toBeNull();
+    expect(ready(preview([a(THURSDAY)], SUNDAY, "C", [], withEmptyDay("B"))).start).toBeNull();
+  });
+
+  test("a history the engine refuses shows the engine's message for every letter", () => {
+    for (const letter of ["A", "B", "C"] as const) {
+      const refused = preview([a(SUNDAY)], FRIDAY, letter);
+      expect(refused.kind).toBe("refused");
+      expect(refused.letter).toBe(letter);
+      expect(refused.kind === "refused" && refused.message).toContain("before the last session");
+    }
   });
 });
