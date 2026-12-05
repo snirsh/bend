@@ -26,13 +26,42 @@ const statusOf = (slot: Slot): string => (slot.status === "done" ? `Done · ${DA
 type Today = "training" | "done" | "rest";
 const TITLE: Readonly<Record<Today, string>> = { training: "Training day", done: "Done for today", rest: "Rest day" };
 
-/** Renders again when the page comes back into view, so a screen left open overnight shows the new day. */
+/** Renders again at local midnight while the page is in view, and when it comes back into view, so a screen left open overnight shows the new day. */
+const msUntilMidnight = (now: Date): number => {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return next.getTime() - now.getTime();
+};
+
 const useRefreshOnShow = () => {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    const shown = () => document.visibilityState === "visible" && refresh();
-    document.addEventListener("visibilitychange", shown);
-    return () => document.removeEventListener("visibilitychange", shown);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    const arm = () => {
+      clear();
+      if (document.visibilityState !== "visible") return;
+      timer = setTimeout(() => {
+        refresh();
+        arm();
+      }, msUntilMidnight(new Date()));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+        arm();
+      } else {
+        clear();
+      }
+    };
+    arm();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 };
 

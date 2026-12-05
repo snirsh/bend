@@ -72,6 +72,26 @@ test("two done: the third stays next midweek and turns optional after Thursday",
   await expect(nudge(page)).toHaveCount(0);
 });
 
+const setVisibility = (page: Page, state: "hidden" | "visible") =>
+  page.evaluate((s) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => s });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => s === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+
+const openWeekNearMidnight = async (page: Page) => {
+  const at = new Date("2026-01-08T23:59:00");
+  await page.clock.install({ time: at });
+  await page.goto("/");
+  await importBackup(page, {
+    app: "bend",
+    schemaVersion: 1,
+    exportedAt: at.toISOString(),
+    sessions: [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")],
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+};
+
 test("a screen left open overnight shows the new day when it comes back into view", async ({ page }) => {
   await openWeek(page, "2026-01-08", [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
@@ -79,6 +99,22 @@ test("a screen left open overnight shows the new day when it comes back into vie
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
   await expect(slots(page).last()).toHaveText("Session C, Optional");
+});
+
+test("a screen left open overnight, still in view, shows the new day at midnight", async ({ page }) => {
+  await openWeekNearMidnight(page);
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+  await expect(slots(page).last()).toHaveText("Session C, Optional");
+});
+
+test("a screen hidden before midnight does not refresh until it is shown again", async ({ page }) => {
+  await openWeekNearMidnight(page);
+  await setVisibility(page, "hidden");
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await setVisibility(page, "visible");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
 });
 
 test("Friday with one done: a rest day with one missed and one optional", async ({ page }) => {

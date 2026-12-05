@@ -171,13 +171,20 @@ test("a menu opened by a click alone (assistive technology) also keeps This Week
 
 test("Continue during a sign-in still waiting on the server: no passkey prompt opens, and the workout is left alone", async ({ page }) => {
   await page.addInitScript(() => {
-    const w = window as unknown as { passkeyPrompts: number };
+    const w = window as unknown as { passkeyPrompts: number; loginOptionsSettled: number };
     w.passkeyPrompts = 0;
+    w.loginOptionsSettled = 0;
     const get = navigator.credentials.get.bind(navigator.credentials);
     navigator.credentials.get = (options) => {
       w.passkeyPrompts++;
       return get(options);
     };
+    const orig = window.fetch.bind(window);
+    window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const result = orig(input, init);
+      return url.includes("/api/auth/login/options") ? result.finally(() => void w.loginOptionsSettled++) : result;
+    }, window.fetch);
   });
   await mockServer(page, "signed-out");
   let answer: () => void = () => {};
@@ -187,11 +194,13 @@ test("Continue during a sign-in still waiting on the server: no passkey prompt o
     verify.push(route.request().url());
     return route.fulfill({ json: { credentialId: "synthetic" } });
   });
+  let delivered = false;
   await page.route("**/api/auth/login/options", async (route) => {
     await answered;
     await route
       .fulfill({ json: { challenge: "c3ludGhldGljLWNoYWxsZW5nZQ", rpId: "localhost", allowCredentials: [], userVerification: "required", timeout: 60000 } })
       .catch(() => {});
+    delivered = true;
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in with passkey" }).click();
@@ -199,7 +208,14 @@ test("Continue during a sign-in still waiting on the server: no passkey prompt o
   await page.getByRole("button", { name: "Continue on this device" }).click();
   await openWorkout(page);
   answer();
-  await page.waitForTimeout(300);
+  // Wait until the held reply is delivered and the page's fetch has settled, then let
+  // loginWithPasskey's continuation run, so a late passkey prompt would already have opened.
+  await expect.poll(() => delivered).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { loginOptionsSettled: number }).loginOptionsSettled)).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(await page.evaluate(() => (window as unknown as { passkeyPrompts: number }).passkeyPrompts)).toBe(0);
   expect(verify).toEqual([]);
   await expect(page.getByText(/^session [ABC]/)).toBeVisible();
