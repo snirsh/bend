@@ -13,7 +13,6 @@ import {
   trainerNote,
 } from "./helpers.ts";
 
-// PREVIEW_DAY is Wednesday 2026-01-07 with A done on Monday: the slots read A done, B next, C open.
 const SLOTS = ["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"] as const;
 const slot = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}, preview$`) });
 const back = (page: Page) => page.getByRole("button", { name: "This week", exact: true });
@@ -40,7 +39,6 @@ test("the preview lists the moves the workout will prescribe today: sets × rep 
   await expect(exercises(page).getByRole("heading", { level: 2 })).toHaveText(["Smith squat", "Chest supported row", "Bench press"]);
   await expect(exercises(page).locator(".last [aria-hidden]")).toHaveText(["3 × 5–10", "3 × 8–10", "3 × 8–10"]);
   await expect(exercises(page).locator(".last .sr")).toHaveText(["3 sets of 5 to 10 reps", "3 sets of 8 to 10 reps", "3 sets of 8 to 10 reps"]);
-  // Monday's sets were all in range, so each lift holds its weight.
   await expect(exercises(page).locator(".target")).toHaveText(["80 kg", "60 kg", "60 kg"]);
   const squat = exercises(page).first();
   await squat.getByRole("button", { name: "Cues" }).click();
@@ -180,7 +178,6 @@ test("at 320 px the preview, its cues open, fits the width", async ({ page }) =>
 
 test("a preview opens at the top of the page", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 500 });
-  // A long week note shows on This Week and on every preview, so both pages scroll.
   const note = trainerNote("w", "2026-01-06", "A long week note.\n".repeat(20), { kind: "week", letter: null, weekStart: "2026-01-04" });
   await mockServer(page, "signed-in", trainerFeed(note));
   await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);

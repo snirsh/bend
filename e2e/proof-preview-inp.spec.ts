@@ -1,7 +1,3 @@
-// The INP lab proxy for the slot tap that opens a preview and the row tap that opens a session, on the production build as
-// docs/perf-budget.md requires, so it runs only in the preview project. The real plan days are still empty there, so a
-// preview shows the empty-day state, which this spec also captures as screenshots. History comes in through the menu's
-// Import. Skipped unless PROOF=1. Writes inp-preview-and-session.json to PROOF_OUT (default ~/work/bend-trainer/shots/slice9).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +8,6 @@ const TAPS = 5;
 
 test.skip(!process.env.PROOF, "set PROOF=1 to capture proof artifacts");
 
-/** `processing` is the handlers' time; the rest of `duration` is input delay and the wait for the next paint. */
 type Entry = { name: string; duration: number; processing: number; id: number };
 
 const observe = (page: Page) =>
@@ -26,7 +21,6 @@ const observe = (page: Page) =>
     }).observe({ type: "event", durationThreshold: 16 } as PerformanceObserverInit);
   });
 
-/** Runs `tap` TAPS times, `undo` after each, and returns each tap's event entries. The list is cleared before each tap, as the tapped control unmounts. */
 const measure = async (page: Page, tap: () => Promise<void>, undo: () => Promise<void>): Promise<Entry[][]> => {
   const taps: Entry[][] = [];
   for (let i = 0; i < TAPS; i++) {
@@ -52,11 +46,9 @@ const worst = (taps: Entry[][]) =>
 
 test("INP lab proxy: slot taps to a preview and row taps to a session at 4x CPU slowdown", async ({ page }) => {
   await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
-  // The dev server injects its client; the production build has none.
   expect(await page.locator('script[src*="@vite/client"]').count()).toBe(0);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  // Without event timing, every tap would read as an under-threshold 0, so a missing API fails here instead.
   expect(await page.evaluate(() => PerformanceObserver.supportedEntryTypes.includes("event"))).toBe(true);
   await observe(page);
   const slot = page.getByRole("button", { name: /^Session A, .*, preview$/ });

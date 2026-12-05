@@ -1,6 +1,3 @@
-// Proof artifacts for the workout preview and the session history: screenshots and a video of the main flow. The INP lab
-// proxy for both taps, and the empty-day preview, are in proof-preview-inp.spec.ts, on the production build. Skipped
-// unless PROOF=1. Writes to PROOF_OUT (default ~/work/bend-trainer/shots/slice9).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

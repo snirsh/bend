@@ -9,12 +9,10 @@ import { nameOf } from "./useSession.ts";
 type Props = {
   readonly history: readonly LoggedSession[];
   readonly session: SessionApi;
-  /** The `sessionKey` of the logged session to show. */
   readonly sessionKey: string;
   readonly onBack: () => void;
 };
 
-/** Display only: one logged session from the history on this device, every set of every exercise, as it was saved. */
 export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) => {
   useLayoutEffect(() => window.scrollTo(0, 0), []);
   const logged = findSession(history, sessionKey);

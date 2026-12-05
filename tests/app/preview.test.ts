@@ -9,7 +9,6 @@ import { fixturePlan, ids } from "../fixtures/plan.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
 import { pick } from "../helpers.ts";
 
-// day(0) is Thursday 2026-01-01: a training day under DEFAULT_WEEK (Sunday to Thursday). day(1) is Friday, a rest day.
 const THURSDAY = 0;
 const FRIDAY = 1;
 const SUNDAY = 3;
@@ -82,7 +81,6 @@ describe("previewDay", () => {
   });
 
   test("each weight is the one the workout gets: the next letter's from nextSession, and another letter's for the same exercise", () => {
-    // Bench 60, row 50 and RDL 80 were each in range, so each holds. After A and B, C (RDL + curl) is next on Monday.
     const history = [a(THURSDAY), session(day(SUNDAY), "B", [ex(ids.squat, same(3, 70, 8, 2))])];
     const next = nextSession(history, fixturePlan, day(SUNDAY + 1));
     expect(next.letter).toBe("C");

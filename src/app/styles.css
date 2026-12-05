@@ -719,7 +719,6 @@ button:disabled {
   background: var(--surface);
   color: var(--muted);
 }
-/* The whole card opens the slot's preview. */
 .slot-btn {
   flex: 1;
   min-width: 0;
@@ -727,7 +726,6 @@ button:disabled {
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
-  /* 72 px with the card's border, as the slot was before it held a button. */
   min-height: 70px;
   padding: 8px 10px 10px;
   border-radius: calc(var(--radius) - 1px);
@@ -827,7 +825,6 @@ button:disabled {
   }
 }
 
-/* Workout preview: one row per exercise, the plan on top, the target weight and the cues under it */
 .planned-list {
   list-style: none;
   margin: 0;
@@ -1090,7 +1087,6 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
 }
-/* Sessions: one 44 px row per logged session, newest first */
 .history {
   list-style: none;
   margin: 0;
@@ -1127,7 +1123,6 @@ button:disabled {
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  /* Lighter than the chip, so the muted set count keeps 4.5:1 in light. */
   .history-row:hover {
     background: color-mix(in srgb, var(--chip) 60%, var(--surface));
   }
@@ -1148,7 +1143,6 @@ button:disabled {
   margin-top: 8px;
 }
 
-/* A logged session: every set of every exercise */
 .logged {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -1167,7 +1161,6 @@ button:disabled {
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
-/* Fixed columns, so the numbers line up from one exercise to the next. */
 .set-table {
   width: 100%;
   margin-top: 4px;

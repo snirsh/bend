@@ -35,7 +35,6 @@ describe("prescribeDay", () => {
     expect(dayA.letter).toBe("A");
     expect(dayA.mode).toBe(next.mode);
     expect(dayA.exercises.map((e) => e.exerciseId)).toEqual([ids.bench, ids.row, ids.rdl]);
-    // The RDL is on A and on C: the same history gives it the same dose on either day.
     expect(pick(dayA, ids.rdl)).toEqual(pick(next, ids.rdl));
     expect(pick(dayA, ids.rdl).weight).toBe(80);
     expect(pick(dayA, ids.bench)).toMatchObject({ targetSets: 3, weight: 62.5, targetReps: 8 });

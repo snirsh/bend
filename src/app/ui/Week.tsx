@@ -88,10 +88,6 @@ export const useRefreshOnShow = () => {
   }, []);
 };
 
-/**
- * On mount, before the first paint, focuses the control this screen was left from and scrolls it into view, so the way
- * back lands where the user was. Nothing happens when `find` returns none.
- */
 export const useReturnFocus = (find: () => HTMLElement | null | undefined) => {
   useLayoutEffect(() => {
     const el = find();
@@ -105,17 +101,16 @@ type Props = {
   history: readonly LoggedSession[];
   session: SessionApi;
   notes: readonly TrainerNote[];
-  /** The slot to focus, by index, when coming back from its preview. */
-  focus: number | undefined;
+  returnSlot: number | undefined;
   onPreview: (letter: SessionLetter, slot: number) => void;
   onProgress: () => void;
 };
 
-export const Week = ({ history, session, notes, focus, onPreview, onProgress }: Props) => {
+export const Week = ({ history, session, notes, returnSlot, onPreview, onProgress }: Props) => {
   useRefreshOnShow();
   const id = useId();
   const list = useRef<HTMLOListElement>(null);
-  useReturnFocus(() => (focus === undefined ? null : list.current?.querySelectorAll("button")[focus]));
+  useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
   const now = today();
   const slots = weekSlots(history, DEFAULT_WEEK, now);
   const done = slots.filter((s) => s.status === "done").length;
@@ -158,8 +153,7 @@ export const Week = ({ history, session, notes, focus, onPreview, onProgress }: 
                     <svg className="slot-chev" viewBox="0 0 10 10" fill="none" aria-hidden="true">
                       <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
-                  </span>
-                  {/* A space, so the letter and the status read as two words, as in the label. */}{" "}
+                  </span>{" "}
                   <span className="slot-status">
                     {slot.status === "done" && (
                       <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">

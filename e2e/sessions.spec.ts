@@ -6,13 +6,11 @@ const rows = (page: Page) => sessions(page).getByRole("listitem").getByRole("but
 const row = (page: Page, name: string) => sessions(page).getByRole("button", { name, exact: true });
 const backToProgress = (page: Page) => page.getByRole("button", { name: "Progress", exact: true });
 
-/** Each row's accessible name, in order. */
 const expectRows = async (page: Page, names: readonly string[]) => {
   await expect(rows(page)).toHaveCount(names.length);
   for (const [i, name] of names.entries()) await expect(rows(page).nth(i)).toHaveAccessibleName(name);
 };
 
-/** Every row of an exercise's set table: set number, weight, reps, RIR. */
 const setTable = (page: Page, exercise: string) => page.getByRole("table", { name: exercise }).getByRole("row");
 
 test("Sessions lists every logged session newest first, the later of two on one day first, with its date and set count", async ({ page }) => {
@@ -62,7 +60,6 @@ test("a session opens with every exercise and every set, and the way back lands 
       await expect(body[i]!).toHaveText(set);
     }
   }
-  // Display only: nothing on the screen changes the session.
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
   await backToProgress(page).click();
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
@@ -96,7 +93,6 @@ test("a long history shows the newest 10 until Show all, which moves focus to th
   await expect(rows(page).last()).toHaveAccessibleName("Nov 17, 2025, Session A, 6 sets");
   await expect(sessions(page).getByRole("button", { name: /^Show all/ })).toHaveCount(0);
 
-  // The way back from a session further down keeps the whole list, and lands on its row.
   await row(page, "Nov 19, 2025, Session B, 6 sets").click();
   await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
   await backToProgress(page).click();
@@ -117,7 +113,6 @@ test("signed in, opening a session and coming back reads the review once for the
   await expect(page.getByText("Good start to the week.")).toBeVisible();
   await page.waitForLoadState("networkidle");
   expect(reads).toHaveLength(1);
-  // A new visit from This Week reads again, so the count above would have seen a read on the way back.
   await page.getByRole("button", { name: "This week", exact: true }).click();
   await openProgress(page);
   await expect.poll(() => reads.length).toBe(2);

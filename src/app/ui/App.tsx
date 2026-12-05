@@ -53,14 +53,10 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
-/**
- * The screens reached from This Week while no workout runs. Each one's way back says what to focus there: the slot a
- * preview was opened from, or the row a session was opened from.
- */
 type View =
-  | { readonly kind: "week"; readonly focus?: number }
+  | { readonly kind: "week"; readonly returnSlot?: number }
   | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot: number }
-  | { readonly kind: "progress"; readonly focus?: string }
+  | { readonly kind: "progress"; readonly returnSession?: string }
   | { readonly kind: "session"; readonly key: string };
 
 export const App = () => {
@@ -69,7 +65,6 @@ export const App = () => {
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
   const notes = useTrainerNotes(auth);
-  // These screens are views of This Week, not steps of the workout, so they stay out of the session's phase.
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
@@ -95,8 +90,8 @@ export const App = () => {
 
   const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
-  // A session opened from Progress is part of the same visit, so going back to Progress does not read the review again.
-  const progress = useProgress(auth, phase.kind === "week" && (view.kind === "progress" || view.kind === "session"));
+  const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
+  const progress = useProgress(auth, progressVisit);
   const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useHeadingFocus(screen);
 
@@ -116,7 +111,7 @@ export const App = () => {
               history={phase.history}
               session={session}
               notes={notes}
-              focus={view.focus}
+              returnSlot={view.returnSlot}
               onPreview={(letter, slot) => setView({ kind: "preview", letter, slot })}
               onProgress={() => setView({ kind: "progress" })}
             />
@@ -127,9 +122,8 @@ export const App = () => {
               session={session}
               notes={notes}
               letter={view.letter}
-              onBack={() => setView({ kind: "week", focus: view.slot })}
+              onBack={() => setView({ kind: "week", returnSlot: view.slot })}
               onStart={() => {
-                // The workout's way back is This Week, not this preview.
                 setView({ kind: "week" });
                 session.startNext();
               }}
@@ -141,13 +135,13 @@ export const App = () => {
               session={session}
               auth={auth}
               progress={progress}
-              focus={view.focus}
+              returnSession={view.returnSession}
               onBack={() => setView({ kind: "week" })}
               onSession={(key) => setView({ kind: "session", key })}
             />
           )}
           {phase.kind === "week" && view.kind === "session" && (
-            <SessionDetail history={phase.history} session={session} sessionKey={view.key} onBack={() => setView({ kind: "progress", focus: view.key })} />
+            <SessionDetail history={phase.history} session={session} sessionKey={view.key} onBack={() => setView({ kind: "progress", returnSession: view.key })} />
           )}
           {phase.kind === "active" && (
             <Active

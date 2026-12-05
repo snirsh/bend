@@ -20,10 +20,6 @@ type Props = {
   readonly onStart: () => void;
 };
 
-/**
- * Read-only: session `letter` as the workout would prescribe it today, from the history on this device, so it works
- * offline and signed out. Only the session today's start control opens can start from here.
- */
 export const Preview = ({ history, session, notes, letter, onBack, onStart }: Props) => {
   useRefreshOnShow();
   useLayoutEffect(() => window.scrollTo(0, 0), []);
@@ -77,14 +73,12 @@ const Ready = ({ preview, onStart }: { preview: Extract<DayPreview, { kind: "rea
     ) : (
       preview.exercises.length > 0 && <p className="log-hint">Only the next session in the rotation can start.</p>
     )}
-    {/* Last, so notes that arrive late shift nothing above them. */}
     {preview.notes.length > 0 && <TrainerNotes notes={preview.notes} />}
   </>
 );
 
 const reps = ({ min, max }: RepRange): string => (min === max ? `${min}` : `${min}–${max}`);
 
-/** "3 × 8–10" on screen, "3 sets of 8 to 10 reps" to a screen reader. */
 const Dose = ({ exercise: { sets, repRange } }: { exercise: PreviewExercise }) => (
   <span className="last">
     <span aria-hidden="true">

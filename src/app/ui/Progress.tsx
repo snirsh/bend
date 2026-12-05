@@ -16,18 +16,16 @@ type Props = {
   readonly auth: Auth;
   /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
   readonly progress: ProgressView;
-  /** The session row to focus, by its key, when coming back from that session. */
-  readonly focus: string | undefined;
+  readonly returnSession: string | undefined;
   readonly onBack: () => void;
   readonly onSession: (key: string) => void;
 };
 
 /**
- * Read-only. Lifts, sessions per week and the sessions list come from the history on this device, so they work offline
- * and signed out. The trainer review and check-ins come from the server and sit below them, so a late answer moves
- * nothing above.
+ * Read-only. Lifts and sessions per week come from the history on this device, so they work offline and signed out. The
+ * trainer review and check-ins come from the server and sit below them, so a late answer moves nothing above.
  */
-export const Progress = ({ history, session, auth, progress, focus, onBack, onSession }: Props) => {
+export const Progress = ({ history, session, auth, progress, returnSession, onBack, onSession }: Props) => {
   useRefreshOnShow();
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
@@ -44,7 +42,7 @@ export const Progress = ({ history, session, auth, progress, focus, onBack, onSe
         </div>
         <Lifts trends={liftTrends(history)} />
         <Weeks history={history} />
-        <Sessions history={history} focus={focus} onOpen={onSession} />
+        <Sessions history={history} returnSession={returnSession} onOpen={onSession} />
         <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
         {sleep.length > 0 && <Measure title="Sleep" unit="h" points={sleep} />}
@@ -198,19 +196,16 @@ const Weeks = ({ history }: { history: readonly LoggedSession[] }) => {
   );
 };
 
-/** A long history shows the newest few until Show all, so the trainer review below stays a short scroll away. */
 const SESSIONS_SHOWN = 10;
 
-/** Newest first. Each row opens the session, and the way back focuses that row, showing the whole list if it is further down. */
-const Sessions = ({ history, focus, onOpen }: { history: readonly LoggedSession[]; focus: string | undefined; onOpen: (key: string) => void }) => {
+const Sessions = ({ history, returnSession, onOpen }: { history: readonly LoggedSession[]; returnSession: string | undefined; onOpen: (key: string) => void }) => {
   const id = useId();
   const rows = sessionRows(history);
-  const focused = focus === undefined ? -1 : rows.findIndex((row) => row.key === focus);
+  const focused = returnSession === undefined ? -1 : rows.findIndex((row) => row.key === returnSession);
   const [all, setAll] = useState(focused >= SESSIONS_SHOWN);
   const list = useRef<HTMLOListElement>(null);
   const revealed = useRef(false);
   useReturnFocus(() => (focused < 0 ? null : list.current?.querySelectorAll("button")[focused]));
-  // Show all goes away when pressed, so focus moves on to the first row it revealed.
   useEffect(() => {
     if (!revealed.current) return;
     revealed.current = false;
@@ -235,7 +230,6 @@ const Sessions = ({ history, focus, onOpen }: { history: readonly LoggedSession[
                   aria-label={`${dayIn(row.date, now)}, Session ${row.letter}, ${plural(row.sets, "set")}`}
                   onClick={() => onOpen(row.key)}
                 >
-                  {/* Spaces, so the parts read as separate words, as in the label. */}
                   <span className="history-date">{dayIn(row.date, now)}</span> <span>Session {row.letter}</span> <span className="last">{plural(row.sets, "set")}</span>
                   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
                     <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

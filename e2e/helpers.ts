@@ -58,7 +58,6 @@ export const importBackup = async (page: Page, backup: unknown) => {
 
 export type Letter = "A" | "B" | "C";
 type SetJson = { weight: number; reps: number; rir: number };
-/** A session as a backup file holds it. */
 export type SessionJson = { date: string; letter: Letter; tags: "rough-night"[]; exercises: { exerciseId: string; sets: SetJson[] }[] };
 
 /** A synthetic one-set session: enough for the week rule and valid for import. */
@@ -203,10 +202,8 @@ export const CHECKINS = [
   { date: "2026-01-03", sleepHours: 6.5, bodyweightKg: 73.1 },
 ];
 
-/** Wednesday 2026-01-07, with session A logged on Monday: B is next, and the slots read A done, B next, C open. */
 export const PREVIEW_DAY = "2026-01-07";
 
-/** Session A on Monday 2026-01-05 with the mockup's numbers: each lift holds its weight, so B prescribes squat 80, row 60 and bench 60. */
 export const PREVIEW_SESSIONS: readonly SessionJson[] = [
   {
     date: "2026-01-05",
@@ -227,10 +224,6 @@ export const PREVIEW_SESSIONS: readonly SessionJson[] = [
   },
 ];
 
-/**
- * Three sessions for the history list, to PREVIEW_DAY. The two on Monday keep their order, so B, listed later, is the
- * newest. Every set differs, so a detail shows each one.
- */
 export const HISTORY_SESSIONS: readonly SessionJson[] = [
   {
     date: "2025-12-30",
@@ -279,7 +272,6 @@ export const HISTORY_SESSIONS: readonly SessionJson[] = [
   { date: "2026-01-05", letter: "B", tags: ["rough-night"], exercises: [{ exerciseId: "smith-squat", sets: [{ weight: 70, reps: 5, rir: 4 }] }] },
 ];
 
-/** From This Week, opens the preview of the slot whose accessible name starts with `slot`, such as "Session B, Next". */
 export const openPreview = async (page: Page, slot: string) => {
   const letter = slot.slice("Session ".length, "Session ".length + 1);
   await page.getByRole("button", { name: new RegExp(`^${slot}`) }).click();

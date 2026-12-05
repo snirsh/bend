@@ -9,7 +9,6 @@ export type SessionApi = ReturnType<typeof useSession> & {
 
 type Props = { readonly meta: string; readonly session: SessionApi; readonly back?: (() => void) | undefined; readonly backLabel?: string };
 
-/** `backLabel` names the screen the back control returns to. */
 export const AppBar = ({ meta, session, back, backLabel = "This week" }: Props) => (
   <header className="appbar">
     <div className="appbar-start">

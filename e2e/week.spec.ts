@@ -15,7 +15,6 @@ import {
 
 // The week of Sun 2026-01-04 .. Sat 2026-01-10, as in tests/week.test.ts.
 const slotButtons = (page: Page) => page.locator(".slot").getByRole("button");
-/** Each slot is a button that opens its preview: what a screen reader hears for each, in order. */
 const expectSlots = async (page: Page, names: readonly string[]) => {
   await expect(slotButtons(page)).toHaveCount(names.length);
   for (const [i, name] of names.entries()) await expect(slotButtons(page).nth(i)).toHaveAccessibleName(`${name}, preview`);
