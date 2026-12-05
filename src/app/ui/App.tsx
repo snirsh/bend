@@ -55,13 +55,15 @@ const useHeadingFocus = (screen: string) => {
 
 const CARRY_MS = 500;
 const CARRY_PX = 30;
-const PRESS_EVENTS = ["pointerup", "mousedown", "mouseup"] as const;
+const MOUSE_EVENTS = ["mousedown", "mouseup"] as const;
 
 /**
  * The second tap of a double tap belongs to the screen the first tap left. When the screen swapped since the last press,
  * a press within the double-tap time and distance of it lands on whatever took the old control's place, so the whole
  * press is dropped, from pointerdown to click, before any control sees it. Pointer events carry no click count, and
- * controls such as the weight steppers act on pointerdown, so the press is told by where and when it starts.
+ * controls such as the weight steppers act on pointerdown, so the press is told by where it starts and how soon after
+ * the last release, which is where the browser counts a double tap from. A click with no pointer behind it (keyboard or
+ * assistive technology) is never dropped, and a press that ends without a click, such as a scroll, ends the drop.
  */
 const useDropCarriedTap = (screen: string) => {
   const swaps = useRef(0);
@@ -81,22 +83,30 @@ const useDropCarriedTap = (screen: string) => {
       if (!carried) last = { at: e.timeStamp, x: e.clientX, y: e.clientY, swaps: swaps.current };
       drop(e);
     };
-    const click = (e: MouseEvent) => {
+    const release = (e: PointerEvent) => {
+      if (!carried) last = { ...last, at: e.timeStamp };
       drop(e);
+    };
+    const cancel = () => {
       carried = false;
     };
-    const key = () => {
+    const click = (e: MouseEvent) => {
+      if (e.detail > 0) drop(e);
       carried = false;
     };
     window.addEventListener("pointerdown", press, true);
-    for (const type of PRESS_EVENTS) window.addEventListener(type, drop, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", cancel, true);
+    for (const type of MOUSE_EVENTS) window.addEventListener(type, drop, true);
     window.addEventListener("click", click, true);
-    window.addEventListener("keydown", key, true);
+    window.addEventListener("keydown", cancel, true);
     return () => {
       window.removeEventListener("pointerdown", press, true);
-      for (const type of PRESS_EVENTS) window.removeEventListener(type, drop, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      for (const type of MOUSE_EVENTS) window.removeEventListener(type, drop, true);
       window.removeEventListener("click", click, true);
-      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keydown", cancel, true);
     };
   }, []);
 };

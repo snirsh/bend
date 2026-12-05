@@ -246,4 +246,40 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
   });
+
+  const touchOf = async (page: Page) => {
+    const cdp = await page.context().newCDPSession(page);
+    return (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  };
+
+  test("a double tap whose first tap is held a moment still leaves the weight as prescribed", async ({ page }) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const box = (await startHere(page).boundingBox())!;
+    const [x, y] = [box.x + 290, box.y + 10];
+    const touch = await touchOf(page);
+    await touch("touchStart", x, y);
+    await page.waitForTimeout(250);
+    await touch("touchEnd");
+    await page.waitForTimeout(280);
+    await touch("touchStart", x, y);
+    await touch("touchEnd");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
+  });
+
+  test("a second tap that turns into a scroll leaves the next assistive click working", async ({ page }) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const box = (await startHere(page).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const touch = await touchOf(page);
+    await page.touchscreen.tap(x, y);
+    await touch("touchStart", x, y);
+    for (let dy = 10; dy <= 180; dy += 20) await touch("touchMove", x, y - dy);
+    await touch("touchEnd");
+    await page.getByRole("button", { name: "Menu" }).dispatchEvent("click");
+    await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible();
+  });
 });
