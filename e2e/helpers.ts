@@ -53,7 +53,7 @@ export const importBackup = async (page: Page, backup: unknown) => {
     buffer: Buffer.from(JSON.stringify(backup)),
   });
   await expect(page.getByRole("status").filter({ hasText: "Imported" })).toBeVisible();
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 };
 
 export type Letter = "A" | "B" | "C";
@@ -122,6 +122,16 @@ export const mockServer = (page: Page, state: ServerState, feed?: unknown) =>
 export const openWorkout = async (page: Page) => {
   await page.getByRole("button", { name: /^Start workout/ }).click();
   await expect(page.getByText(/^session [ABC]/)).toBeVisible();
+};
+
+export const expectVisibleFocus = async (page: Page) => {
+  const ring = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    const style = getComputedStyle(el);
+    return { tag: el.tagName, style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+  });
+  expect(ring.style, `focus ring on ${ring.tag}`).not.toBe("none");
+  expect(ring.width).toBeGreaterThanOrEqual(2);
 };
 
 export const weightInput = (page: Page) => page.getByLabel("Weight", { exact: true });

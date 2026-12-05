@@ -1,18 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, mockServer, mockupHistory, openWeek, openWorkout, repsInput, restTime, sessionOn, weightInput } from "./helpers.ts";
-
-const focusOutline = (page: Page) =>
-  page.evaluate(() => {
-    const el = document.activeElement as HTMLElement;
-    const style = getComputedStyle(el);
-    return { tag: el.tagName, style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
-  });
-
-const expectVisibleFocus = async (page: Page) => {
-  const ring = await focusOutline(page);
-  expect(ring.style, `focus ring on ${ring.tag}`).not.toBe("none");
-  expect(ring.width).toBeGreaterThanOrEqual(2);
-};
+import { expectVisibleFocus, importBackup, mockServer, mockupHistory, openWeek, openWorkout, repsInput, restTime, sessionOn, weightInput } from "./helpers.ts";
 
 test("This Week by keyboard: Tab reaches Start workout with a visible focus ring at every stop, and Enter opens it", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);

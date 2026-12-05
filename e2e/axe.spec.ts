@@ -41,6 +41,18 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole("button", { name: "Next step" }).click();
     await expect(page.getByRole("group", { name: "Squat movement loop" }).getByRole("status")).toHaveText(/ of /);
   },
+  "workout-cues-open": async (page) => {
+    await page.goto("/");
+    await openWorkout(page);
+    await page.getByRole("button", { name: "Cues", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 3, name: "Common mistake" })).toBeVisible();
+  },
+  "cue-detail-open": async (page) => {
+    await page.goto("/");
+    await openWorkout(page);
+    await page.getByRole("heading", { level: 2 }).getByRole("button", { name: "Squat", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Smith squat" })).toBeVisible();
+  },
   "week-empty": (page) => openWeek(page, "2026-01-04"),
   "week-midweek-nudge": async (page) => {
     await openWeek(page, "2026-01-07", [sessionOn("2026-01-01", "A")]);
