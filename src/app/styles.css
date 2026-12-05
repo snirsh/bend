@@ -895,3 +895,122 @@ button:disabled {
     gap: 2px;
   }
 }
+
+/* Movement cues */
+.ex-name {
+  padding: 14px 6px 4px;
+  margin: -14px -6px -4px;
+  border-radius: 10px;
+  text-decoration: underline dotted var(--muted);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  touch-action: manipulation;
+}
+.cues-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cues + .stage {
+  margin-top: 0;
+}
+.cues-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding: 0 8px;
+  margin: -10px -8px -10px 0;
+  position: relative;
+  z-index: 1;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  color: var(--muted);
+  touch-action: manipulation;
+}
+.cues-toggle[aria-expanded="true"] {
+  color: var(--fg);
+}
+.cues-toggle svg {
+  width: 10px;
+  height: 10px;
+  transition: rotate 150ms ease-out;
+}
+.cues-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.cue-text {
+  text-wrap: pretty;
+  font-size: 13px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+.cue-text h3 {
+  margin: 10px 0 2px;
+}
+.cue-text h3:first-child {
+  margin-top: 0;
+}
+.cue-text p,
+.cue-text ul {
+  margin: 0;
+}
+.cue-text ul {
+  padding-left: 18px;
+}
+.cues .cue-text {
+  margin-bottom: 8px;
+  padding: 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet .cue-text {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.sheet {
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.sheet-body {
+  padding: 4px 16px 16px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-right: -12px;
+}
+.sheet h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sheet dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 4px 0 14px;
+  font-size: 13px;
+}
+.sheet dt {
+  color: var(--muted);
+}
+.sheet dd {
+  margin: 0;
+}
