@@ -165,6 +165,19 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       }
     });
 
+    test("a proposal that was activated already is refused, so a retry adds no second active row", async () => {
+      const proposal = await answered(trainer, app, "accept");
+      expect(await outcome(activate(trainer, proposal))).toBe("ok");
+      expect(await refusal(activate(trainer, proposal))).toEqual({ code: "P0001", message: expect.stringMatching(/^superseded: /) });
+    });
+
+    test("an accepted proposal older than the current plan is refused, so it cannot restore an older plan", async () => {
+      const old = await propose(owner, { created_at: "2026-01-01T00:00:00Z" });
+      await answer(app, await ask(trainer, old), "accept");
+      await owner.query("insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic newer plan', '{}')");
+      expect(await refusal(activate(trainer, old))).toEqual({ code: "P0001", message: expect.stringMatching(/^superseded: /) });
+    });
+
     test("a proposal the trainer backdated by 30 days is still refused", async () => {
       const proposal = await propose(trainer, { created_at: "2025-01-01T00:00:00Z" });
       expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);

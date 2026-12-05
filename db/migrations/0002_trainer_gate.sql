@@ -21,7 +21,8 @@ alter table profile_facts add column status text not null default 'confirmed'
 -- The window starts at the trainer's first write in audit_log, the one record of who wrote a row: the
 -- SECURITY DEFINER audit trigger fills it, and the trainer cannot insert there. It lasts 336 hours, as a
 -- '14 days' interval would follow the session's time zone across a DST change.
--- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Snir's latest answer
+-- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Only a pending proposal
+-- activates: one no active row is based on and no newer than the current plan, so a retry cannot restore an older plan. Snir's latest answer
 -- on a proposal decides it: 'accept' lets it through at any time, 'reject' blocks it for good, even after the
 -- window, and a later answer supersedes an earlier one. Activation must run at READ COMMITTED: there each query
 -- below sees the latest committed answer, while a REPEATABLE READ snapshot could predate a 'reject'.
@@ -47,6 +48,12 @@ begin
   select * into proposal from public.plan_revisions where id = new.based_on;
   if not found or proposal.status <> 'proposed' then
     raise exception 'an active revision by the trainer must be based on a proposed revision';
+  end if;
+  if exists (
+    select 1 from public.plan_revisions
+    where status = 'active' and (based_on = proposal.id or created_at > proposal.created_at)
+  ) then
+    raise exception 'superseded: proposal % was activated already or is older than the current plan; propose again instead', proposal.id;
   end if;
   if (new.plan, new.training_days, new.slots_per_week, new.week_starts_on, new.effective_week)
     is distinct from (proposal.plan, proposal.training_days, proposal.slots_per_week, proposal.week_starts_on, proposal.effective_week) then
