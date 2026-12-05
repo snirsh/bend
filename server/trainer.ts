@@ -56,7 +56,10 @@ const questions = (since: string | null): Query => ({
   params: [since],
 });
 
-const NOTE = `json_build_object('id', n.id, 'author', n.author, 'kind', n.kind, 'sessionId', n.session_id, 'letter', n.letter,
+// A note on a session that names no letter has the session's, so notes written before the CLI copied it still match a
+// workout. A history session without a rotation letter gives null.
+const NOTE = `json_build_object('id', n.id, 'author', n.author, 'kind', n.kind, 'sessionId', n.session_id,
+  'letter', coalesce(n.letter, (select s.letter from sessions s where s.id = n.session_id)),
   'weekStart', n.week_start, 'body', n.body, 'revisionId', n.revision_id, 'createdAt', ${iso("n.created_at")})`;
 
 const LATEST_NOTES: Query = {

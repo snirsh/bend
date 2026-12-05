@@ -416,7 +416,8 @@ describe("context", () => {
         author: "trainer",
         kind: "review",
         sessionId: "00000000-0000-4000-8000-0000000000b2",
-        letter: null,
+        // Stored with no letter, as before the CLI copied it: the note takes its session's.
+        letter: "B",
         weekStart: null,
         body: "Rough night, kept the load",
         revisionId: null,
