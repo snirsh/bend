@@ -1,6 +1,7 @@
-import type { CalendarDate, SessionLetter } from "../src/engine/types.ts";
-import { bad, object, text } from "../src/engine/validate.ts";
-import { DEFAULT_WEEK, isTrainingDay, plusDays, weekday, weekStart, type WeekSettings } from "../src/plan/week.ts";
+import type { CalendarDate, Plan, SessionLetter } from "../src/engine/types.ts";
+import { bad, object, parsePlan, text } from "../src/engine/validate.ts";
+import type { Proposal } from "../src/plan/revision.ts";
+import { DEFAULT_WEEK, isTrainingDay, plusDays, weekday, weekMinimum, weekStart, type WeekSettings } from "../src/plan/week.ts";
 
 export const TIME_ZONE = "Asia/Jerusalem";
 export const LIMITS = { review: 500, next: 300, week: 800, rationale: 600 } as const;
@@ -235,7 +236,7 @@ export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): W
 };
 
 export const nudgeText = (letter: SessionLetter | null): string =>
-  `Short on time today? A shorter ${letter ?? "workout"} still counts: the first two exercises, then call it a day.`;
+  `Short on time? A shorter ${letter ?? "workout"} still counts: the first two exercises, then call it a day.`;
 
 export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, timeZone: string): NudgeOrder | null => {
   const today = clock.date;
@@ -246,18 +247,19 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
   if (earlier.length === 0) return null;
   const day = plusDays(week, Math.max(...earlier));
   if (ctx.sessions.some((s) => s.date === day)) return null;
-  if (ctx.notes.some((n) => n.author === "trainer" && n.kind === "week" && n.weekStart === week && localDate(n.createdAt, timeZone) > day)) return null;
+  const written = (n: Note) => n.author === "trainer" && (n.kind === "pre" || (n.kind === "week" && n.weekStart === week)) && localDate(n.createdAt, timeZone) > day;
+  if (ctx.notes.some(written)) return null;
   const letter = ctx.sessions.some((s) => s.letter !== null) ? nextLetter(ctx) : null;
   return { duty: "nudge", day, letter, body: nudgeText(letter), command: "bun scripts/routine.ts nudge" };
 };
 
 const BANNED: readonly RegExp[] = [
-  /\bmak(?:e|es|ing)[\s-]*ups?\b/i,
-  /\bcatch(?:es|ing)?[\s-]*up\b/i,
+  /\b(?:mak(?:e|es|ing)|made)[\s-]*ups?\b/i,
+  /\b(?:catch(?:es|ing)?|caught)[\s-]*up\b/i,
   /\bbehind\b/i,
   /\bmissed\b/i,
   /\bextra[\s-]*(?:sets?|volume)\b/i,
-  /\bdoubl(?:e|es|ing)[\s-]*up\b/i,
+  /\bdoubl(?:e|es|ed|ing)[\s-]*up\b/i,
   /\bpenal(?:ty|ties|i[sz]e[sd]?|i[sz]ing)\b/i,
 ];
 
@@ -265,10 +267,33 @@ const BANNED: readonly RegExp[] = [
 const asRead = (text: string): string =>
   text
     .normalize("NFKC")
-    .replace(/\p{Cf}/gu, "")
-    .replace(/[\p{Pd}\u2212]/gu, "-");
+    .replace(/[\p{Cf}\p{Mn}\u115f\u1160\u3164\uffa0]/gu, "")
+    .replace(/[\p{Pd}\u2212\u2043]/gu, "-");
 
 export const bannedPhrases = (text: string): string[] => BANNED.flatMap((phrase) => phrase.exec(asRead(text))?.[0] ?? []);
+
+const daySets = (plan: Plan, letter: SessionLetter): number => {
+  const sets = new Map(plan.catalog.map((e) => [e.id, e.sets]));
+  return plan.days[letter].blocks.flatMap((b) => (b.kind === "superset" ? [...b.exercises] : [b.exercise])).reduce((n, id) => n + (sets.get(id) ?? 0), 0);
+};
+
+/** The sets a week of `plan` asks for: the mean of its three days, times the slots. */
+export const weekSets = (plan: Plan, slotsPerWeek: number): number =>
+  Math.round(((daySets(plan, "A") + daySets(plan, "B") + daySets(plan, "C")) * slotsPerWeek * 10) / 3) / 10;
+
+/**
+ * Why `proposal` asks for more sets a week than the active plan after a week below its minimum, or null. Nothing is
+ * made up for a session that did not happen. An active plan the engine cannot read gives no baseline.
+ */
+export const madeUpVolume = (summary: WeekSummary, active: Revision | null, proposal: Proposal): string | null => {
+  if (active === null || summary.done >= weekMinimum(summary)) return null;
+  const { minSessionsPerWeek: _, ...engine } = active.plan as Readonly<Record<string, unknown>>;
+  const current = parsePlan(engine);
+  if (!current.ok) return null;
+  const before = weekSets(current.plan, active.slotsPerWeek);
+  const after = weekSets(proposal.plan, proposal.slotsPerWeek);
+  return after > before ? `must not add sets after a week below its minimum: ${after} sets a week, up from ${before}` : null;
+};
 
 export const gentle = (s: string, path: string): string => {
   const banned = bannedPhrases(s);

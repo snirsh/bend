@@ -3,6 +3,9 @@ import {
   GAPS,
   localClock,
   gapOrders,
+  madeUpVolume,
+  weekSets,
+  type Revision,
   nextLetter,
   nudgeDue,
   nudgeText,
@@ -22,7 +25,9 @@ import {
 } from "../../scripts/routine-core.ts";
 import { calendarDate } from "../../src/engine/dates.ts";
 import type { CalendarDate } from "../../src/engine/types.ts";
+import type { Proposal } from "../../src/plan/revision.ts";
 import { DEFAULT_WEEK, type WeekSettings } from "../../src/plan/week.ts";
+import { fixturePlan } from "../fixtures/plan.ts";
 
 const day = calendarDate;
 const plain = (date: CalendarDate | null | undefined): string | null => date ?? null;
@@ -295,7 +300,7 @@ describe("nudgeDue", () => {
 
   test("with no lettered session in view it offers a shorter workout and names no letter", () => {
     expect(nudge("2026-12-02", [])).toMatchObject({ letter: null, body: nudgeText(null) });
-    expect(nudgeText(null)).toBe("Short on time today? A shorter workout still counts: the first two exercises, then call it a day.");
+    expect(nudgeText(null)).toBe("Short on time? A shorter workout still counts: the first two exercises, then call it a day.");
   });
 
   test("on Sunday after a quiet Thursday there is none: last week's days never count", () => {
@@ -310,6 +315,43 @@ describe("nudgeDue", () => {
     ["a note written on that day itself", "2026-12-01T10:00:00.000Z", "2026-12-01"],
   ])("a trainer week note that is %s, created %s, leaves a nudge for %p", (_, createdAt, nudged) => {
     expect(plain(nudge("2026-12-02", [session("2026-11-29")], [note("week", createdAt, { weekStart: week })])?.day)).toBe(nudged);
+  });
+
+  test.each([
+    ["after the quiet day, counts as its nudge", "2026-12-02T06:00:00.000Z", null],
+    ["on the quiet day itself, does not", "2026-12-01T10:00:00.000Z", "2026-12-01"],
+  ])("a trainer note for the next workout written %s", (_, createdAt, nudged) => {
+    expect(plain(nudge("2026-12-02", [session("2026-11-29")], [note("pre", createdAt, { letter: "B" })])?.day)).toBe(nudged);
+  });
+});
+
+describe("madeUpVolume", () => {
+  const active = { plan: fixturePlan, slotsPerWeek: 3 } as unknown as Revision;
+  const summary = (done: number) => ({ ...DEFAULT_WEEK, ended: day("2026-11-29"), sessions: [], checkins: [], done });
+  const proposed = (slotsPerWeek: 1 | 2 | 3 | 4 | 5, extraSets = 0): Proposal => ({
+    rationale: "Synthetic.",
+    trainingDays: [0, 1, 2, 3, 4],
+    slotsPerWeek,
+    plan: { ...fixturePlan, catalog: fixturePlan.catalog.map((e, i) => (i === 0 ? { ...e, sets: e.sets + extraSets } : e)) },
+  });
+  const before = weekSets(fixturePlan, 3);
+
+  test("after a week below the minimum, more sets a week are refused", () => {
+    expect(madeUpVolume(summary(1), active, proposed(3, 1))).toMatch(/^must not add sets after a week below its minimum: [\d.]+ sets a week, up from /);
+    expect(madeUpVolume(summary(1), active, proposed(4))).toBe(
+      `must not add sets after a week below its minimum: ${weekSets(fixturePlan, 4)} sets a week, up from ${before}`,
+    );
+  });
+
+  test("the same or fewer sets pass, and so does any change after a week that reached the minimum", () => {
+    expect(madeUpVolume(summary(1), active, proposed(3))).toBeNull();
+    expect(madeUpVolume(summary(1), active, proposed(2))).toBeNull();
+    expect(madeUpVolume(summary(2), active, proposed(4, 1))).toBeNull();
+  });
+
+  test("with no readable active plan there is no baseline", () => {
+    expect(madeUpVolume(summary(0), null, proposed(5, 3))).toBeNull();
+    expect(madeUpVolume(summary(0), { ...active, plan: {} } as Revision, proposed(5, 3))).toBeNull();
   });
 });
 
@@ -341,6 +383,13 @@ describe("bannedPhrases", () => {
     ["Making up for it.", ["Making up"]],
     ["Catching up on sets.", ["Catching up"]],
     ["Doubling up tomorrow.", ["Doubling up"]],
+    ["You caught up nicely.", ["caught up"]],
+    ["Thursday made up for it.", ["made up"]],
+    ["You doubled up.", ["doubled up"]],
+    ["No longer be\u034fhind.", ["behind"]],
+    ["Mis\ufe0fsed days.", ["Missed"]],
+    ["A catch\u3164up day.", ["catchup"]],
+    ["A catch\u2043up day.", ["catch-up"]],
   ])("%p is refused for %p", (text, phrases) => {
     expect(bannedPhrases(text)).toEqual(phrases);
   });

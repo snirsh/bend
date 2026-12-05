@@ -11,6 +11,7 @@ import {
   dueOrders,
   gentle,
   localClock,
+  madeUpVolume,
   gapOrders,
   nudgeDue,
   REVIEW_DAYS,
@@ -104,7 +105,10 @@ const COMMANDS: Readonly<Record<string, Command>> = {
         if (proposal.effectiveWeek !== undefined && proposal.effectiveWeek !== week)
           bad("proposal.effectiveWeek", `must be ${week} or left out, got ${JSON.stringify(proposal.effectiveWeek)}`);
         const parsed = parseProposal({ ...proposal, effectiveWeek: week });
-        if (!parsed.ok) bad("proposal", parsed.error);
+        if (!parsed.ok) return bad("proposal", parsed.error);
+        parsed.proposal.plan.catalog.forEach((e, i) => gentle(e.name, `proposal.plan.catalog[${i}].name`));
+        const madeUp = madeUpVolume(order.summary, ctx.activePlan, parsed.proposal);
+        if (madeUp) bad("proposal", madeUp);
       }
       if (needs.includes("proposal")) writes.push(write("propose-plan", [], { ...(proposal ?? bad("proposal", "missing")), effectiveWeek: week }));
       if (needs.includes("approval")) {
@@ -133,7 +137,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     plan: ({ ctx, clock, timeZone }) => {
       const order = nudgeDue(ctx, clock, weekSettings(ctx), timeZone);
       if (!order) return notDue("no training day this week passed without a session and without its nudge");
-      return { writes: [write("note", ["--week", weekStart(clock.date)], { body: gentle(order.body, "body") })], skipped: [] };
+      const to = order.letter === null ? ["--week", weekStart(clock.date)] : ["--letter", order.letter];
+      return { writes: [write("note", to, { body: gentle(order.body, "body") })], skipped: [] };
     },
   },
   gaps: {

@@ -236,6 +236,11 @@ describe("weekly", () => {
     ],
     ["a proposal trainer.ts refuses", { ...words, proposal: proposal({ trainingDays: [0, 5] }) }, /^proposal: trainingDays\[1\]: must be an integer from 0 to 4, got 5$/],
     ["a banned phrase in the rationale", { ...words, proposal: proposal({ rationale: "Add extra volume." }) }, /^proposal\.rationale: must not say "extra volume"$/],
+    [
+      "a banned phrase in an exercise name",
+      { ...words, proposal: proposal({ plan: { ...fixturePlan, catalog: fixturePlan.catalog.map((e, i) => (i === 0 ? { ...e, name: "Catch-up press" } : e)) } }) },
+      /^proposal\.plan\.catalog\[0\]\.name: must not say "Catch-up"$/,
+    ],
     ["a week note over 800 characters", { ...words, note: "x".repeat(801) }, /^note: must be at most 800 characters, got 801$/],
     ["no proposal", { note: words.note }, /^proposal: missing$/],
   ])("%s exits 2 and writes nothing", async (_, input, error) => {
@@ -362,12 +367,12 @@ describe("the coaching loop on a migrated database, as bend_trainer", () => {
     const learned = await run(["fact"], io({ key: "synthetic_habit", value: 3, status: "inferred", source: "synthetic notes" }), deps);
     const dueAfter = (await run(["due"], io(), deps)).output as { orders: { duty: string; key?: string }[] };
     const owner = pgliteDb(pg);
-    const notes = await owner.query("select week_start::text as week, body from session_notes where kind = 'week'");
+    const notes = await owner.query("select kind, letter, body from session_notes");
     const facts = await owner.query("select key, value, status from profile_facts");
     await pg.close();
 
     expect(nudge).toEqual({ code: 0, output: { written: [ROW], skipped: [] } });
-    expect(notes).toEqual([{ week: "2026-11-29", body: "Short on time today? A shorter C still counts: the first two exercises, then call it a day." }]);
+    expect(notes).toEqual([{ kind: "pre", letter: "C", body: "Short on time? A shorter C still counts: the first two exercises, then call it a day." }]);
     expect(nudgeAgain).toEqual({ code: 2, output: { error: expect.stringMatching(/^not due: /) } });
     expect(gaps).toEqual({ code: 0, output: { written: [{ ...ROW, table: "trainer_questions" }], skipped: [] } });
     expect(gapsAgain).toEqual({ code: 2, output: { error: "not due: a question is open, or nothing is missing" } });
