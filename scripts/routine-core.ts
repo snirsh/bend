@@ -176,10 +176,10 @@ export const nextLetter = (ctx: Context): SessionLetter => {
 const isNudge = (n: Note): boolean => n.body === nudgeText(n.letter) || n.body === nudgeText(null);
 
 /**
- * The trainer reviews that have their note for the next workout. In date order, each trainer pre note that is not a
- * nudge belongs to the latest review still without one, so a follow-up written on a later retry finds its review.
+ * Pairs trainer reviews with their notes for the next workout. In date order, each trainer pre note that is not a nudge
+ * belongs to the latest review still without one. `waiting` holds the reviews left without one, oldest first.
  */
-const followedUp = (notes: readonly Note[]): ReadonlySet<string> => {
+const followUps = (notes: readonly Note[]): { readonly done: ReadonlySet<string>; readonly waiting: readonly string[] } => {
   const waiting: string[] = [];
   const done = new Set<string>();
   // A review and its follow-up can share a millisecond, so a tie puts the review first.
@@ -192,13 +192,28 @@ const followedUp = (notes: readonly Note[]): ReadonlySet<string> => {
       if (review !== undefined) done.add(review);
     }
   }
-  return done;
+  return { done, waiting };
 };
 
+const reviewOf = (notes: readonly Note[], session: Session): Note | undefined =>
+  notes.find((n) => n.author === "trainer" && n.kind === "review" && n.sessionId === session.id);
+
+/**
+ * What a session still needs from the trainer. A next note goes to the latest review still without one, so while a
+ * later review also waits, this one waits too: only the latest is offered, and each note lands on its own review.
+ */
 export const sessionNeeds = ({ notes }: Context, session: Session): SessionNeed[] => {
-  const review = notes.find((n) => n.author === "trainer" && n.kind === "review" && n.sessionId === session.id);
+  const review = reviewOf(notes, session);
   if (!review) return ["review", "next"];
-  return followedUp(notes).has(review.id) ? [] : ["next"];
+  return followUps(notes).waiting.at(-1) === review.id ? ["next"] : [];
+};
+
+/** The session whose review gets its next note before this one's, or null when this one is not waiting behind another. */
+export const waitsBehind = ({ notes }: Context, session: Session): string | null => {
+  const review = reviewOf(notes, session);
+  const { waiting } = followUps(notes);
+  if (!review || !waiting.includes(review.id) || waiting.at(-1) === review.id) return null;
+  return notes.find((n) => n.id === waiting.at(-1))?.sessionId ?? null;
 };
 
 export const reviewsDue = (ctx: Context, clock: Clock): SessionOrder[] => {
@@ -209,9 +224,10 @@ export const reviewsDue = (ctx: Context, clock: Clock): SessionOrder[] => {
     next: `One focus for the next ${letter} workout: at most ${LIMITS.next} characters.`,
   };
   return ctx.sessions.flatMap((session, i): SessionOrder[] => {
-    if (session.source === "import_xlsx" || session.date < from || session.date > clock.date) return [];
+    if (session.source === "import_xlsx" || session.date > clock.date) return [];
     const needs = sessionNeeds(ctx, session);
-    if (needs.length === 0) return [];
+    // A review already written still gets its next note after the review window, or the reviews before it would wait for good.
+    if (needs.length === 0 || (needs.includes("review") && session.date < from)) return [];
     const since = plusDays(session.date, 1 - CHECKIN_DAYS);
     return [
       {

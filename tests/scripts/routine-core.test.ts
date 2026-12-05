@@ -6,6 +6,7 @@ import {
   madeUpVolume,
   weekSets,
   type Revision,
+  waitsBehind,
   nextLetter,
   nudgeDue,
   nudgeText,
@@ -261,6 +262,25 @@ describe("reviewsDue", () => {
     const nudge = note("pre", "2026-12-03T06:00:00.000Z", { letter: "B", body: nudgeText("B") });
     const due = reviewsDue(context({ sessions: [first, second], notes: [...reviews, nudge, nextForSecond] }), today);
     expect(due.map((o) => [o.session.id, o.needs])).toEqual([[first.id, ["next"]]]);
+  });
+
+  test("with two reviews waiting, only the later one is offered its next note; once written, the earlier one is", () => {
+    const [first, second] = [session("2026-12-02"), session("2026-12-03", { letter: "B" })];
+    const reviews = [note("review", "2026-12-02T18:00:00.000Z", { sessionId: first.id }), note("review", "2026-12-03T18:00:00.000Z", { sessionId: second.id })];
+    const due = (notes: readonly Note[]) => reviewsDue(context({ sessions: [first, second], notes }), today).map((o) => [o.session.id, o.needs]);
+    expect(due(reviews)).toEqual([[second.id, ["next"]]]);
+    expect(waitsBehind(context({ sessions: [first, second], notes: reviews }), first)).toBe(second.id);
+    const afterSecond = [...reviews, note("pre", "2026-12-04T08:00:00.000Z", { letter: "C" })];
+    expect(due(afterSecond)).toEqual([[first.id, ["next"]]]);
+    expect(waitsBehind(context({ sessions: [first, second], notes: afterSecond }), first)).toBeNull();
+    expect(due([...afterSecond, note("pre", "2026-12-04T08:05:00.000Z", { letter: "C" })])).toEqual([]);
+  });
+
+  test("a review that waits for its next note stays due after the review window", () => {
+    const old = session("2026-11-20");
+    expect(reviewsDue(context({ sessions: [old], notes: [note("review", "2026-11-20T18:00:00.000Z", { sessionId: old.id })] }), today)).toMatchObject([
+      { session: { id: old.id }, needs: ["next"] },
+    ]);
   });
 
   test("a next note written on a retry after a later review completes the earlier review", () => {

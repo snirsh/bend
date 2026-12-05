@@ -206,6 +206,21 @@ describe("session", () => {
     expect(second).toEqual({ code: 2, output: { error: `not due: session ${sessions.tuesday} is already reviewed` } });
   });
 
+  test("with two reviews waiting for their next notes, the earlier one waits until the later one has its own", async () => {
+    const { pg, sessions } = await seeded();
+    for (const id of [sessions.sunday, sessions.tuesday]) await run(["session", "--session", id], io(words), recording(pg, FRIDAY, 2).deps);
+    const { deps } = recording(pg, FRIDAY);
+    const earlierFirst = await run(["session", "--session", sessions.sunday], io({ next: words.next }), deps);
+    const later = await run(["session", "--session", sessions.tuesday], io({ next: words.next }), deps);
+    const earlier = await run(["session", "--session", sessions.sunday], io({ next: words.next }), deps);
+    const due = (await run(["due"], io(), deps)).output as { orders: { duty: string }[] };
+    await pg.close();
+    expect(earlierFirst).toEqual({ code: 2, output: { error: `not due: session ${sessions.sunday} gets its next note after session ${sessions.tuesday} gets its own` } });
+    expect(later).toEqual({ code: 0, output: { written: [ROW], skipped: ["review"] } });
+    expect(earlier).toEqual({ code: 0, output: { written: [ROW], skipped: ["review"] } });
+    expect(due.orders.filter((o) => o.duty === "session")).toEqual([]);
+  });
+
   test("takes a session id in capitals", async () => {
     const { pg, sessions } = await seeded();
     const result = await run(["session", "--session", sessions.tuesday.toUpperCase()], io(words), recording(pg, FRIDAY).deps);

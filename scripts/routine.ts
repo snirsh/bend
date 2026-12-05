@@ -18,6 +18,7 @@ import {
   sessionNeeds,
   sessionWords,
   TIME_ZONE,
+  waitsBehind,
   weeklyDue,
   weeklyWords,
   weekSettings,
@@ -73,6 +74,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
       const order = reviewsDue(ctx, clock).find((o) => o.session.id === id);
       if (!order) {
         const stored = ctx.sessions.find((s) => s.id === id);
+        const behind = stored ? waitsBehind(ctx, stored) : null;
+        if (behind) return notDue(`session ${id} gets its next note after session ${behind} gets its own`);
         return notDue(
           stored && sessionNeeds(ctx, stored).length === 0 ? `session ${id} is already reviewed` : `session ${id} is not an app session of the last ${REVIEW_DAYS} days`,
         );
