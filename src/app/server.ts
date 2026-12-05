@@ -107,6 +107,16 @@ export const sendSessions = async (sessions: readonly LoggedSession[], limit?: A
   return response.status;
 };
 
+/** The trainer feed's JSON body, or null for any other status, an unreadable body, a network failure or no answer in time. */
+export const fetchFeed = async (limit?: AbortSignal): Promise<unknown> => {
+  try {
+    const response = await fetch("/api/trainer/feed", { credentials: "same-origin", signal: limit ?? AbortSignal.timeout(REQUEST_MS) });
+    return response.status === 200 ? await response.json() : null;
+  } catch {
+    return null;
+  }
+};
+
 type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
 
 const LOCAL: Auth = { kind: "local" };

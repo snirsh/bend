@@ -74,15 +74,32 @@ export const openWeek = async (page: Page, date: string, sessions: readonly Retu
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 };
 
+/** A trainer note as GET /api/trainer/feed lists it, written at noon UTC on `day`. */
+export const trainerNote = (id: string, day: string, body: string, over: Record<string, unknown> = {}) => ({
+  id,
+  author: "trainer",
+  kind: "pre",
+  sessionId: null,
+  letter: "A",
+  weekStart: null,
+  body,
+  revisionId: null,
+  createdAt: `${day}T12:00:00.000Z`,
+  ...over,
+});
+
+export const trainerFeed = (...notes: unknown[]) => ({ activePlan: null, pendingProposals: [], notes, openQuestions: [] });
+
 export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregistered";
 
 const NOT_SIGNED_IN = { status: 401, json: { error: "not signed in" } };
 
 /**
- * Answers the auth probe and POST /api/sessions like a server in `state`. Routes added later take precedence, so a test
- * can answer the ceremonies itself, or pass a sync on to this one with `route.fallback()`.
+ * Answers the auth probe, POST /api/sessions and GET /api/trainer/feed like a server in `state`. With no `feed` the feed
+ * is 404, as before it ships. Routes added later take precedence, so a test can answer the ceremonies itself, or pass a
+ * sync on to this one with `route.fallback()`.
  */
-export const mockServer = (page: Page, state: ServerState) =>
+export const mockServer = (page: Page, state: ServerState, feed?: unknown) =>
   page.route("**/api/**", (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -94,6 +111,10 @@ export const mockServer = (page: Page, state: ServerState) =>
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
       const { sessions } = request.postDataJSON() as { sessions: unknown[] };
       return route.fulfill({ json: { inserted: sessions.length, duplicates: 0 } });
+    }
+    if (path === "/api/trainer/feed") {
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      return feed === undefined ? route.fulfill({ status: 404, json: { error: "not found" } }) : route.fulfill({ json: feed });
     }
     return route.fallback();
   });

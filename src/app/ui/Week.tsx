@@ -3,6 +3,7 @@ import { nextSession } from "../../engine/prescribe.ts";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { today } from "../today.ts";
+import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { activePlan } from "./useSession.ts";
 
@@ -17,6 +18,38 @@ const dayOfMonth = (date: CalendarDate): number => Number(date.slice(8, 10));
 const weekRange = (date: CalendarDate): string => {
   const [start, end] = [weekStart(date), weekEnd(date)];
   return `${month(start)} ${dayOfMonth(start)} – ${month(end) === month(start) ? "" : `${month(end)} `}${dayOfMonth(end)}`;
+};
+
+/** "Jan 6": the local day a note was written. */
+const noteDay = (iso: string): string => {
+  const d = new Date(iso);
+  return `${MONTHS[d.getMonth()]!} ${d.getDate()}`;
+};
+
+/** The trainer's notes as plain text with their line breaks: React escapes the body, so markup shows as written. */
+export const TrainerNotes = ({ notes }: { notes: readonly TrainerNote[] }) => {
+  const id = useId();
+  return (
+    <section className="now done-card" aria-labelledby={id}>
+      <h2 className="big-lab" id={id} style={{ margin: 0 }}>
+        Trainer notes
+      </h2>
+      {notes.length === 0 ? (
+        <p>No notes yet. Notes from your trainer will show here.</p>
+      ) : (
+        <ul className="notes">
+          {notes.map((note) => (
+            <li key={note.id}>
+              <p>{note.body}</p>
+              <time className="last" dateTime={note.createdAt}>
+                {noteDay(note.createdAt)}
+              </time>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 };
 
 const PENDING: Readonly<Record<Exclude<Slot["status"], "done">, string>> = { next: "Next", open: "Open", optional: "Optional", missed: "Missed" };
@@ -77,7 +110,7 @@ const prescribable = (
   }
 };
 
-export const Week = ({ history, session }: { history: readonly LoggedSession[]; session: SessionApi }) => {
+export const Week = ({ history, session, notes }: { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[] }) => {
   useRefreshOnShow();
   const id = useId();
   const now = today();
@@ -134,12 +167,7 @@ export const Week = ({ history, session }: { history: readonly LoggedSession[]; 
             {next.message}
           </p>
         )}
-        <section className="now done-card" aria-labelledby={`${id}-notes`}>
-          <h2 className="big-lab" id={`${id}-notes`} style={{ margin: 0 }}>
-            Trainer notes
-          </h2>
-          <p>No notes yet. Notes from your trainer will show here.</p>
-        </section>
+        <TrainerNotes notes={next.ok ? notesFor(notes, next.letter, now) : []} />
       </main>
     </>
   );

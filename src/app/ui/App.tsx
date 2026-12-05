@@ -6,6 +6,7 @@ import { sessionKey } from "../backup.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
+import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { SetStage } from "./SetStage.tsx";
@@ -14,7 +15,8 @@ import { useAuth } from "./useAuth.ts";
 import { activePlan, useSession } from "./useSession.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
-import { Week } from "./Week.tsx";
+import { useTrainerNotes } from "./useTrainerNotes.ts";
+import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
   const cues = import.meta.env.DEV ? devFixtureCues : undefined;
@@ -54,6 +56,7 @@ export const App = () => {
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, expire);
+  const notes = useTrainerNotes(auth);
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
@@ -87,13 +90,14 @@ export const App = () => {
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
       ) : (
         <>
-          {phase.kind === "week" && <Week history={phase.history} session={session} />}
+          {phase.kind === "week" && <Week history={phase.history} session={session} notes={notes} />}
           {phase.kind === "active" && (
             <Active
               workout={phase.workout}
               history={phase.history}
               session={session}
               timers={timers}
+              notes={notes}
               onLog={(set) => {
                 void session.log(set).then((saved) => saved && timers.act("rest", start));
               }}
@@ -142,17 +146,20 @@ const Active = ({
   history,
   session,
   timers,
+  notes,
   onLog,
 }: {
   workout: InProgress;
   history: readonly LoggedSession[];
   session: SessionApi;
   timers: TimersApi;
+  notes: readonly TrainerNote[];
   onLog: (set: LoggedSet) => void;
 }) => {
   const next = upNext(workout, history);
   const slot = next?.slot;
-  const { letter, mode } = workout.prescription;
+  const { letter, mode, date } = workout.prescription;
+  const forToday = notesFor(notes, letter, date);
   const blockSlots = slot ? workout.order.filter((o) => o.block === slot.block) : [];
   const blockIds = [...new Set(blockSlots.map((o) => o.exerciseId))];
   const pairTitle = blockIds.map((id) => cueFor(id, nameOf(id)).label).join(" + ");
@@ -195,6 +202,8 @@ const Active = ({
         <Ticker workout={workout} next={next ? { weight: next.weight, reps: next.reps } : null} />
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
+        {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
+        {forToday.length > 0 && <TrainerNotes notes={forToday} />}
       </main>
     </>
   );
