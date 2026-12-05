@@ -210,5 +210,5 @@ export const useSession = () => {
     [store, phase],
   );
 
-  return { phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile };
+  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile };
 };

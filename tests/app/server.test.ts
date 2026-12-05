@@ -1,5 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { probeAuth, type Auth } from "../../src/app/server.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { parseBackup } from "../../src/app/backup.ts";
+import { probeAuth, sendSessions, type Auth } from "../../src/app/server.ts";
+import { day, ex, rough, same, session } from "../fixtures/history.ts";
+import { ids } from "../fixtures/plan.ts";
 
 /** A response is built per request, since a body reads only once. */
 type Answer = (() => Response) | "network error" | "stall" | { readonly afterMs: number; readonly respond: () => Response };
@@ -131,5 +134,54 @@ describe("probeAuth", () => {
     const answers = { "/api/health": slow({ db: "ok" }), "/api/me": slow({ error: "not signed in" }, 401), "/api/auth/status": slow({ registered: true }) };
     expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(500))).toEqual({ kind: "signed-out", registered: true });
     expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(75))).toEqual({ kind: "local" });
+  });
+});
+
+describe("sendSessions", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const sessions = [session(day(0), "A", [ex(ids.bench, same(3, 60, 8, 2))]), rough(day(2), "B", [ex(ids.squat, same(3, 80, 8, 2))])];
+
+  /** Replaces the global fetch with `answer` and records each request. */
+  const serve = (answer: (init: RequestInit) => Promise<Response>) => {
+    const asked: { url: string; init: RequestInit }[] = [];
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      asked.push({ url, init });
+      return answer(init);
+    }) as unknown as typeof fetch;
+    return asked;
+  };
+
+  test("POSTs the sessions as a backup file the server can read, same-origin JSON, and resolves with the status", async () => {
+    const asked = serve(async () => new Response(JSON.stringify({ inserted: 1, duplicates: 1 }), { status: 200 }));
+    expect(await sendSessions(sessions)).toBe(200);
+    expect(asked).toHaveLength(1);
+    const [{ url, init }] = asked as [{ url: string; init: RequestInit }];
+    expect(url).toBe("/api/sessions");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+    const parsed = parseBackup(String(init.body), day(2));
+    expect(parsed.ok && parsed.backup.sessions).toEqual(sessions);
+  });
+
+  test.each([401, 409, 500, 503])("resolves with %p rather than throwing", async (status) => {
+    serve(async () => new Response(JSON.stringify({ error: "x" }), { status }));
+    expect(await sendSessions(sessions)).toBe(status);
+  });
+
+  test("a network failure rejects", async () => {
+    serve(() => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(sendSessions(sessions)).rejects.toThrow(TypeError);
+  });
+
+  test("a server that does not answer within the limit rejects", async () => {
+    serve((init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))));
+    const started = performance.now();
+    await expect(sendSessions(sessions, AbortSignal.timeout(20))).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

@@ -76,14 +76,25 @@ export const openWeek = async (page: Page, date: string, sessions: readonly Retu
 
 export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregistered";
 
-/** Answers the auth probe like a server in `state`. Routes added later take precedence, so a test can answer the ceremonies itself. */
+const NOT_SIGNED_IN = { status: 401, json: { error: "not signed in" } };
+
+/**
+ * Answers the auth probe and POST /api/sessions like a server in `state`. Routes added later take precedence, so a test
+ * can answer the ceremonies itself, or pass a sync on to this one with `route.fallback()`.
+ */
 export const mockServer = (page: Page, state: ServerState) =>
   page.route("**/api/**", (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
     if (path === "/api/health") return route.fulfill({ json: { db: state === "unprovisioned" ? "unprovisioned" : "ok" } });
-    if (path === "/api/me")
-      return state === "signed-in" ? route.fulfill({ json: { credentialId: "synthetic" } }) : route.fulfill({ status: 401, json: { error: "not signed in" } });
+    if (path === "/api/me") return state === "signed-in" ? route.fulfill({ json: { credentialId: "synthetic" } }) : route.fulfill(NOT_SIGNED_IN);
     if (path === "/api/auth/status") return route.fulfill({ json: { registered: state === "signed-out" } });
+    if (path === "/api/sessions" && request.method() === "POST") {
+      if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      const { sessions } = request.postDataJSON() as { sessions: unknown[] };
+      return route.fulfill({ json: { inserted: sessions.length, duplicates: 0 } });
+    }
     return route.fallback();
   });
 
@@ -109,6 +120,18 @@ export const logPrefilled = async (page: Page, fallbackWeight = 40) => {
   // A set counts as logged once its write commits and the ticker shows it done.
   await expect(done).toHaveCount(before + 1);
 };
+
+/** Logs one set, then saves the session with Finish early from the menu. */
+export const finishEarly = async (page: Page) => {
+  await logPrefilled(page);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Session [ABC] saved$/ })).toBeVisible();
+};
+
+/** The finished screen's line that says whether the server has the session. */
+export const syncLine = (page: Page) => page.getByRole("status").filter({ hasText: /^(Synced|Saved on this device)$/ });
 
 export const restTime = (page: Page) => page.locator('[data-timer="rest"] .time');
 
@@ -142,6 +165,21 @@ export const savedHistory = (page: Page) =>
         open.onsuccess = () => {
           const get = open.result.transaction("sessions").objectStore("sessions").getAll();
           get.onsuccess = () => resolve(get.result);
+          get.onerror = () => reject(get.error);
+        };
+      }),
+  );
+
+/** Reads the client keys the server has acknowledged straight from IndexedDB. */
+export const savedSyncedKeys = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction("state").objectStore("state").get("syncedKeys");
+          get.onsuccess = () => resolve(get.result ?? []);
           get.onerror = () => reject(get.error);
         };
       }),

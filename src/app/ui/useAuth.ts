@@ -5,6 +5,8 @@ import { logout, probeAuth, type Auth } from "../server.ts";
  * Starts "checking" and never holds up the app: the probe settles in the background, and any failure is local.
  * Signed out, the Sign in screen is offered only if the probe settled before the first tap, click or key press, so it never
  * replaces a screen in use. Otherwise, and after "Continue on this device", sign-in waits in the menu.
+ * While local, the probe runs again when the device comes back online or the app back into view, so an app opened
+ * offline at the gym still signs in and syncs later. A signed-out answer then waits in the menu too.
  */
 export const useAuth = () => {
   const [auth, setAuth] = useState<Auth>({ kind: "checking" });
@@ -34,6 +36,32 @@ export const useAuth = () => {
     };
   }, []);
 
+  // Read by the listeners below, which outlive the render they came from.
+  const latest = useRef(auth);
+  useEffect(() => {
+    latest.current = auth;
+  });
+
+  useEffect(() => {
+    let probing = false;
+    const reprobe = () => {
+      if (probing || latest.current.kind !== "local" || document.visibilityState !== "visible") return;
+      probing = true;
+      void probeAuth(fetch).then((found) => {
+        probing = false;
+        if (found.kind === "local") return;
+        if (found.kind === "signed-out") setDeferred(true);
+        setAuth((now) => (now.kind === "local" ? found : now));
+      });
+    };
+    window.addEventListener("online", reprobe);
+    document.addEventListener("visibilitychange", reprobe);
+    return () => {
+      window.removeEventListener("online", reprobe);
+      document.removeEventListener("visibilitychange", reprobe);
+    };
+  }, []);
+
   // One logout at a time, whichever menu sent it: a late second logout would clear a sign-in made after the first.
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -59,6 +87,9 @@ export const useAuth = () => {
     return true;
   }, []);
 
+  /** The server answered a request with 401. The App shows Sign in only on This Week, so a workout on screen stays. */
+  const expire = useCallback(() => setAuth((now) => (now.kind === "signed-in" ? { kind: "signed-out", registered: true } : now)), []);
+
   const defer = useCallback(() => setDeferred(true), []);
   const offerSignIn = useCallback(() => setDeferred(false), []);
 
@@ -68,6 +99,7 @@ export const useAuth = () => {
     signOut,
     signingOut,
     signOutError,
+    expire,
     signingIn: auth.kind === "signed-out" && !deferred,
     defer,
     offerSignIn: auth.kind === "signed-out" && deferred ? offerSignIn : null,

@@ -2,6 +2,7 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise } from "../../engine/types.ts";
+import { sessionKey } from "../backup.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
@@ -11,6 +12,7 @@ import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { useAuth } from "./useAuth.ts";
 import { activePlan, useSession } from "./useSession.ts";
+import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { Week } from "./Week.tsx";
 
@@ -50,17 +52,19 @@ const useHeadingFocus = (screen: string) => {
 export const App = () => {
   const timers = useTimers();
   const base = useSession();
-  const { auth, setAuth, signOut, signingOut, signOutError, signingIn, defer, offerSignIn } = useAuth();
+  const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
+  const { synced, sync } = useSync(base.store, auth, expire);
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
-    // Every way of finishing stops the rest and starts the cooldown.
+    // Every way of finishing stops the rest, starts the cooldown and sends the session.
     finish: async () => {
       const saved = await base.finish();
       if (saved) {
         timers.act("rest", skip);
         timers.act("cooldown", start);
+        sync();
       }
       return saved;
     },
@@ -100,7 +104,7 @@ export const App = () => {
               {session.saveError}
             </p>
           )}
-          {phase.kind === "finished" && <Finished logged={phase.session} session={session} timers={timers} />}
+          {phase.kind === "finished" && <Finished logged={phase.session} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />}
           {phase.kind === "failed" && (
             <>
               <AppBar meta="could not open storage" session={session} />
@@ -448,7 +452,7 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   );
 };
 
-const Finished = ({ logged, session, timers }: { logged: LoggedSession; session: SessionApi; timers: TimersApi }) => {
+const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; synced: boolean; session: SessionApi; timers: TimersApi }) => {
   const sets = logged.exercises.reduce((n, e) => n + e.sets.length, 0);
   return (
     <>
@@ -459,6 +463,9 @@ const Finished = ({ logged, session, timers }: { logged: LoggedSession; session:
           <div className="sub">
             {sets} sets · {logged.exercises.length} moves{logged.tags.includes("rough-night") ? " · rough night" : ""}
           </div>
+          <p className="sub" role="status">
+            {synced ? "Synced" : "Saved on this device"}
+          </p>
         </div>
         <section className="now done-card" aria-labelledby="saved-list">
           <h2 className="kicker" id="saved-list" style={{ margin: 0 }}>
