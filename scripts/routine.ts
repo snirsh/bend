@@ -1,19 +1,16 @@
-// The trainer routine: what the coach does next, and the writes that do it. Every read and write runs a
-// scripts/trainer.ts command in this process, so its role check, refusals and redaction hold here too. Plans are only
-// ever proposed: each proposal goes to Snir as a plan-approval question.
-// Usage: bun scripts/routine.ts <command> [flags]   (connects to BEND_TRAINER_DATABASE_URL; JSON from --file or stdin)
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { neonDb, type Row } from "../server/db.ts";
 import { uuid } from "../server/trainer.ts";
 import { bad, ParseError } from "../src/engine/validate.ts";
+import { parseProposal } from "../src/plan/revision.ts";
 import { weekStart } from "../src/plan/week.ts";
 import {
   CONTEXT_WEEKS,
   dueOrders,
   gentle,
   localClock,
-  nextGap,
+  gapOrders,
   nudgeDue,
   REVIEW_DAYS,
   reviewsDue,
@@ -31,37 +28,28 @@ import { redact, run as runTrainer, type Deps, type Io, type Outcome } from "./t
 type Door = "context" | "note" | "ask" | "fact" | "propose-plan";
 const DOORS: ReadonlySet<string> = new Set<Door>(["context", "note", "ask", "fact", "propose-plan"]);
 
-/** The routine's one way to the database: one of these scripts/trainer.ts commands, with `input` as its stdin. */
 export const trainer = (deps: Deps, name: Door, args: readonly string[], input = ""): Promise<Outcome> => {
   if (!DOORS.has(name)) throw new Error(`the routine runs only these scripts/trainer.ts commands: ${[...DOORS].join(", ")}`);
   return runTrainer([name, ...args], { stdin: async () => input, readFile: () => Promise.reject(new Error("the routine passes input on stdin")) }, deps);
 };
 
-/** One trainer.ts write. `input` gets the rows written so far in this run, so a question can name the proposal before it. */
 type Write = { readonly name: Door; readonly args: readonly string[]; readonly input: (written: readonly Row[]) => string };
-/** What a command writes, in order, and the parts of its duty that already exist. */
 type Plan = { readonly writes: readonly Write[]; readonly skipped: readonly string[] };
-/** What a command sees once the context is read. */
 type Day = { readonly ctx: Context; readonly clock: Clock; readonly timeZone: string; readonly now: string };
 type Flags = Readonly<Record<string, string | undefined>>;
 type Input = { readonly value: unknown; readonly raw: string };
 
 type Command = {
-  /** Its own flags, each taking a value. */
   readonly flags: readonly string[];
-  /** Whether it reads a JSON object from --file or stdin. */
   readonly json: boolean;
-  /** Whether it writes, and so takes --dry-run. */
   readonly writes: boolean;
-  /** Its writes, or its outcome when it has none. Throws a ParseError on bad input. */
   readonly plan: (day: Day, flags: Flags, input: Input) => Plan | Outcome;
 };
 
 const fail = (code: 1 | 2, error: string): Outcome => ({ code, output: { error } });
 const notDue = (reason: string): Outcome => fail(2, `not due: ${reason}`);
 const write = (name: Door, args: readonly string[], input: unknown): Write => ({ name, args, input: () => JSON.stringify(input) });
-/** Stands in for a proposal that only the real run will write, so its question can be checked with a dry run first. */
-const NIL = "00000000-0000-0000-0000-000000000000";
+const PROPOSAL_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 
 const COMMANDS: Readonly<Record<string, Command>> = {
   due: {
@@ -79,7 +67,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     json: true,
     writes: true,
     plan: ({ ctx, clock }, flags, { value }) => {
-      const id = uuid(flags.session, "--session");
+      const id = uuid(flags.session, "--session").toLowerCase();
       const words = sessionWords(value);
       const order = reviewsDue(ctx, clock).find((o) => o.session.id === id);
       if (!order) {
@@ -110,21 +98,28 @@ const COMMANDS: Readonly<Record<string, Command>> = {
       const { week, needs, proposalId } = order;
       const writes: Write[] = [];
       if (needs.includes("note")) writes.push(write("note", ["--week", week], { body: words.note ?? bad("note", "missing") }));
-      if (needs.includes("proposal")) {
-        const proposal = words.proposal ?? bad("proposal", "missing");
+      const proposal = words.proposal;
+      if (proposal) {
         if (proposal.effectiveWeek !== undefined && proposal.effectiveWeek !== week)
           bad("proposal.effectiveWeek", `must be ${week} or left out, got ${JSON.stringify(proposal.effectiveWeek)}`);
-        writes.push(write("propose-plan", [], { ...proposal, effectiveWeek: week }));
+        const parsed = parseProposal({ ...proposal, effectiveWeek: week });
+        if (!parsed.ok) bad("proposal", parsed.error);
       }
+      if (needs.includes("proposal")) writes.push(write("propose-plan", [], { ...(proposal ?? bad("proposal", "missing")), effectiveWeek: week }));
       if (needs.includes("approval")) {
         const pending = ctx.pendingProposals.find((p) => p.id === proposalId);
         const body = gentle(`Plan for the week of ${week}: accept or reject?`, "body");
-        const context = pending ? gentle(pending.reason, "rationale") : words.proposal?.rationale;
+        const context = pending ? pending.reason : words.proposal?.rationale;
         writes.push({
           name: "ask",
           args: [],
           input: (written) =>
-            JSON.stringify({ kind: "plan-approval", proposal: proposalId ?? written.find((row) => row.table === "plan_revisions")?.id ?? NIL, body, context }),
+            JSON.stringify({
+              kind: "plan-approval",
+              proposal: proposalId ?? written.find((row) => row.table === "plan_revisions")?.id ?? PROPOSAL_PLACEHOLDER,
+              body,
+              context,
+            }),
         });
       }
       return { writes, skipped: (["note", "proposal", "approval"] as const).filter((part) => !needs.includes(part)) };
@@ -145,7 +140,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     json: false,
     writes: true,
     plan: ({ ctx }) => {
-      const ask = nextGap(ctx).find((o) => o.duty === "ask");
+      const ask = gapOrders(ctx).find((o) => o.duty === "ask");
       if (!ask) return notDue("a question is open, or nothing is missing");
       const options = ask.options.map((option, i) => gentle(option, `options[${i}]`));
       return { writes: [write("ask", [], { body: gentle(ask.body, "body"), options })], skipped: [] };
@@ -155,17 +150,19 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     flags: [],
     json: true,
     writes: true,
-    // Any fact the coach learns, not only an answer to a gap question. trainer.ts checks the input.
     plan: (_day, _flags, { raw }) => ({ writes: [{ name: "fact", args: [], input: () => raw }], skipped: [] }),
   },
 };
 
+/** trainer.ts offers --allow-role-mismatch on a wrong role; the routine has no such flag. */
+const withoutRoleOverride = (outcome: Outcome): Outcome => {
+  const error = (outcome.output as { error?: unknown }).error;
+  if (typeof error !== "string" || !error.includes("--allow-role-mismatch")) return outcome;
+  return { ...outcome, output: { error: error.replace(/ Pass --allow-role-mismatch.*$/, " The routine runs only as bend_trainer.") } };
+};
+
 const USAGE = `usage: bun scripts/routine.ts <${Object.keys(COMMANDS).join(" | ")}> [flags]`;
 
-/**
- * Checks every write with a trainer.ts dry run, so a bad one writes nothing, then writes them in order. A write that
- * fails after others went in leaves them in place: the next run derives what is still missing from the stored rows.
- */
 const apply = async (deps: Deps, { writes, skipped }: Plan, dryRun: boolean): Promise<Outcome> => {
   const checked: unknown[] = [];
   for (const w of writes) {
@@ -223,7 +220,7 @@ export const run = async (argv: readonly string[], io: Io, deps: Deps): Promise<
     }
   }
   const context = await trainer(deps, "context", ["--weeks", String(CONTEXT_WEEKS)]);
-  if (context.code !== 0) return context;
+  if (context.code !== 0) return withoutRoleOverride(context);
   let result: Plan | Outcome;
   try {
     const flags = Object.fromEntries(command.flags.map((flag) => [flag, values[flag] as string | undefined]));

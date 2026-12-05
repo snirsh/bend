@@ -15,11 +15,8 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SECRET = "synthetic-secret-pw";
 const URL_AS_TRAINER = `postgres://bend_trainer:${SECRET}@db.invalid/bend`;
 // Asia/Jerusalem is UTC+2 in December.
-/** Thursday 2026-12-03, 10:00 local. */
 const THURSDAY = new Date("2026-12-03T08:00:00Z");
-/** Friday 2026-12-04, 10:00 local: a rest day, outside the weekly window. */
 const FRIDAY = new Date("2026-12-04T08:00:00Z");
-/** Saturday 2026-12-05, 18:00 local: the weekly window for the week of 2026-12-06 has just opened. */
 const SATURDAY_EVENING = new Date("2026-12-05T16:00:00Z");
 
 const io = (input?: unknown): Io => ({
@@ -29,10 +26,6 @@ const io = (input?: unknown): Io => ({
 
 type Statement = { readonly kind: "query" | "snapshot"; readonly text: string };
 
-/**
- * Deps that connect as bend_trainer to `pg` and record every statement sent: `query` is how trainer.ts writes, and
- * `snapshot` how it reads. With `failing`, that call to `query` (counted from 1) fails as a dropped connection would.
- */
 const recording = (pg: PGlite, now: Date, failing?: number) => {
   const statements: Statement[] = [];
   const db = pgliteDb(pg, "bend_trainer");
@@ -54,7 +47,6 @@ const recording = (pg: PGlite, now: Date, failing?: number) => {
   return { deps, statements, writes: () => statements.filter((s) => s.kind === "query") };
 };
 
-/** Deps whose database fails every call, recording each connection. */
 const untouchable = (env: Deps["env"] = { BEND_TRAINER_DATABASE_URL: URL_AS_TRAINER }) => {
   const opened: string[] = [];
   const fail = (): never => {
@@ -78,7 +70,6 @@ const logged = async (app: Db, date: string, letter: string): Promise<string> =>
   return String(row!.id);
 };
 
-/** The owner's active plan, and what the app logged as bend_app: sessions on Sunday and Tuesday, and two check-ins. */
 const seeded = async () => {
   const pg = await migratedPglite();
   await pg.exec("insert into plan_revisions (author, status, reason, plan) values ('app', 'active', 'Synthetic start', '{}')");
@@ -104,14 +95,14 @@ beforeAll(async () => {
 });
 afterAll(() => shared.pg.close());
 
-/** Deps on the database the tests share. Its first write fails, so a test that should write nothing cannot change what the next one reads. */
-const onShared = (now: Date) => recording(shared.pg, now, 1);
+const FIRST_WRITE_FAILS = 1;
+const onShared = (now: Date) => recording(shared.pg, now, FIRST_WRITE_FAILS);
 
 describe("refusals", () => {
   const APP_URL = `postgres://bend_app:${SECRET}@db.invalid/bend`;
   test.each([
     ["no BEND_TRAINER_DATABASE_URL", ["due"], {}, /^Set BEND_TRAINER_DATABASE_URL/],
-    ["a bend_app URL", ["due"], { BEND_TRAINER_DATABASE_URL: APP_URL }, /connects as "bend_app", not bend_trainer/],
+    ["a bend_app URL", ["due"], { BEND_TRAINER_DATABASE_URL: APP_URL }, /connects as "bend_app", not bend_trainer\. The routine runs only as bend_trainer\.$/],
     ["BUN_CONFIG_VERBOSE_FETCH set", ["due"], { BEND_TRAINER_DATABASE_URL: URL_AS_TRAINER, BUN_CONFIG_VERBOSE_FETCH: "curl" }, /^Unset BUN_CONFIG_VERBOSE_FETCH/],
     [
       "--allow-role-mismatch, which the routine does not take",
@@ -153,7 +144,6 @@ describe("due", () => {
     const { deps } = onShared(SATURDAY_EVENING);
     const result = await run(["due", "--tz", "UTC"], io(), deps);
     const output = result.output as { timeZone: string; orders: { duty: string; command: string }[] };
-    // 16:00 UTC is before 18:00 there, so the weekly window is still closed.
     expect(output.orders.map((o) => o.duty)).toEqual(["session", "session", "ask"]);
     expect(output.orders.every((o) => o.command.endsWith(" --tz UTC"))).toBe(true);
   });
@@ -216,6 +206,13 @@ describe("session", () => {
     expect(second).toEqual({ code: 2, output: { error: `not due: session ${sessions.tuesday} is already reviewed` } });
   });
 
+  test("takes a session id in capitals", async () => {
+    const { pg, sessions } = await seeded();
+    const result = await run(["session", "--session", sessions.tuesday.toUpperCase()], io(words), recording(pg, FRIDAY).deps);
+    await pg.close();
+    expect(result).toEqual({ code: 0, output: { written: [ROW, ROW], skipped: [] } });
+  });
+
   test("a write that fails after the review keeps it, and the rerun writes only the next note", async () => {
     const { pg, sessions } = await seeded();
     const broken = await run(["session", "--session", sessions.sunday], io(words), recording(pg, FRIDAY, 2).deps);
@@ -237,7 +234,7 @@ describe("weekly", () => {
       { ...words, proposal: proposal({ effectiveWeek: "2026-12-13" }) },
       /^proposal\.effectiveWeek: must be 2026-12-06 or left out/,
     ],
-    ["a proposal trainer.ts refuses", { ...words, proposal: proposal({ trainingDays: [0, 5] }) }, /^trainingDays\[1\]: must be an integer from 0 to 4, got 5$/],
+    ["a proposal trainer.ts refuses", { ...words, proposal: proposal({ trainingDays: [0, 5] }) }, /^proposal: trainingDays\[1\]: must be an integer from 0 to 4, got 5$/],
     ["a banned phrase in the rationale", { ...words, proposal: proposal({ rationale: "Add extra volume." }) }, /^proposal\.rationale: must not say "extra volume"$/],
     ["a week note over 800 characters", { ...words, note: "x".repeat(801) }, /^note: must be at most 800 characters, got 801$/],
     ["no proposal", { note: words.note }, /^proposal: missing$/],
@@ -260,6 +257,30 @@ describe("weekly", () => {
     });
     expect(rerun).toEqual({ code: 0, output: { written: [{ ...ROW, table: "trainer_questions" }], skipped: ["note", "proposal"] } });
     expect(questions).toEqual([{ proposal: proposed!.id, context: words.proposal.rationale }]);
+  });
+
+  /** A database with a trainer proposal for the week of 2026-12-06 made through scripts/trainer.ts, with no question. */
+  const proposedOutside = async (rationale: string) => {
+    const seed = await seeded();
+    const made = await runTrainer(["propose-plan"], io(proposal({ rationale, effectiveWeek: "2026-12-06" })), recording(seed.pg, SATURDAY_EVENING).deps);
+    expect(made.code).toBe(0);
+    return seed;
+  };
+
+  test("a proposal that is not needed is still checked, and a bad one writes nothing", async () => {
+    const { pg } = await proposedOutside("Synthetic rationale.");
+    const { deps, writes } = recording(pg, SATURDAY_EVENING);
+    const result = await run(["weekly"], io({ note: words.note, proposal: { rationale: "Synthetic.", status: "active", plan: 5 } }), deps);
+    await pg.close();
+    expect(result).toEqual({ code: 2, output: { error: expect.stringMatching(/^proposal: /) } });
+    expect(writes()).toEqual([]);
+  });
+
+  test("a stored proposal whose reason holds a banned word still gets its note and question", async () => {
+    const { pg } = await proposedOutside("You fell behind, so fewer days.");
+    const result = await run(["weekly"], io({ note: words.note }), recording(pg, SATURDAY_EVENING).deps);
+    await pg.close();
+    expect(result).toEqual({ code: 0, output: { written: [ROW, { ...ROW, table: "trainer_questions" }], skipped: ["proposal"] } });
   });
 
   test("outside the window it is not due", async () => {
@@ -320,7 +341,6 @@ describe("the coaching loop on a migrated database, as bend_trainer", () => {
       },
     ]);
     expect(weekNotes).toEqual([{ author: "trainer", body: "Synthetic week note." }]);
-    // The approval question is open, so no gap question either.
     expect(after).toMatchObject({ code: 0, output: { orders: [] } });
     expect(again).toEqual({ code: 2, output: { error: expect.stringMatching(/^not due: /) } });
     expect(activation).toEqual({ code: 1, output: { error: expect.stringMatching(/^propose-only: /), code: "P0001" } });
@@ -328,7 +348,6 @@ describe("the coaching loop on a migrated database, as bend_trainer", () => {
 
   test("a nudge after a quiet training day, once; then a gap question, its answer, and the fact", async () => {
     const { pg } = await seeded();
-    // Wednesday passed with no session.
     const { deps } = recording(pg, THURSDAY);
     const nudge = await run(["nudge"], io(), deps);
     const nudgeAgain = await run(["nudge"], io(), deps);
@@ -358,7 +377,6 @@ describe("the coaching loop on a migrated database, as bend_trainer", () => {
     ]);
     expect(fact).toEqual({ code: 0, output: { written: [{ ...ROW, table: "profile_facts" }], skipped: [] } });
     expect(learned).toEqual({ code: 0, output: { written: [{ ...ROW, table: "profile_facts" }], skipped: [] } });
-    // The stored answer closes the fact order, and the next gap waits for no open question.
     expect(dueAfter.orders.map((o) => [o.duty, o.key ?? null])).toEqual([
       ["session", null],
       ["session", null],
@@ -370,6 +388,31 @@ describe("the coaching loop on a migrated database, as bend_trainer", () => {
         { key: "synthetic_habit", value: 3, status: "inferred" },
       ]),
     );
+  });
+});
+
+describe("gaps", () => {
+  test("an answer to a question asked before the context window becomes a fact order, and the question is not asked again", async () => {
+    const { pg } = await seeded();
+    const goal = "What do you most want from training right now?";
+    const [asked] = (
+      await pg.query<{ id: string }>("insert into trainer_questions (body, options, created_at) values ($1, $2, '2026-09-01T08:00:00Z') returning id::text as id", [
+        goal,
+        JSON.stringify(["Get stronger", "Stay consistent"]),
+      ])
+    ).rows;
+    await pgliteDb(pg, "bend_app").query("insert into trainer_answers (question_id, body) values ($1, 'Stay consistent')", [asked!.id]);
+    const { deps, writes } = recording(pg, THURSDAY);
+    const due = (await run(["due"], io(), deps)).output as { orders: { duty: string; key?: string; answer?: string }[] };
+    const gapOrders = due.orders.filter((o) => o.duty === "fact" || o.duty === "ask");
+    const gaps = await run(["gaps"], io(), deps);
+    await pg.close();
+    expect(gapOrders.map((o) => [o.duty, o.key, o.answer ?? null])).toEqual([
+      ["fact", "goal", "Stay consistent"],
+      ["ask", "session_minutes", null],
+    ]);
+    expect(gaps.code).toBe(0);
+    expect(writes().length).toBe(1);
   });
 });
 

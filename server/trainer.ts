@@ -51,12 +51,13 @@ const QUESTION = `json_build_object('id', q.id, 'kind', case when q.proposal_id 
     from trainer_answers a where a.question_id = q.id
   ), '[]'))`;
 
-/** Every open question, plus those asked at or after `since` (an ISO timestamp, or null for none), oldest first. */
+/** Every open question, plus those asked or answered at or after `since` (an ISO timestamp, or null for none), oldest first. */
 const questions = (since: string | null): Query => ({
   text: `
     select coalesce(json_agg(${QUESTION} order by q.created_at, q.id), '[]') as value
     from trainer_questions q
-    where not exists (select 1 from trainer_answers a where a.question_id = q.id) or q.created_at >= $1::timestamptz`,
+    where not exists (select 1 from trainer_answers a where a.question_id = q.id) or q.created_at >= $1::timestamptz
+      or exists (select 1 from trainer_answers a where a.question_id = q.id and a.created_at >= $1::timestamptz)`,
   params: [since],
 });
 
@@ -102,7 +103,6 @@ const FACTS: Query = {
     from (select distinct on (key) * from profile_facts order by key, created_at desc, id desc) f`,
 };
 
-/** The latest 30 check-ins, newest first. */
 const CHECKINS: Query = {
   text: `
     select coalesce(json_agg(json_build_object('date', c.date, 'sleepHours', c.sleep_hours::float8, 'bodyweightKg', c.bodyweight_kg::float8)
@@ -117,7 +117,6 @@ export const snapshot = async <K extends string>(db: Db, queries: Readonly<Recor
   return Object.fromEntries(names.map((name, i) => [name, results[i]![0]!.value])) as Record<K, unknown>;
 };
 
-/** What the trainer reads before it writes: sessions, notes and questions since `since`, the current state, and the latest check-ins. */
 export const trainerContext = (db: Db, since: Date) => {
   const at = since.toISOString();
   return snapshot(db, {

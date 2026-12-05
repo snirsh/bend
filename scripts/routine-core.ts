@@ -1,24 +1,14 @@
-// The trainer routine's rules: what is due, and the checks on every text it writes. Pure: scripts/routine.ts reads the
-// context, passes the clock, and makes every write.
 import type { CalendarDate, SessionLetter } from "../src/engine/types.ts";
 import { bad, object, text } from "../src/engine/validate.ts";
 import { DEFAULT_WEEK, isTrainingDay, plusDays, weekday, weekStart, type WeekSettings } from "../src/plan/week.ts";
 
 export const TIME_ZONE = "Asia/Jerusalem";
-/** The coach's texts, in characters once trimmed. */
 export const LIMITS = { review: 500, next: 300, week: 800, rationale: 600 } as const;
-/** A session order carries the session and the ones before it, this many in all. */
 export const RECENT = 6;
-/** A session is due for review for this many days, its own date included. */
 export const REVIEW_DAYS = 7;
-/** A session order carries the check-ins of this many days, up to and including the session's. */
 export const CHECKIN_DAYS = 14;
-/** How many weeks of sessions, notes and questions the routine reads. */
 export const CONTEXT_WEEKS = 6;
-/** The weekly duty opens at 18:00 on the day before the week's first training day. */
 export const EVENING_MINUTE = 18 * 60;
-
-// The shapes `bun scripts/trainer.ts context` prints. server/trainer.ts builds them in SQL.
 
 export type Revision = {
   readonly id: string;
@@ -60,7 +50,6 @@ export type Question = {
   readonly id: string;
   readonly kind: "question" | "plan-approval";
   readonly proposalId: string | null;
-  /** Set only on a plan-approval question. */
   readonly proposal: Revision | null;
   readonly body: string;
   readonly options: readonly string[] | null;
@@ -91,31 +80,24 @@ export type Checkin = { readonly date: CalendarDate; readonly sleepHours: number
 export type Context = {
   readonly activePlan: Revision | null;
   readonly pendingProposals: readonly Pending[];
-  /** In date order, then insertion order. */
   readonly sessions: readonly Session[];
   readonly questions: readonly Question[];
-  /** The latest row of each key. */
   readonly facts: readonly Fact[];
-  /** Oldest first. */
   readonly notes: readonly Note[];
-  /** Newest first. */
   readonly checkins: readonly Checkin[];
 };
 
-/** A wall clock in the routine's time zone: the date, and the minute of that day. */
 export type Clock = { readonly date: CalendarDate; readonly minute: number };
 
 type SessionNeed = "review" | "next";
 type WeeklyNeed = "note" | "proposal" | "approval";
 export type WeekSummary = WeekSettings & {
-  /** The Sunday of the week that ended. */
-  readonly week: CalendarDate;
+  readonly ended: CalendarDate;
   readonly sessions: readonly Session[];
   readonly checkins: readonly Checkin[];
   readonly done: number;
 };
 
-/** What the coach does next. `command` is the shell line that does it; `input` describes the JSON it reads. */
 export type SessionOrder = {
   readonly duty: "session";
   readonly session: Session;
@@ -128,21 +110,18 @@ export type SessionOrder = {
 };
 export type WeeklyOrder = {
   readonly duty: "weekly";
-  /** The Sunday of the week the plan is for. */
   readonly week: CalendarDate;
   readonly summary: WeekSummary;
   readonly activePlan: Revision | null;
   readonly needs: readonly WeeklyNeed[];
-  /** A proposal for the week that still needs its approval question. */
   readonly proposalId?: string;
   readonly command: string;
   readonly input: Readonly<Partial<Record<"note" | "proposal", string>>>;
 };
 export type NudgeOrder = {
   readonly duty: "nudge";
-  /** The training day that passed with no session. */
   readonly day: CalendarDate;
-  readonly letter: SessionLetter;
+  readonly letter: SessionLetter | null;
   readonly body: string;
   readonly command: string;
 };
@@ -157,7 +136,7 @@ export type FactOrder = {
 };
 export type Order = SessionOrder | WeeklyOrder | NudgeOrder | AskOrder | FactOrder;
 
-/** `now` on the wall clock of `timeZone`, never the machine's. Throws a RangeError for a zone Intl does not know. */
+/** Throws a RangeError for a zone Intl does not know. */
 export const localClock = (now: Date, timeZone: string): Clock => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -174,7 +153,6 @@ export const localClock = (now: Date, timeZone: string): Clock => {
 
 export const localDate = (iso: string, timeZone: string): CalendarDate => localClock(new Date(iso), timeZone).date;
 
-/** The active plan's week, or the app's default while no plan is active. */
 export const weekSettings = ({ activePlan }: Context): WeekSettings =>
   activePlan === null
     ? DEFAULT_WEEK
@@ -186,23 +164,17 @@ export const weekSettings = ({ activePlan }: Context): WeekSettings =>
 
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
 
-/** The rotation letter after the latest session that has one; A when none has. */
 export const nextLetter = ({ sessions }: Context): SessionLetter => {
   const last = sessions.filter((s) => s.letter !== null).at(-1)?.letter;
   return last ? NEXT_LETTER[last] : "A";
 };
 
-/**
- * A trainer review, then a trainer note for the next workout written at or after it. Both come from the stored notes,
- * so a run that stopped between the two writes leaves only the second to do.
- */
 export const sessionNeeds = ({ notes }: Context, session: Session): SessionNeed[] => {
   const review = notes.find((n) => n.author === "trainer" && n.kind === "review" && n.sessionId === session.id);
   if (!review) return ["review", "next"];
   return notes.some((n) => n.author === "trainer" && n.kind === "pre" && n.createdAt >= review.createdAt) ? [] : ["next"];
 };
 
-/** App sessions of the last REVIEW_DAYS days that still need something from the trainer. */
 export const reviewsDue = (ctx: Context, clock: Clock): SessionOrder[] => {
   const from = plusDays(clock.date, 1 - REVIEW_DAYS);
   const letter = nextLetter(ctx);
@@ -230,17 +202,11 @@ export const reviewsDue = (ctx: Context, clock: Clock): SessionOrder[] => {
   });
 };
 
-/**
- * The plan for a week is due from EVENING_MINUTE on the day before its first training day until that day ends, until
- * its trainer week note and a plan-approval question on a trainer proposal for it exist. Only local dates and minutes
- * are compared, so a change of clocks cannot move the window.
- */
 export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): WeeklyOrder | null => {
   const first = Math.min(...settings.trainingDays);
   const thisWeek = weekStart(clock.date);
-  const week = [thisWeek, plusDays(thisWeek, 7)].find(
-    (w) => (clock.date === plusDays(w, first - 1) && clock.minute >= EVENING_MINUTE) || clock.date === plusDays(w, first),
-  );
+  const planEvening = (w: CalendarDate): boolean => (clock.date === plusDays(w, first - 1) && clock.minute >= EVENING_MINUTE) || clock.date === plusDays(w, first);
+  const week = [thisWeek, plusDays(thisWeek, 7)].find(planEvening);
   if (week === undefined) return null;
   const noted = ctx.notes.some((n) => n.author === "trainer" && n.kind === "week" && n.weekStart === week);
   const asked = ctx.questions.some((q) => q.proposal?.author === "trainer" && q.proposal.effectiveWeek === week);
@@ -259,7 +225,7 @@ export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): W
   return {
     duty: "weekly",
     week,
-    summary: { week: ended, sessions, checkins: ctx.checkins.filter((c) => c.date >= ended && c.date < week), done: sessions.length, ...settings },
+    summary: { ended, sessions, checkins: ctx.checkins.filter((c) => c.date >= ended && c.date < week), done: sessions.length, ...settings },
     activePlan: ctx.activePlan,
     needs,
     ...(proposal ? { proposalId: proposal.id } : {}),
@@ -268,12 +234,9 @@ export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): W
   };
 };
 
-export const nudgeText = (letter: SessionLetter): string => `Short on time today? A shorter ${letter} still counts: the first two exercises, then call it a day.`;
+export const nudgeText = (letter: SessionLetter | null): string =>
+  `Short on time today? A shorter ${letter ?? "workout"} still counts: the first two exercises, then call it a day.`;
 
-/**
- * One offer of a shorter session, on a training day with nothing logged yet, when the latest training day before it this
- * week passed with no session and the week's slots are not full.
- */
 export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, timeZone: string): NudgeOrder | null => {
   const today = clock.date;
   const week = weekStart(today);
@@ -283,14 +246,11 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
   if (earlier.length === 0) return null;
   const day = plusDays(week, Math.max(...earlier));
   if (ctx.sessions.some((s) => s.date === day)) return null;
-  // A week note written after `day` is the nudge for it. The weekly note is written by the end of the week's first
-  // training day, which is never after `day`, so it never counts.
   if (ctx.notes.some((n) => n.author === "trainer" && n.kind === "week" && n.weekStart === week && localDate(n.createdAt, timeZone) > day)) return null;
-  const letter = nextLetter(ctx);
+  const letter = ctx.sessions.some((s) => s.letter !== null) ? nextLetter(ctx) : null;
   return { duty: "nudge", day, letter, body: nudgeText(letter), command: "bun scripts/routine.ts nudge" };
 };
 
-/** Words that scold. The routine offers; it never makes a session something owed. */
 const BANNED: readonly RegExp[] = [
   /\bmake[\s-]*up\b/i,
   /\bcatch[\s-]*up\b/i,
@@ -301,57 +261,51 @@ const BANNED: readonly RegExp[] = [
   /\bpenal(?:ty|ties|i[sz]e[sd]?|i[sz]ing)\b/i,
 ];
 
-/** The banned phrases `text` holds, as written there. Empty when it passes. */
-export const tone = (text: string): string[] => BANNED.flatMap((phrase) => phrase.exec(text)?.[0] ?? []);
+/** Soft hyphens vanish and typographic dashes count as a hyphen, so "make\u2011up" is caught like "make-up". */
+const plainHyphens = (text: string): string => text.replace(/\u00ad/g, "").replace(/[\u2010-\u2015\u2212]/g, "-");
 
-/** `s`, unless it holds a banned phrase. */
+export const bannedPhrases = (text: string): string[] => BANNED.flatMap((phrase) => phrase.exec(plainHyphens(text))?.[0] ?? []);
+
 export const gentle = (s: string, path: string): string => {
-  const banned = tone(s);
+  const banned = bannedPhrases(s);
   return banned.length === 0 ? s : bad(path, `must not say ${banned.map((p) => JSON.stringify(p)).join(", ")}`);
 };
 
-/** `v` trimmed, when it is a non-empty, gentle text of at most `limit` characters. */
-export const say = (v: unknown, path: string, limit: number): string => {
+export const coachText = (v: unknown, path: string, limit: number): string => {
   const trimmed = text(v, path).trim();
   const length = [...trimmed].length;
   return length > limit ? bad(path, `must be at most ${limit} characters, got ${length}`) : gentle(trimmed, path);
 };
 
-/** The coach's input for a session order. Each text is checked; which ones it must hold depends on the order. */
 export const sessionWords = (input: unknown): Partial<Record<SessionNeed, string>> => {
   const o = object(input, "", [], ["review", "next"]);
   return {
-    ...(o.review === undefined ? {} : { review: say(o.review, "review", LIMITS.review) }),
-    ...(o.next === undefined ? {} : { next: say(o.next, "next", LIMITS.next) }),
+    ...(o.review === undefined ? {} : { review: coachText(o.review, "review", LIMITS.review) }),
+    ...(o.next === undefined ? {} : { next: coachText(o.next, "next", LIMITS.next) }),
   };
 };
 
 export type WeeklyWords = { readonly note?: string; readonly proposal?: Readonly<Record<string, unknown>> & { readonly rationale: string } };
 
-/** The coach's input for a weekly order. scripts/trainer.ts checks the rest of the proposal. */
 export const weeklyWords = (input: unknown): WeeklyWords => {
   const o = object(input, "", [], ["note", "proposal"]);
   if (o.proposal !== undefined && (typeof o.proposal !== "object" || o.proposal === null || Array.isArray(o.proposal)))
     bad("proposal", "must be the input of propose-plan");
   const proposal = o.proposal as Readonly<Record<string, unknown>> | undefined;
   return {
-    ...(o.note === undefined ? {} : { note: say(o.note, "note", LIMITS.week) }),
-    ...(proposal === undefined ? {} : { proposal: { ...proposal, rationale: say(proposal.rationale, "proposal.rationale", LIMITS.rationale) } }),
+    ...(o.note === undefined ? {} : { note: coachText(o.note, "note", LIMITS.week) }),
+    ...(proposal === undefined ? {} : { proposal: { ...proposal, rationale: coachText(proposal.rationale, "proposal.rationale", LIMITS.rationale) } }),
   };
 };
 
 type Gap = {
   readonly key: string;
-  /** The fact keys that answer it, `key` first. */
   readonly keys: readonly string[];
   readonly body: string;
-  /** Two to four quick answers. Snir may answer in his own words instead. */
   readonly options: readonly string[];
-  /** Whether the history already answers it. */
   readonly fromHistory?: (ctx: Context) => boolean;
 };
 
-/** What the trainer asks for, in this order, when nothing stored answers it. */
 export const GAPS: readonly Gap[] = [
   {
     key: "goal",
@@ -380,11 +334,7 @@ const latest = <T extends { readonly createdAt: string }>(rows: readonly T[]): T
 
 const known = (ctx: Context, gap: Gap): boolean => ctx.facts.some((f) => gap.keys.includes(f.key) && f.status !== "retracted") || (gap.fromHistory?.(ctx) ?? false);
 
-/**
- * A fact order for each gap Snir answered since its last fact row, while no fact holds it. Then, only while no question
- * at all is open, one question: the first gap nothing answers and no fact order is waiting on.
- */
-export const nextGap = (ctx: Context): (FactOrder | AskOrder)[] => {
+export const gapOrders = (ctx: Context): (FactOrder | AskOrder)[] => {
   const facts = GAPS.flatMap((gap): FactOrder[] => {
     const rows = ctx.facts.filter((f) => gap.keys.includes(f.key));
     if (rows.some((f) => f.status !== "retracted")) return [];
@@ -398,8 +348,7 @@ export const nextGap = (ctx: Context): (FactOrder | AskOrder)[] => {
   return gap ? [...facts, { duty: "ask", key: gap.key, body: gap.body, options: gap.options, command: "bun scripts/routine.ts gaps" }] : facts;
 };
 
-/** Everything due now, in the order to do it. */
 export const dueOrders = (ctx: Context, clock: Clock, timeZone: string): Order[] => {
   const settings = weekSettings(ctx);
-  return [...reviewsDue(ctx, clock), weeklyDue(ctx, clock, settings), nudgeDue(ctx, clock, settings, timeZone), ...nextGap(ctx)].filter((o) => o !== null);
+  return [...reviewsDue(ctx, clock), weeklyDue(ctx, clock, settings), nudgeDue(ctx, clock, settings, timeZone), ...gapOrders(ctx)].filter((o) => o !== null);
 };

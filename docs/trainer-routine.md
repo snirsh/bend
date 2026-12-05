@@ -27,11 +27,11 @@ Each command exits 0 when it wrote, 2 when the duty is not due or the input is w
 
 ## The duties
 
-**Review a session.** A session is due for review when it was logged in the app within the last 7 days and has no review by the trainer. The order holds the session, the last 6 sessions up to it, and the check-ins of the 14 days up to it. Write `{"review": "...", "next": "..."}`. `session` stores `review` as a review note on that session and `next` as a note for the next workout's letter. A session has one review. A second `session` for it exits 2.
+**Review a session.** A session is due when it was logged in the app within the last 7 days and has no review by the trainer, or has one but no note for the next workout written after it. The order holds the session, the last 6 sessions up to it, and the check-ins of the 14 days up to it. Write `{"review": "...", "next": "..."}`. `session` stores `review` as a review note on that session and `next` as a note for the next workout's letter. A session has one review. Once both notes exist, a second `session` for it exits 2. If only the review exists, `session` writes only the note for the next workout.
 
 **Plan the week.** The weekly duty is due from 18:00 on the evening before the first training day of the week until that day ends. With the default training days, that is from Saturday 18:00 until Sunday ends. The order holds the week that is ending: its sessions, its check-ins, and the count of sessions against the week's slots. Write `{"note": "...", "proposal": {...}}`. `note` is the summary and the focus of the new week. `proposal` is the input of `scripts/trainer.ts propose-plan`, with a plain-language `rationale`. `weekly` stores the note as a week note, the proposal for the new week, and a plan-approval question for it. The duty is done for the week once the week note and the approval question exist, so a second run writes nothing. A proposal that Snir rejects is not proposed again that week.
 
-**Offer a shorter session.** When a training day passed with no session, the next training day may get one nudge. The routine writes it from a fixed text: a shorter version of the next workout. There is no nudge on a rest day, on a day that already has a session, or once the week's slots are full. A training day of an earlier week never gets a nudge. Each training day with no session gets one nudge at most.
+**Offer a shorter session.** When a training day passed with no session, the next training day may get one nudge. The routine writes it from a fixed text: a shorter version of the next workout. It names the workout's letter when a session of the last 6 weeks shows it. There is no nudge on a rest day, on a day that already has a session, or once the week's slots are full. A training day of an earlier week never gets a nudge. Each training day with no session gets one nudge at most.
 
 **Ask for missing data.** The routine first looks in the stored facts, the check-ins and the session history. It asks only for what none of them holds. `gaps` asks one question with 2 to 4 quick answers, and only while no other question is open.
 
@@ -39,7 +39,7 @@ Each command exits 0 when it wrote, 2 when the duty is not due or the input is w
 
 ## Tone
 
-Every text the routine writes is gentle. It offers, and it never penalizes. A text that holds "make up", "catch up", "behind", "missed", "extra sets", "extra volume", "double up" or "penalty" is refused with exit 2. A proposal never adds volume to make up for a session that did not happen. The list lives in `scripts/routine-core.ts`.
+Every note, question and proposal rationale the routine writes is gentle. It offers, and it never penalizes. A text that holds "make up", "catch up", "behind", "missed", "extra sets", "extra volume", "double up" or "penalty" is refused with exit 2, also when the hyphen is a typographic dash. Facts are not checked, as they may quote Snir. A proposal never adds volume to make up for a session that did not happen. The list lives in `scripts/routine-core.ts`.
 
 ## Settings
 

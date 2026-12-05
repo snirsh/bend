@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   GAPS,
   localClock,
-  nextGap,
+  gapOrders,
   nextLetter,
   nudgeDue,
   nudgeText,
   reviewsDue,
   TIME_ZONE,
-  tone,
+  bannedPhrases,
   weeklyDue,
   type AskOrder,
   type Checkin,
@@ -25,7 +25,6 @@ import type { CalendarDate } from "../../src/engine/types.ts";
 import { DEFAULT_WEEK, type WeekSettings } from "../../src/plan/week.ts";
 
 const day = calendarDate;
-/** A date as the plain string a test writes it in. */
 const plain = (date: CalendarDate | null | undefined): string | null => date ?? null;
 const at = (date: string, time: string): Clock => ({ date: day(date), minute: Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) });
 
@@ -139,7 +138,7 @@ describe("weeklyDue", () => {
     expect(plain(due(at("2026-12-26", "18:00"))?.week)).toBe("2026-12-27");
     const ctx = context({ sessions: [session("2026-12-26"), session("2026-12-31"), session("2027-01-01")], checkins: [checkin("2027-01-01"), checkin("2026-12-26")] });
     const order = due(at("2027-01-02", "18:00"), ctx);
-    expect(order).toMatchObject({ week: "2027-01-03", summary: { week: "2026-12-27", done: 2, slotsPerWeek: 3, minSessionsPerWeek: 2, trainingDays: [0, 1, 2, 3, 4] } });
+    expect(order).toMatchObject({ week: "2027-01-03", summary: { ended: "2026-12-27", done: 2, slotsPerWeek: 3, minSessionsPerWeek: 2, trainingDays: [0, 1, 2, 3, 4] } });
     expect(order?.summary.sessions.map((s) => plain(s.date))).toEqual(["2026-12-31", "2027-01-01"]);
     expect(order?.summary.checkins.map((c) => plain(c.date))).toEqual(["2027-01-01"]);
     expect(plain(due(at("2027-01-03", "07:00"), ctx)?.week)).toBe("2027-01-03");
@@ -264,7 +263,6 @@ describe("reviewsDue", () => {
 });
 
 describe("nudgeDue", () => {
-  // The week of Sunday 2026-11-29: Sunday to Thursday are training days, Friday 2026-12-04 is rest.
   const nudge = (date: string, sessions: readonly Session[], notes: readonly Note[] = []) =>
     nudgeDue(context({ sessions, notes }), at(date, "08:00"), DEFAULT_WEEK, TIME_ZONE);
 
@@ -295,6 +293,11 @@ describe("nudgeDue", () => {
     });
   });
 
+  test("with no lettered session in view it offers a shorter workout and names no letter", () => {
+    expect(nudge("2026-12-02", [])).toMatchObject({ letter: null, body: nudgeText(null) });
+    expect(nudgeText(null)).toBe("Short on time today? A shorter workout still counts: the first two exercises, then call it a day.");
+  });
+
   test("on Sunday after a quiet Thursday there is none: last week's days never count", () => {
     expect(nudge("2026-12-06", [session("2026-11-29")])).toBeNull();
   });
@@ -310,7 +313,7 @@ describe("nudgeDue", () => {
   });
 });
 
-describe("tone", () => {
+describe("bannedPhrases", () => {
   test.each([
     ["Time to make up for Monday.", ["make up"]],
     ["A make-up session.", ["make-up"]],
@@ -326,52 +329,56 @@ describe("tone", () => {
     ["No penalty.", ["penalty"]],
     ["Nothing will penalize you.", ["penalize"]],
     ["You missed a day, so catch up.", ["catch up", "missed"]],
+    ["A make\u2011up set.", ["make-up"]],
+    ["A catch\u2013up day.", ["catch-up"]],
+    ["Double\u2014up today.", ["Double-up"]],
+    ["You are be\u00adhind.", ["behind"]],
   ])("%p is refused for %p", (text, phrases) => {
-    expect(tone(text)).toEqual(phrases);
+    expect(bannedPhrases(text)).toEqual(phrases);
   });
 
   test("a neutral sentence, the nudge and every gap question and option pass", () => {
     const texts = [
       "Good depth on the synthetic press; the setup was dismissed as fine.",
-      ...(["A", "B", "C"] as const).map(nudgeText),
+      ...(["A", "B", "C", null] as const).map(nudgeText),
       ...GAPS.flatMap((g) => [g.body, ...g.options]),
     ];
-    expect(texts.filter((t) => tone(t).length > 0)).toEqual([]);
+    expect(texts.filter((t) => bannedPhrases(t).length > 0)).toEqual([]);
   });
 });
 
-describe("nextGap", () => {
+describe("gapOrders", () => {
   const [goal, minutes, sleep, limits] = GAPS;
   const ask = (gap: (typeof GAPS)[number]): AskOrder => ({ duty: "ask", key: gap.key, body: gap.body, options: gap.options, command: "bun scripts/routine.ts gaps" });
 
   test("with nothing stored it asks the first gap", () => {
-    expect(nextGap(context())).toEqual([ask(goal!)]);
+    expect(gapOrders(context())).toEqual([ask(goal!)]);
   });
 
   test("a fact under a gap's key, or one of its aliases, answers it", () => {
-    expect(nextGap(context({ facts: [fact("goal")] }))).toEqual([ask(minutes!)]);
-    expect(nextGap(context({ facts: [fact("goals"), fact("session_length")] }))).toEqual([ask(sleep!)]);
+    expect(gapOrders(context({ facts: [fact("goal")] }))).toEqual([ask(minutes!)]);
+    expect(gapOrders(context({ facts: [fact("goals"), fact("session_length")] }))).toEqual([ask(sleep!)]);
   });
 
   test("a check-in with sleep hours answers the sleep gap", () => {
     const facts = [fact("goal"), fact("session_minutes")];
-    expect(nextGap(context({ facts, checkins: [checkin("2026-12-01", 7.25)] }))).toEqual([ask(limits!)]);
-    expect(nextGap(context({ facts, checkins: [checkin("2026-12-01", null)] }))).toEqual([ask(sleep!)]);
+    expect(gapOrders(context({ facts, checkins: [checkin("2026-12-01", 7.25)] }))).toEqual([ask(limits!)]);
+    expect(gapOrders(context({ facts, checkins: [checkin("2026-12-01", null)] }))).toEqual([ask(sleep!)]);
   });
 
   test("a retracted fact leaves the gap to ask", () => {
-    expect(nextGap(context({ facts: [fact("goal", "retracted")] }))).toEqual([ask(goal!)]);
+    expect(gapOrders(context({ facts: [fact("goal", "retracted")] }))).toEqual([ask(goal!)]);
   });
 
   test("an open question of either kind holds every question back", () => {
-    expect(nextGap(context({ questions: [question("Synthetic open question?")] }))).toEqual([]);
-    expect(nextGap(context({ questions: [question("Synthetic plan?", [], { kind: "plan-approval" })] }))).toEqual([]);
-    expect(nextGap(context({ questions: [question("Synthetic answered question?", ["yes"])] }))).toEqual([ask(goal!)]);
+    expect(gapOrders(context({ questions: [question("Synthetic open question?")] }))).toEqual([]);
+    expect(gapOrders(context({ questions: [question("Synthetic plan?", [], { kind: "plan-approval" })] }))).toEqual([]);
+    expect(gapOrders(context({ questions: [question("Synthetic answered question?", ["yes"])] }))).toEqual([ask(goal!)]);
   });
 
   test("an answered gap question with no fact gives a fact order and is not asked again", () => {
     const asked = question(goal!.body, ["Synthetic goal"]);
-    expect(nextGap(context({ questions: [asked] }))).toEqual([
+    expect(gapOrders(context({ questions: [asked] }))).toEqual([
       { duty: "fact", key: "goal", questionId: asked.id, question: goal!.body, answer: "Synthetic goal", command: "bun scripts/routine.ts fact --file <path>" },
       ask(minutes!),
     ]);
@@ -379,8 +386,8 @@ describe("nextGap", () => {
 
   test("an answer older than the fact's retraction is not stored again, and the gap is asked again", () => {
     const asked = question(goal!.body, ["Synthetic goal"]);
-    expect(nextGap(context({ questions: [asked], facts: [fact("goal", "retracted", "2026-11-20T00:00:00.000Z")] }))).toEqual([ask(goal!)]);
-    expect(nextGap(context({ questions: [asked], facts: [fact("goal", "retracted", "2026-11-05T00:00:00.000Z")] }))).toMatchObject([
+    expect(gapOrders(context({ questions: [asked], facts: [fact("goal", "retracted", "2026-11-20T00:00:00.000Z")] }))).toEqual([ask(goal!)]);
+    expect(gapOrders(context({ questions: [asked], facts: [fact("goal", "retracted", "2026-11-05T00:00:00.000Z")] }))).toMatchObject([
       { duty: "fact", key: "goal" },
       ask(minutes!),
     ]);
