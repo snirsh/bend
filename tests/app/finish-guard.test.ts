@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { finishLoggedSession } from "../../src/app/ui/useSession.ts";
+import { finishLoggedSession, historyWithSession } from "../../src/app/ui/useSession.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
 
@@ -36,4 +36,12 @@ test("a finish that never stores the session clears the guard so the workout can
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.committed).toBe(false);
   expect(guard.current).toBe(false);
+});
+
+test("a failed history read after finish keeps sessions imported while the save was pending", () => {
+  const prior = session(day(0), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
+  const imported = session(day(1), "B", [ex(ids.row, same(1, 40, 8, 1))]);
+  const finished = session(day(2), "C", [ex(ids.squat, same(1, 20, 12, 0))]);
+  expect(historyWithSession([prior, imported], finished)).toEqual([prior, imported, finished]);
+  expect(historyWithSession([prior, imported, finished], finished)).toEqual([prior, imported, finished]);
 });

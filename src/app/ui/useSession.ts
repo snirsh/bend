@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nextSession } from "../../engine/prescribe.ts";
 import type { LoggedSession, LoggedSet, Plan } from "../../engine/types.ts";
-import { mergeHistory, parseBackup, toBackup } from "../backup.ts";
+import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
 import { openStore, type Store } from "../storage.ts";
@@ -12,6 +12,10 @@ import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress }
 const realSplitMissing = Object.values(realPlan.days).every((d) => d.blocks.length === 0);
 export const usingFixture = import.meta.env.DEV && realSplitMissing;
 export const activePlan: Plan = usingFixture ? devFixturePlan : realPlan;
+
+/** History for the finished screen: current sessions, plus this one if it is not already there. */
+export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
+  history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
 
 export type Phase =
   | { readonly kind: "loading" }
@@ -137,7 +141,10 @@ export const useSession = () => {
       // The session is stored; the history read failed. Stay on the finished
       // screen with the session we just saved, and keep updates blocked.
       setSaveError(null);
-      setPhase({ kind: "finished", history: [...phase.history, session], session });
+      setPhase((now) => {
+        const history = now.kind === "loading" || now.kind === "failed" ? [] : now.history;
+        return { kind: "finished", history: historyWithSession(history, session), session };
+      });
       return true;
     }
     failed("The session")(result.error);
