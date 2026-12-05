@@ -115,7 +115,12 @@ test("signed in, opening a session and coming back reads the review once for the
   await row(page, "Jan 5, Session A, 8 sets").click();
   await backToProgress(page).click();
   await expect(page.getByText("Good start to the week.")).toBeVisible();
+  await page.waitForLoadState("networkidle");
   expect(reads).toHaveLength(1);
+  // A new visit from This Week reads again, so the count above would have seen a read on the way back.
+  await page.getByRole("button", { name: "This week", exact: true }).click();
+  await openProgress(page);
+  await expect.poll(() => reads.length).toBe(2);
 });
 
 test("offline, the list and a session open from this device", async ({ page, context }) => {
