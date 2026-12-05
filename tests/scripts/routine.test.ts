@@ -276,11 +276,13 @@ describe("weekly", () => {
     expect(writes()).toEqual([]);
   });
 
-  test("a stored proposal whose reason holds a banned word still gets its note and question", async () => {
+  test("a stored proposal whose reason holds a banned word still gets its note and question, which leaves the reason out", async () => {
     const { pg } = await proposedOutside("You fell behind, so fewer days.");
     const result = await run(["weekly"], io({ note: words.note }), recording(pg, SATURDAY_EVENING).deps);
+    const questions = (await pg.query("select context from trainer_questions")).rows;
     await pg.close();
     expect(result).toEqual({ code: 0, output: { written: [ROW, { ...ROW, table: "trainer_questions" }], skipped: ["proposal"] } });
+    expect(questions).toEqual([{ context: null }]);
   });
 
   test("outside the window it is not due", async () => {

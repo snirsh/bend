@@ -333,6 +333,14 @@ describe("bannedPhrases", () => {
     ["A catch\u2013up day.", ["catch-up"]],
     ["Double\u2014up today.", ["Double-up"]],
     ["You are be\u00adhind.", ["behind"]],
+    ["We will make\u200bup the volume.", ["makeup"]],
+    ["You are be\u2060hind.", ["behind"]],
+    ["You mis\u200csed it.", ["missed"]],
+    ["A catch\uff0dup day.", ["catch-up"]],
+    ["Do the extra\u2060sets.", ["extrasets"]],
+    ["Making up for it.", ["Making up"]],
+    ["Catching up on sets.", ["Catching up"]],
+    ["Doubling up tomorrow.", ["Doubling up"]],
   ])("%p is refused for %p", (text, phrases) => {
     expect(bannedPhrases(text)).toEqual(phrases);
   });

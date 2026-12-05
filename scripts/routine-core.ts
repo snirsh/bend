@@ -252,19 +252,23 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
 };
 
 const BANNED: readonly RegExp[] = [
-  /\bmake[\s-]*up\b/i,
-  /\bcatch[\s-]*up\b/i,
+  /\bmak(?:e|es|ing)[\s-]*ups?\b/i,
+  /\bcatch(?:es|ing)?[\s-]*up\b/i,
   /\bbehind\b/i,
   /\bmissed\b/i,
-  /\bextra[\s-]+(?:sets?|volume)\b/i,
-  /\bdouble[\s-]*up\b/i,
+  /\bextra[\s-]*(?:sets?|volume)\b/i,
+  /\bdoubl(?:e|es|ing)[\s-]*up\b/i,
   /\bpenal(?:ty|ties|i[sz]e[sd]?|i[sz]ing)\b/i,
 ];
 
-/** Soft hyphens vanish and typographic dashes count as a hyphen, so "make\u2011up" is caught like "make-up". */
-const plainHyphens = (text: string): string => text.replace(/\u00ad/g, "").replace(/[\u2010-\u2015\u2212]/g, "-");
+/** The text as Snir reads it: compatibility forms folded, invisible characters gone, every dash a hyphen. */
+const asRead = (text: string): string =>
+  text
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\p{Pd}\u2212]/gu, "-");
 
-export const bannedPhrases = (text: string): string[] => BANNED.flatMap((phrase) => phrase.exec(plainHyphens(text))?.[0] ?? []);
+export const bannedPhrases = (text: string): string[] => BANNED.flatMap((phrase) => phrase.exec(asRead(text))?.[0] ?? []);
 
 export const gentle = (s: string, path: string): string => {
   const banned = bannedPhrases(s);

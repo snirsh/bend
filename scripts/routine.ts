@@ -6,6 +6,7 @@ import { bad, ParseError } from "../src/engine/validate.ts";
 import { parseProposal } from "../src/plan/revision.ts";
 import { weekStart } from "../src/plan/week.ts";
 import {
+  bannedPhrases,
   CONTEXT_WEEKS,
   dueOrders,
   gentle,
@@ -109,7 +110,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
       if (needs.includes("approval")) {
         const pending = ctx.pendingProposals.find((p) => p.id === proposalId);
         const body = gentle(`Plan for the week of ${week}: accept or reject?`, "body");
-        const context = pending ? pending.reason : words.proposal?.rationale;
+        const context = pending ? (bannedPhrases(pending.reason).length === 0 ? pending.reason : undefined) : words.proposal?.rationale;
         writes.push({
           name: "ask",
           args: [],
