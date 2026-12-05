@@ -93,6 +93,36 @@ describe("writes as bend_trainer", () => {
     expect(await stored("plan_revisions", (result.output as { id: string }).id, "effective_week")).toEqual({ effective_week: null });
   });
 
+  test("a note on a session with a rotation letter takes that letter, unless --letter names another", async () => {
+    const [row] = await owner.query(`
+      with s as (
+        insert into sessions (client_key, date, label, letter, source) values ('note-key-b', '2026-12-02', 'B', 'B', 'sync') returning id
+      ), x as (
+        insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, reps, rir)
+        select id, 1, 'squat', 'squat', 1, 80, 8, 2 from s
+      )
+      select id::text as id from s`);
+    const lettered = String(row!.id);
+    const inherited = await run(["note", "--session", lettered], io({ body: "Hold the load" }), asTrainer(pg));
+    const named = await run(["note", "--session", lettered, "--letter", "C"], io({ body: "Next C, add a set" }), asTrainer(pg));
+    const columns = "kind, session_id::text as session, letter, week_start::text as week";
+    expect(await stored("session_notes", (inherited.output as { id: string }).id, columns)).toEqual({ kind: "review", session: lettered, letter: "B", week: null });
+    expect(await stored("session_notes", (named.output as { id: string }).id, columns)).toEqual({ kind: "review", session: lettered, letter: "C", week: null });
+  });
+
+  test("a note on a history session with no rotation letter has none", async () => {
+    const result = await run(["note", "--session", session], io({ body: "Sheet day" }), asTrainer(pg));
+    expect(await stored("session_notes", (result.output as { id: string }).id, "letter")).toEqual({ letter: null });
+  });
+
+  test("--letter alone addresses the next workout of that letter, and --week a week", async () => {
+    const pre = await run(["note", "--letter", "A"], io({ body: "Warm up longer" }), asTrainer(pg));
+    const week = await run(["note", "--week", "2026-12-06"], io({ body: "Deload week" }), asTrainer(pg));
+    const columns = "kind, session_id, letter, week_start::text as week";
+    expect(await stored("session_notes", (pre.output as { id: string }).id, columns)).toEqual({ kind: "pre", session_id: null, letter: "A", week: null });
+    expect(await stored("session_notes", (week.output as { id: string }).id, columns)).toEqual({ kind: "week", session_id: null, letter: null, week: "2026-12-06" });
+  });
+
   test("note stores a review of the session, by the trainer", async () => {
     const result = await run(["note", "--session", session], io({ body: "Good depth on the squats" }), asTrainer(pg));
     expect(result).toMatchObject({ code: 0, output: { table: "session_notes" } });
@@ -221,6 +251,11 @@ describe("--dry-run", () => {
     [["activate-plan", "--proposal", id], undefined, { activate: id }],
     [["note", "--session", id], { body: "Good" }, { table: "session_notes", row: { author: "trainer", kind: "review", session_id: id, body: "Good" } }],
     [
+      ["note", "--week", "2026-12-06", "--letter", "B"],
+      { body: "Good" },
+      { table: "session_notes", row: { author: "trainer", kind: "week", letter: "B", week_start: "2026-12-06", body: "Good" } },
+    ],
+    [
       ["ask"],
       { kind: "plan-approval", proposal: id, body: "Adopt?" },
       { table: "trainer_questions", row: { body: "Adopt?", options: ["accept", "reject"], proposal_id: id } },
@@ -270,6 +305,10 @@ describe("bad input exits 2 before any connection", () => {
     ["a --proposal that is not a UUID", ["activate-plan", "--proposal", "latest"], undefined, /^--proposal: must be a UUID/],
     ["a --session that is not a UUID", ["note", "--session", "today"], { body: "x" }, /^--session: must be a UUID/],
     ["a note with no body", ["note", "--session", "00000000-0000-4000-8000-000000000001"], {}, /^body: missing/],
+    ["a note for no session, letter or week", ["note"], { body: "x" }, /a note needs --session, --letter or --week/],
+    ["a --letter that is not A, B or C", ["note", "--letter", "D"], { body: "x" }, /^--letter: /],
+    ["a --week that is not a Sunday", ["note", "--week", "2026-12-07"], { body: "x" }, /^--week: must be a Sunday, got 2026-12-07/],
+    ["a --week that is not a date", ["note", "--week", "next"], { body: "x" }, /^--week: /],
     ["a question naming a proposal", ["ask"], { body: "x", proposal: "00000000-0000-4000-8000-000000000001" }, /^proposal: unknown key/],
     [
       "a plan-approval question with options",

@@ -7,6 +7,7 @@ import { neonDb, type Db, type Row } from "../server/db.ts";
 import { iso, trainerContext, uuid } from "../server/trainer.ts";
 import { at, bad, date, integer, list, object, oneOf, ParseError, text, unstorableText } from "../src/engine/validate.ts";
 import { parseProposal } from "../src/plan/revision.ts";
+import { weekStart } from "../src/plan/week.ts";
 
 export type Io = { readonly stdin: () => Promise<string>; readonly readFile: (path: string) => Promise<string> };
 export type Deps = { readonly env: Readonly<Record<string, string | undefined>>; readonly db: (url: string) => Db; readonly now: () => Date };
@@ -73,6 +74,22 @@ const ACTIVATE = `
   insert into plan_revisions (author, status, reason, plan, based_on, ${COPIED})
   select 'trainer', 'active', reason, plan, id, ${COPIED} from plan_revisions where id = $1 and status = 'proposed'
   ${RETURNING}`;
+
+/**
+ * One statement. A note on a session with no --letter takes the session's letter, so the app shows it before the next
+ * workout of that letter; a history session without a rotation letter leaves it null.
+ */
+const NOTE = `
+  insert into session_notes (author, kind, session_id, letter, week_start, body)
+  select 'trainer', $1, $2::uuid, coalesce($3::text, (select letter from sessions where id = $2::uuid)), $4::date, $5
+  ${RETURNING}`;
+
+const LETTERS = ["A", "B", "C"] as const;
+
+const sunday = (v: string, path: string): string => {
+  const day = date(v, path);
+  return weekStart(day) === day ? day : bad(path, `must be a Sunday, got ${day}`);
+};
 
 const WEEK_MS = 7 * 86_400_000;
 const APPROVAL_OPTIONS = ["accept", "reject"];
@@ -141,12 +158,26 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     },
   },
   note: {
-    flags: ["session"],
+    flags: ["session", "letter", "week"],
     json: true,
     writes: true,
-    action: ({ session }, input) => {
-      const sessionId = uuid(session, "--session");
-      return insert("session_notes", { author: "trainer", kind: "review", session_id: sessionId, body: text(object(input, "", ["body"]).body, "body") });
+    action: ({ session, letter, week }, input) => {
+      if (session === undefined && letter === undefined && week === undefined) bad("", "a note needs --session, --letter or --week");
+      const row: Row = {
+        author: "trainer",
+        kind: session !== undefined ? "review" : week !== undefined ? "week" : "pre",
+        session_id: session === undefined ? null : uuid(session, "--session"),
+        letter: letter === undefined ? null : oneOf(letter, "--letter", LETTERS),
+        week_start: week === undefined ? null : sunday(week, "--week"),
+        body: text(object(input, "", ["body"]).body, "body"),
+      };
+      return {
+        write: {
+          table: "session_notes",
+          statement: { text: NOTE, params: [row.kind, row.session_id, row.letter, row.week_start, row.body] },
+          dryRun: { dryRun: true, table: "session_notes", row: Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) },
+        },
+      };
     },
   },
   ask: {

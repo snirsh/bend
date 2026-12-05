@@ -152,6 +152,8 @@ bun scripts/trainer.ts context --weeks 2
 bun scripts/trainer.ts propose-plan --file proposal.json
 bun scripts/trainer.ts activate-plan --proposal <proposal id>
 echo '{"body":"Depth held on the last set."}' | bun scripts/trainer.ts note --session <session id>
+echo '{"body":"Warm up longer before squats."}' | bun scripts/trainer.ts note --letter A
+echo '{"body":"Deload week: stop two reps short."}' | bun scripts/trainer.ts note --week 2026-12-06
 echo '{"body":"How did you sleep?","options":["well","badly"]}' | bun scripts/trainer.ts ask
 echo '{"kind":"plan-approval","proposal":"<proposal id>","body":"Switch to three days a week?"}' | bun scripts/trainer.ts ask
 echo '{"key":"sleep_hours","value":6,"status":"inferred","source":"session notes"}' | bun scripts/trainer.ts fact
@@ -160,7 +162,7 @@ echo '{"key":"sleep_hours","value":6,"status":"inferred","source":"session notes
 - `context` writes nothing. It prints the active plan, the pending proposals, the sessions and notes of the last `--weeks` weeks (1 to 52, default 4), every open question and those asked in that time, and the latest row of each fact. A plan-approval question carries its `proposal`, as in the feed.
 - `propose-plan` stores a `proposed` plan revision. Its JSON has `rationale`, `plan`, `trainingDays`, `slotsPerWeek` and an optional `effectiveWeek`, which must be a Sunday. `trainingDays` lists weekdays from 0 (Sunday) to 4 (Thursday), and `slotsPerWeek` is 1 to 5. Both are required, so a proposal never falls back to the defaults and resets Snir's days. `parsePlan` in `src/engine/validate.ts` checks `plan`, which may also hold `minSessionsPerWeek` (1 to 5). Each exercise has 1 to 20 sets and a rep range within 1 to 100. Days A, B and C each need at least one block, and an exercise appears at most once in a day, as the app logs sets by exercise. The same holds for a day's bridge workout: two bridge swaps may not lead to one exercise, and a proposal's bridge workout may not drop every exercise of a day.
 - `activate-plan` stores an `active` copy of a proposal, when the database allows it.
-- `note` stores a `review` note on a session.
+- `note` stores a note, addressed with at least one of `--session <id>`, `--letter A|B|C` and `--week <a Sunday, YYYY-MM-DD>`. With `--session` it is a `review` of that session, and it takes the session's letter unless `--letter` names another. A history session with no rotation letter gives none. Without a session, `--week` makes a `week` note for that week, and `--letter` alone a `pre` note for the next workout of that letter. The app shows a note before a workout when its letter is that workout's, or when it is a `week` note for the current week. The feed gives a note stored with no letter its session's letter, so notes written before the CLI copied it still show.
 - `ask` stores a question, with optional `options` and `context`. Snir answers an ordinary question in free text, so its options are suggestions. With `"kind": "plan-approval"` and a `proposal`, it asks Snir to accept or reject that proposal, and the options are always `accept` and `reject`.
 - `fact` stores a profile fact. Its `status` is `confirmed` when Snir said it, `inferred` when the trainer deduced it, and `retracted` when it no longer holds. `asOf` is an optional date.
 

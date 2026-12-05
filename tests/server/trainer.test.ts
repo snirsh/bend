@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PGlite } from "@electric-sql/pglite";
+import { run } from "../../scripts/trainer.ts";
 import type { Db } from "../../server/db.ts";
 import { pgliteDb } from "../db/harness.ts";
 import { fixturePlan } from "../fixtures/plan.ts";
@@ -284,5 +285,60 @@ describe("approving a proposal", () => {
       "insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic by hand', '{}') returning id::text as id",
     );
     expect((await tab.get("/api/trainer/feed")).body.activePlan).toMatchObject({ id: later, author: "snir" });
+  });
+});
+
+// The app's Trainer notes card (slice 4) reads feed.notes[] and shows a note before a workout when its letter is that
+// workout's, or when it is a "week" note whose weekStart is this week's Sunday. It drops a note with no "letter" key, a
+// letter other than A, B, C or null, or a weekStart that is not YYYY-MM-DD or null. This is that shape, written out.
+describe("feed notes, as the app reads them", () => {
+  const cli = (pg: PGlite, args: string[], body: string) =>
+    run(
+      args,
+      { stdin: async () => JSON.stringify({ body }), readFile: () => Promise.reject(new Error("no files")) },
+      {
+        env: { BEND_TRAINER_DATABASE_URL: "postgres://bend_trainer@db.invalid/bend" },
+        db: () => pgliteDb(pg, "bend_trainer"),
+        now: () => new Date(),
+      },
+    );
+
+  test("a session's note carries its letter, a --letter note its letter, a --week note its Sunday", async () => {
+    const { tab, pg } = await signedIn();
+    const owner = pgliteDb(pg);
+    const [row] = await owner.query(`
+      with s as (insert into sessions (client_key, date, label, letter, source) values ('feed-key-b', '2026-12-02', 'B', 'B', 'sync') returning id),
+      x as (insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, reps, rir) select id, 1, 'squat', 'squat', 1, 80, 8, 2 from s)
+      select id::text as id from s`);
+    const session = String(row!.id);
+    for (const [args, body] of [
+      [["note", "--session", session], "On the session"],
+      [["note", "--letter", "A"], "Before the next A"],
+      [["note", "--week", "2026-12-06"], "This week"],
+    ] as const) {
+      expect((await cli(pg, [...args], body)).code).toBe(0);
+    }
+    // Written before the CLI copied a session's letter: the feed still gives it.
+    await owner.query("insert into session_notes (author, kind, session_id, body) values ('trainer', 'review', $1, 'Older note')", [session]);
+
+    const { status, body } = await tab.get("/api/trainer/feed");
+    expect(status).toBe(200);
+    const note = (kind: string, letter: string | null, weekStart: string | null, text: string, sessionId: string | null) => ({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      author: "trainer",
+      kind,
+      sessionId,
+      letter,
+      weekStart,
+      body: text,
+      revisionId: null,
+      createdAt: expect.stringMatching(ISO),
+    });
+    expect([...body.notes].sort((a: { body: string }, b: { body: string }) => a.body.localeCompare(b.body))).toEqual([
+      note("pre", "A", null, "Before the next A", null),
+      note("review", "B", null, "Older note", session),
+      note("review", "B", null, "On the session", session),
+      note("week", null, "2026-12-06", "This week", null),
+    ]);
   });
 });
