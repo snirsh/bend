@@ -218,3 +218,11 @@ test("each Cues button names its move, a tap on the sets and reps toggles nothin
   await page.mouse.click(dose.x + dose.width / 2, dose.y + dose.height / 2);
   await expect(cues.first()).toHaveAttribute("aria-expanded", "false");
 });
+
+test("a double tap on Start this workout ends where one tap does: the workout's heading focused, nothing selected", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  await startHere(page).dblclick();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+});

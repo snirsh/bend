@@ -55,25 +55,34 @@ const useHeadingFocus = (screen: string) => {
 
 /**
  * The second tap of a double tap belongs to the screen the first tap left. When the first tap swapped the screen, the
- * second lands on whatever took the old control's place, so it is dropped before any handler sees it.
+ * second lands on whatever took the old control's place: its press neither focuses nor selects, and its click is dropped
+ * before any handler sees it. Swaps are counted, not timed, so a coarse clock cannot hide one.
  */
 const useDropCarriedTap = (screen: string) => {
-  const swapped = useRef(0);
-  const tapped = useRef(0);
+  const swaps = useRef(0);
+  const seen = useRef(0);
   useLayoutEffect(() => {
-    swapped.current = performance.now();
+    swaps.current += 1;
   }, [screen]);
   useEffect(() => {
+    const carried = (e: MouseEvent) => e.detail > 1 && swaps.current !== seen.current;
+    const onPress = (e: MouseEvent) => {
+      if (carried(e)) e.preventDefault();
+    };
     const onClick = (e: MouseEvent) => {
-      if (e.detail > 1 && swapped.current > tapped.current) {
+      if (carried(e)) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
-      tapped.current = performance.now();
+      seen.current = swaps.current;
     };
+    document.addEventListener("mousedown", onPress, true);
     document.addEventListener("click", onClick, true);
-    return () => document.removeEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("mousedown", onPress, true);
+      document.removeEventListener("click", onClick, true);
+    };
   }, []);
 };
 

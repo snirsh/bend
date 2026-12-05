@@ -222,4 +222,6 @@ test("a double tap on Back in a session returns to Progress, not past it", async
   await row(page, "Jan 5, Session A, 8 sets").click();
   await backToProgress(page).dblclick();
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+  await expect(row(page, "Jan 5, Session A, 8 sets")).toBeFocused();
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
 });
