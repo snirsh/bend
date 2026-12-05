@@ -1,6 +1,7 @@
 import type { CalendarDate, ExerciseId, LoggedSession, LoggedSet } from "../engine/types.ts";
 import { byDate, plusDays, weekday, weekStart } from "../plan/week.ts";
-import { dateOrNull, isRecord } from "./reads.ts";
+import { dateOrNull, isRecord, land, shownFor, type Landed } from "./reads.ts";
+import type { Auth } from "./server.ts";
 
 /** A session's heaviest set of one lift. */
 export type TopSet = { readonly date: CalendarDate; readonly weight: number; readonly reps: number };
@@ -186,4 +187,58 @@ export const series = (checkins: readonly Checkin[], key: "sleepHours" | "bodywe
     if (value !== null && !byDay.has(c.date)) byDay.set(c.date, value);
   }
   return [...byDay].map(([date, value]) => ({ date, value })).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+};
+
+/** What Progress shows of GET /api/progress under the current sign-in. */
+export type ProgressView =
+  | { readonly kind: "off" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "loaded"; readonly progress: Progress };
+
+/**
+ * The answer that landed, and the reads since Progress opened under the sign-in they ran under: how many are still out,
+ * and whether one failed or could not run.
+ */
+export type ProgressReads = {
+  readonly landed: Landed<Progress> | null;
+  readonly tries: { readonly auth: Auth; readonly out: number; readonly missed: boolean } | null;
+};
+
+/** A read starts, cannot run because the device is offline, or answers (null when it failed); or Progress closes. */
+export type ProgressRead =
+  | { readonly kind: "start"; readonly auth: Auth }
+  | { readonly kind: "offline"; readonly auth: Auth }
+  | { readonly kind: "answer"; readonly auth: Auth; readonly read: number; readonly body: unknown }
+  | { readonly kind: "close" };
+
+export const NO_READS: ProgressReads = { landed: null, tries: null };
+
+/** `land` decides which answer shows. Closing forgets the reads still out, whose answers are dropped, and keeps what landed. */
+export const stepReads = (state: ProgressReads, event: ProgressRead): ProgressReads => {
+  if (event.kind === "close") return { landed: state.landed, tries: null };
+  const tries = state.tries?.auth === event.auth ? state.tries : { auth: event.auth, out: 0, missed: false };
+  switch (event.kind) {
+    case "start":
+      return { ...state, tries: { ...tries, out: tries.out + 1 } };
+    case "offline":
+      return { ...state, tries: { ...tries, missed: true } };
+    case "answer":
+      return {
+        landed: land(state.landed, event.auth, event.read, event.body, parseProgress),
+        tries: { ...tries, out: Math.max(0, tries.out - 1), missed: tries.missed || event.body === null },
+      };
+  }
+};
+
+/**
+ * An answer that landed under `auth` shows, through later reads and failures. Without one, Progress is loading while a
+ * read is out or before the first starts, and failed once every read since it opened failed or could not run.
+ */
+export const progressView = (state: ProgressReads, auth: Auth): ProgressView => {
+  if (auth.kind !== "signed-in") return { kind: "off" };
+  const progress = shownFor(state.landed, auth);
+  if (progress) return { kind: "loaded", progress };
+  const tries = state.tries?.auth === auth ? state.tries : null;
+  return tries && tries.out === 0 && tries.missed ? { kind: "failed" } : { kind: "loading" };
 };

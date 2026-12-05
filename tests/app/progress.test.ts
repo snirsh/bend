@@ -1,7 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { calendarDate } from "../../src/engine/dates.ts";
 import { exerciseId, type CalendarDate } from "../../src/engine/types.ts";
-import { change, liftTrends, parseProgress, reviewLog, series, weekCounts, type Progress } from "../../src/app/progress.ts";
+import {
+  change,
+  liftTrends,
+  NO_READS,
+  parseProgress,
+  progressView,
+  reviewLog,
+  series,
+  stepReads,
+  weekCounts,
+  type Progress,
+  type ProgressRead,
+} from "../../src/app/progress.ts";
+import type { Auth } from "../../src/app/server.ts";
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 
 const squat = exerciseId("smith-squat");
@@ -318,5 +331,69 @@ describe("series", () => {
       { date: d("2026-01-06"), value: 72.6 },
       { date: d("2026-01-07"), value: 72.0 },
     ]);
+  });
+});
+
+describe("what Progress shows of GET /api/progress", () => {
+  const signedIn = (): Auth => ({ kind: "signed-in" });
+  const view = (auth: Auth, ...events: ProgressRead[]) => progressView(events.reduce(stepReads, NO_READS), auth);
+  const start = (auth: Auth): ProgressRead => ({ kind: "start", auth });
+  const answer = (auth: Auth, read: number, answered: unknown): ProgressRead => ({ kind: "answer", auth, read, body: answered });
+  const close: ProgressRead = { kind: "close" };
+  const empty = { revisions: [], weekNotes: [], checkins: [] };
+  const full = body();
+
+  test("signed in, it is loading before the first read starts and while it is out", () => {
+    const auth = signedIn();
+    expect(view(auth)).toEqual({ kind: "loading" });
+    expect(view(auth, start(auth))).toEqual({ kind: "loading" });
+  });
+
+  test("a first read that fails shows failed, and so does a read that cannot run offline", () => {
+    const auth = signedIn();
+    expect(view(auth, start(auth), answer(auth, 1, null))).toEqual({ kind: "failed" });
+    expect(view(auth, { kind: "offline", auth })).toEqual({ kind: "failed" });
+  });
+
+  test("while another read is still out, one failed read keeps it loading", () => {
+    const auth = signedIn();
+    expect(view(auth, start(auth), start(auth), answer(auth, 2, null))).toEqual({ kind: "loading" });
+    expect(view(auth, start(auth), start(auth), answer(auth, 2, null), answer(auth, 1, null))).toEqual({ kind: "failed" });
+  });
+
+  test("an empty answer is loaded, with nothing in it", () => {
+    const auth = signedIn();
+    expect(view(auth, start(auth), answer(auth, 1, empty))).toEqual({ kind: "loaded", progress: empty });
+  });
+
+  test("what landed stays while a refresh is out and after it fails", () => {
+    const auth = signedIn();
+    const loaded = { kind: "loaded", progress: parseProgress(full) } as const;
+    const landed = [start(auth), answer(auth, 1, full), close];
+    expect(view(auth, ...landed, start(auth))).toEqual(loaded);
+    expect(view(auth, ...landed, start(auth), answer(auth, 2, null))).toEqual(loaded);
+    expect(view(auth, ...landed, { kind: "offline", auth })).toEqual(loaded);
+  });
+
+  test("reopened after a failed read, it is loading again until the new read answers", () => {
+    const auth = signedIn();
+    const failed = [start(auth), answer(auth, 1, null), close];
+    expect(view(auth, ...failed)).toEqual({ kind: "loading" });
+    expect(view(auth, ...failed, start(auth))).toEqual({ kind: "loading" });
+  });
+
+  test("another sign-in never shows what the last one read: it loads, then fails on its own reads", () => {
+    const before = signedIn();
+    const after = signedIn();
+    const landed = [start(before), answer(before, 1, full)];
+    expect(view(after, ...landed)).toEqual({ kind: "loading" });
+    expect(view(after, start(before), answer(before, 1, null))).toEqual({ kind: "loading" });
+    expect(view(after, ...landed, close, start(after), answer(after, 2, null))).toEqual({ kind: "failed" });
+  });
+
+  test("not signed in, it is off whatever was read before", () => {
+    const auth = signedIn();
+    const landed = [start(auth), answer(auth, 1, full)];
+    for (const off of [{ kind: "signed-out", registered: true }, { kind: "local" }, { kind: "checking" }] as const) expect(view(off, ...landed)).toEqual({ kind: "off" });
   });
 });

@@ -1,7 +1,7 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarDate, ExerciseId, LoggedSession } from "../../engine/types.ts";
 import { DEFAULT_WEEK, weekMinimum } from "../../plan/week.ts";
-import { change, liftTrends, reviewLog, series, weekCounts, type LiftTrend, type Progress as ProgressData, type ReviewEntry, type TopSet } from "../progress.ts";
+import { change, liftTrends, reviewLog, series, weekCounts, type LiftTrend, type ProgressView, type ReviewEntry, type TopSet } from "../progress.ts";
 import type { Auth } from "../server.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
@@ -13,8 +13,8 @@ type Props = {
   readonly history: readonly LoggedSession[];
   readonly session: SessionApi;
   readonly auth: Auth;
-  /** GET /api/progress as last read under this sign-in, or null. */
-  readonly progress: ProgressData | null;
+  /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
+  readonly progress: ProgressView;
   readonly onBack: () => void;
 };
 
@@ -24,8 +24,9 @@ type Props = {
  */
 export const Progress = ({ history, session, auth, progress, onBack }: Props) => {
   useRefreshOnShow();
-  const bodyweight = series(progress?.checkins ?? [], "bodyweightKg");
-  const sleep = series(progress?.checkins ?? [], "sleepHours");
+  const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
+  const bodyweight = series(checkins, "bodyweightKg");
+  const sleep = series(checkins, "sleepHours");
   return (
     <>
       <AppBar meta="progress" session={session} back={onBack} />
@@ -38,7 +39,7 @@ export const Progress = ({ history, session, auth, progress, onBack }: Props) =>
         </div>
         <Lifts trends={liftTrends(history)} />
         <Weeks history={history} />
-        <Review auth={auth} log={progress ? reviewLog(progress) : []} />
+        <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
         {sleep.length > 0 && <Measure title="Sleep" unit="h" points={sleep} />}
       </main>
@@ -198,17 +199,27 @@ const kicker = (entry: ReviewEntry): string =>
     ? `Week of ${shortDate(entry.weekStart)} · ${WHO[entry.author]}`
     : `Plan ${entry.status}${entry.effectiveWeek ? ` from ${shortDate(entry.effectiveWeek)}` : ""} · ${WHO[entry.author]}${entry.current ? " · current" : ""}`;
 
-/** Sign in is in the menu only when signed out: with no server, or none reachable, there is nothing to sign in to. */
-const EMPTY_REVIEW: Readonly<Record<Auth["kind"], string>> = {
-  "signed-in": "No review yet. When your trainer writes a week note or changes the plan, it shows here.",
-  "signed-out": "Sign in to see your trainer’s review.",
-  local: "Your trainer’s review shows here when you’re signed in and online.",
-  checking: "Your trainer’s review shows here when you’re signed in and online.",
+/**
+ * The line the review shows in place of entries. Sign in is in the menu only when signed out: with no server, or none
+ * reachable, there is nothing to sign in to.
+ */
+const reviewLine = (auth: Auth, view: ProgressView): string => {
+  switch (view.kind) {
+    case "off":
+      return auth.kind === "signed-out" ? "Sign in to see your trainer’s review." : "Your trainer’s review shows here when you’re signed in and online.";
+    case "loading":
+      return "Loading your trainer’s review…";
+    case "failed":
+      return "The review could not load. It tries again when you reopen Progress or come back online.";
+    case "loaded":
+      return "No review yet. When your trainer writes a week note or changes the plan, it shows here.";
+  }
 };
 
 /** Plain text with its line breaks: React escapes it, so markup shows as written. */
-const Review = ({ auth, log }: { auth: Auth; log: readonly ReviewEntry[] }) => {
+const Review = ({ auth, view }: { auth: Auth; view: ProgressView }) => {
   const id = useId();
+  const log = view.kind === "loaded" ? reviewLog(view.progress) : [];
   const current = log.find((e) => e.kind === "revision" && e.current);
   return (
     <section className="prog" aria-labelledby={id}>
@@ -217,7 +228,7 @@ const Review = ({ auth, log }: { auth: Auth; log: readonly ReviewEntry[] }) => {
       </h2>
       <div className="now done-card">
         {log.length === 0 ? (
-          <p>{EMPTY_REVIEW[auth.kind]}</p>
+          <p>{reviewLine(auth, view)}</p>
         ) : (
           <>
             {current?.kind === "revision" && (

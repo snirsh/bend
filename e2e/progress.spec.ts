@@ -4,6 +4,8 @@ import { CHECKINS, mockServer, openProgress, openWeek, PROGRESS_DAY, PROGRESS_SE
 const section = (page: Page, name: string) => page.getByRole("region", { name });
 const lift = (page: Page, name: string) => section(page, "Lifts").getByRole("radio", { name: new RegExp(`^${name},`) });
 const REVIEW_SIGNED_IN = "No review yet. When your trainer writes a week note or changes the plan, it shows here.";
+const REVIEW_LOADING = "Loading your trainer’s review…";
+const REVIEW_FAILED = "The review could not load. It tries again when you reopen Progress or come back online.";
 const REVIEW_SIGNED_OUT = "Sign in to see your trainer’s review.";
 const REVIEW_LOCAL = "Your trainer’s review shows here when you’re signed in and online.";
 
@@ -207,7 +209,7 @@ test("opened offline, the server cannot be reached: the review says it waits to 
   await expect(section(page, "Trainer review").getByText(REVIEW_SIGNED_OUT)).toHaveCount(0);
 });
 
-test("offline, lifts and weeks show from this device and the review waits, then fills once the device is back online", async ({ page, context }) => {
+test("offline, lifts and weeks show from this device and the review could not load, then fills once the device is back online", async ({ page, context }) => {
   await mockServer(page, "signed-in", undefined, progressBody());
   const signedIn = page.waitForResponse("**/api/me");
   await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
@@ -216,7 +218,7 @@ test("offline, lifts and weeks show from this device and the review waits, then 
   await openProgress(page);
   await expect(section(page, "Lifts").getByRole("radio")).toHaveCount(3);
   await expect(section(page, "Sessions per week").getByRole("listitem")).toHaveCount(8);
-  await expect(section(page, "Trainer review").getByText(REVIEW_SIGNED_IN)).toBeVisible();
+  await expect(section(page, "Trainer review").getByText(REVIEW_FAILED)).toBeVisible();
   await context.setOffline(false);
   await expect(section(page, "Trainer review").getByRole("listitem")).toHaveCount(3);
 });
@@ -242,6 +244,54 @@ test("reopening Progress shows the last answer at once, then the new one when it
   await expect(items).toHaveCount(3);
   release();
   await expect(items).toHaveCount(1);
+});
+
+/** Holds GET /api/progress until the returned function answers it with `status` and `json`. */
+const holdProgress = async (page: Page) => {
+  let answer: (status: number, json: unknown) => void = () => {};
+  const answered = new Promise<{ status: number; json: unknown }>((resolve) => (answer = (status, json) => resolve({ status, json })));
+  await page.route("**/api/progress", async (route) => route.fulfill(await answered));
+  return answer;
+};
+
+test("while the first read is out the review says it is loading, never that there is none, in the same place", async ({ page }) => {
+  await mockServer(page, "signed-in", undefined, progressBody());
+  const answer = await holdProgress(page);
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  const asked = page.waitForRequest("**/api/progress");
+  await openProgress(page);
+  await asked;
+  const review = section(page, "Trainer review");
+  await expect(review.getByText(REVIEW_LOADING)).toBeVisible();
+  await expect(review.getByText(REVIEW_SIGNED_IN)).toHaveCount(0);
+  const top = await review.locator(".done-card").boundingBox();
+  answer(200, { revisions: [], weekNotes: [], checkins: [] });
+  await expect(review.getByText(REVIEW_SIGNED_IN)).toBeVisible();
+  await expect(review.getByText(REVIEW_LOADING)).toHaveCount(0);
+  expect((await review.locator(".done-card").boundingBox())!.y).toBe(top!.y);
+});
+
+test("reopened with a review loaded, it stays while the next read is out and after that read fails", async ({ page }) => {
+  await mockServer(page, "signed-in", undefined, progressBody());
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  await openProgress(page);
+  const review = section(page, "Trainer review");
+  await expect(review.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: "This week" }).click();
+
+  const answer = await holdProgress(page);
+  const asked = page.waitForRequest("**/api/progress");
+  await openProgress(page);
+  await asked;
+  await expect(review.getByRole("listitem")).toHaveCount(3);
+  await expect(review.getByText(REVIEW_LOADING)).toHaveCount(0);
+  const failed = page.waitForResponse("**/api/progress");
+  answer(500, { error: "internal error" });
+  expect((await failed).status()).toBe(500);
+  // Nothing changes on screen after a failed refresh, so give the answer two frames to render before looking.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(review.getByText(REVIEW_FAILED)).toHaveCount(0);
+  await expect(review.getByRole("listitem")).toHaveCount(3);
 });
 
 test("the review: the current plan's reason, then week notes and plan changes newest first, as plain text", async ({ page }) => {
@@ -283,14 +333,15 @@ test("with sleep and bodyweight, both sections show, below the review", async ({
   await expect(page.locator("main section h2")).toHaveText(["Lifts", "Sessions per week", "Trainer review", "Bodyweight", "Sleep"]);
 });
 
-test("a server error leaves the review's empty state, and lifts and weeks stay", async ({ page }) => {
+test("a server error says the review could not load, not that there is none, and lifts and weeks stay", async ({ page }) => {
   await mockServer(page, "signed-in", undefined, progressBody());
   await page.route("**/api/progress", (route) => route.fulfill({ status: 500, json: { error: "internal error" } }));
   const answered = page.waitForResponse("**/api/progress");
   await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
   await openProgress(page);
   expect((await answered).status()).toBe(500);
-  await expect(section(page, "Trainer review").getByText(REVIEW_SIGNED_IN)).toBeVisible();
+  await expect(section(page, "Trainer review").getByText(REVIEW_FAILED)).toBeVisible();
+  await expect(section(page, "Trainer review").getByText(REVIEW_SIGNED_IN)).toHaveCount(0);
   await expect(section(page, "Lifts").getByRole("radio")).toHaveCount(3);
 });
 
