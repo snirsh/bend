@@ -109,6 +109,8 @@ describe("GET /api/trainer/feed", () => {
         slotsPerWeek: 3,
         plan: fixturePlan,
         createdAt: expect.stringMatching(ISO),
+        questionId: null,
+        verdict: null,
       },
     ]);
     expect(body.notes.map((n: { body: string }) => n.body)).toEqual(Array.from({ length: 20 }, (_, i) => `Synthetic note ${20 - i}`));
@@ -222,6 +224,21 @@ describe("approving a proposal", () => {
       activePlan: { author: "trainer", status: "active", basedOn: proposal, plan: fixturePlan },
       pendingProposals: [],
     });
+  });
+
+  test("an accepted proposal carries its question and verdict, so a fresh client can withdraw the acceptance", async () => {
+    const { tab, trainer, browser } = await signedIn();
+    const proposal = await propose(trainer);
+    const question = await ask(trainer, proposal);
+    expect((await tab.post("/api/trainer/answers", { questionId: question, body: "accept" })).status).toBe(200);
+    // A second tab shares the sign-in but never saw the question: the feed alone must name it.
+    const fresh = browser();
+    for (const [name, value] of tab.jar) fresh.jar.set(name, value);
+    const { pendingProposals, openQuestions } = (await fresh.get("/api/trainer/feed")).body;
+    expect(openQuestions).toEqual([]);
+    expect(pendingProposals).toMatchObject([{ id: proposal, questionId: question, verdict: "accept" }]);
+    expect((await fresh.post("/api/trainer/answers", { questionId: pendingProposals[0].questionId, body: "reject" })).status).toBe(200);
+    expect((await fresh.get("/api/trainer/feed")).body.pendingProposals).toEqual([]);
   });
 
   test("a question about a proposal that is no longer pending still shows that proposal", async () => {

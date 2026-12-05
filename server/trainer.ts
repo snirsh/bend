@@ -20,7 +20,9 @@ const ACTIVE_PLAN: Query = { text: `select (select ${revision("r")} from (${LATE
 
 /**
  * Proposals newer than the current plan, oldest first, less those some active row is based on and those whose
- * approval question was last answered 'reject'. An accepted proposal stays pending until it is activated.
+ * approval question was last answered 'reject'. An accepted proposal stays pending until it is activated. Each one
+ * carries its latest approval question and the latest answer ('accept', or null for none): an answered question leaves
+ * openQuestions, and Snir still needs its id to withdraw an acceptance with 'reject'.
  */
 const PENDING_PROPOSALS: Query = {
   text: `
@@ -30,7 +32,9 @@ const PENDING_PROPOSALS: Query = {
       where q.proposal_id is not null
       order by q.proposal_id, a.created_at desc, a.id desc
     )
-    select coalesce(json_agg(${revision("r")} order by r.created_at, r.id), '[]') as value
+    select coalesce(json_agg(${revision("r")}::jsonb || jsonb_build_object('questionId', (
+      select q.id from trainer_questions q where q.proposal_id = r.id order by q.created_at desc, q.id desc limit 1
+    ), 'verdict', v.body) order by r.created_at, r.id), '[]') as value
     from plan_revisions r left join verdicts v on v.proposal_id = r.id
     where r.status = 'proposed'
       and r.created_at > coalesce((select created_at from (${LATEST_ACTIVE}) active), '-infinity')
