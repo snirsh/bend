@@ -1,4 +1,5 @@
 import type { LoggedSession } from "../engine/types.ts";
+import type { Auth } from "./server.ts";
 import { sessionKey } from "./backup.ts";
 import { pendingSessions } from "./outbox.ts";
 import type { Store } from "./storage.ts";
@@ -46,4 +47,55 @@ export const syncPending = async (store: SyncStore, send: (sessions: readonly Lo
     for (const key of keys) synced.add(key);
   }
   return { delivery: pending.length > 0 ? "stored" : "nothing", synced };
+};
+
+/** What a run reads when it starts, from the app as it is now rather than when the trigger was set up. */
+export type SyncNow = { readonly store: SyncStore | null; readonly auth: Auth; readonly online: boolean };
+
+export type SyncDeps = {
+  readonly now: () => SyncNow;
+  readonly send: (sessions: readonly LoggedSession[]) => Promise<number>;
+  /** The keys the server has acknowledged after each run. */
+  readonly learn: (synced: ReadonlySet<string>) => void;
+  readonly onSignedOut: () => void;
+};
+
+/**
+ * One run at a time, only while signed in and online. A trigger during a run runs it again once it ends, so a session
+ * finished mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects:
+ * a storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut`.
+ */
+export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
+  // `busy` is cleared in the loop's finally, which runs before `loop()` returns when the run ends without awaiting.
+  let busy = false;
+  let current: Promise<void> = Promise.resolve();
+  let again = false;
+  const loop = async () => {
+    try {
+      do {
+        again = false;
+        const { store, auth, online } = deps.now();
+        if (!store || auth.kind !== "signed-in" || !online) return;
+        const run = await syncPending(store, deps.send);
+        deps.learn(run.synced);
+        if (run.delivery === "signed-out") {
+          deps.onSignedOut();
+          return;
+        }
+      } while (again);
+    } catch {
+      // Storage failed. The sessions are still stored, and the next trigger tries again.
+    } finally {
+      busy = false;
+    }
+  };
+  return () => {
+    if (busy) {
+      again = true;
+      return current;
+    }
+    busy = true;
+    current = loop();
+    return current;
+  };
 };

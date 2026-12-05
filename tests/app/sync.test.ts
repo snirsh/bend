@@ -3,7 +3,8 @@ import { IDBFactory } from "fake-indexeddb";
 import type { LoggedSession } from "../../src/engine/types.ts";
 import { sessionKey } from "../../src/app/backup.ts";
 import { openStore } from "../../src/app/storage.ts";
-import { deliveryOf, syncPending, type Delivery } from "../../src/app/sync.ts";
+import type { Auth } from "../../src/app/server.ts";
+import { deliveryOf, syncPending, syncRunner, type Delivery, type SyncNow } from "../../src/app/sync.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
 
@@ -131,5 +132,82 @@ describe("syncPending", () => {
     const { sent, send } = server();
     expect(await syncPending(await storeWith([]), send)).toEqual({ delivery: "nothing", synced: new Set() });
     expect(sent).toEqual([]);
+  });
+});
+
+describe("syncRunner", () => {
+  const signedIn = (): Auth => ({ kind: "signed-in" });
+
+  /** A runner over `now`, with a server whose replies can be held until the test releases them. */
+  const runner = (now: () => SyncNow) => {
+    const sent: (readonly LoggedSession[])[] = [];
+    const replies: Array<(status: number) => void> = [];
+    let signedOut = 0;
+    const send = (sessions: readonly LoggedSession[]) => {
+      sent.push(sessions);
+      return new Promise<number>((resolve) => replies.push(resolve));
+    };
+    const run = syncRunner({ now, send, learn: () => undefined, onSignedOut: () => void signedOut++ });
+    const answer = async (status: number) => {
+      while (replies.length === 0) await Bun.sleep(1);
+      replies.shift()!(status);
+    };
+    return { run, sent, answer, signedOut: () => signedOut };
+  };
+
+  test("a session finished while a run waits on the server is sent once that run ends", async () => {
+    const store = await storeWith([a]);
+    const sync = runner(() => ({ store, auth: signedIn(), online: true }));
+    const first = sync.run();
+    while (sync.sent.length === 0) await Bun.sleep(1);
+    await store.finishSession(b);
+    expect(sync.run()).toBe(first);
+    await sync.answer(200);
+    await sync.answer(200);
+    await first;
+    expect(sync.sent).toEqual([[a], [b]]);
+    expect(await store.loadSyncedKeys()).toEqual(keys([a, b]));
+  });
+
+  test.each<[string, Partial<SyncNow>]>([
+    ["signed out", { auth: { kind: "signed-out", registered: true } }],
+    ["local", { auth: { kind: "local" } }],
+    ["offline", { online: false }],
+    ["without a store", { store: null }],
+  ])("%s, nothing is sent, and a later trigger still runs", async (_, state) => {
+    const store = await storeWith([a]);
+    let now: SyncNow = { store, auth: signedIn(), online: true, ...state };
+    const sync = runner(() => now);
+    await sync.run();
+    expect(sync.sent).toEqual([]);
+    now = { store, auth: signedIn(), online: true };
+    const later = sync.run();
+    await sync.answer(200);
+    await later;
+    expect(sync.sent).toEqual([[a]]);
+  });
+
+  test("a 401 signs out once and stops the run", async () => {
+    const store = await storeWith([a]);
+    const sync = runner(() => ({ store, auth: signedIn(), online: true }));
+    const run = sync.run();
+    await sync.answer(401);
+    await run;
+    expect(sync.signedOut()).toBe(1);
+    expect(sync.sent).toEqual([[a]]);
+    expect(await store.loadSyncedKeys()).toEqual(new Set());
+  });
+
+  test("a storage failure settles the run and the next trigger tries again", async () => {
+    const store = await storeWith([a]);
+    let broken = true;
+    const flaky = { ...store, loadHistory: () => (broken ? Promise.reject(new Error("disk")) : store.loadHistory()) };
+    const sync = runner(() => ({ store: flaky, auth: signedIn(), online: true }));
+    await sync.run();
+    broken = false;
+    const next = sync.run();
+    await sync.answer(200);
+    await next;
+    expect(sync.sent).toEqual([[a]]);
   });
 });
