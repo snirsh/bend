@@ -1,7 +1,7 @@
 import { useEffect, useId, useReducer } from "react";
-import { nextSession } from "../../engine/prescribe.ts";
-import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
+import type { CalendarDate, LoggedSession } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
+import { todaysStart } from "../preview.ts";
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
@@ -88,18 +88,6 @@ export const useRefreshOnShow = () => {
   }, []);
 };
 
-/** The next letter, or why the engine refuses the history, say after the device clock moved back past a session. */
-const prescribable = (
-  history: readonly LoggedSession[],
-  now: CalendarDate,
-): { readonly ok: true; readonly letter: SessionLetter } | { readonly ok: false; readonly message: string } => {
-  try {
-    return { ok: true, letter: nextSession(history, activePlan, now).letter };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : String(e) };
-  }
-};
-
 type Props = { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[]; onProgress: () => void };
 
 export const Week = ({ history, session, notes, onProgress }: Props) => {
@@ -110,7 +98,7 @@ export const Week = ({ history, session, notes, onProgress }: Props) => {
   const done = slots.filter((s) => s.status === "done").length;
   const minimum = weekMinimum(DEFAULT_WEEK);
   const day: Today = history.some((s) => s.date === now) ? "done" : isTrainingDay(DEFAULT_WEEK, now) ? "training" : "rest";
-  const next = prescribable(history, now);
+  const start = todaysStart(history, activePlan, DEFAULT_WEEK, now);
   return (
     <>
       <AppBar meta={weekRange(now)} session={session} />
@@ -158,16 +146,17 @@ export const Week = ({ history, session, notes, onProgress }: Props) => {
             ))}
           </ol>
         </section>
-        {next.ok && activePlan.days[next.letter].blocks.length > 0 ? (
-          <button className={day === "training" ? "log-btn" : "tbtn block"} type="button" onClick={session.startNext}>
-            {day === "training" ? "Start workout" : "Start workout anyway"} · {next.letter}
+        {start.kind === "start" && (
+          <button className={start.anyway ? "tbtn block" : "log-btn"} type="button" onClick={session.startNext}>
+            {start.anyway ? "Start workout anyway" : "Start workout"} · {start.letter}
           </button>
-        ) : next.ok ? null : (
+        )}
+        {start.kind === "refused" && (
           <p className="notice" data-tone="error" role="alert">
-            {next.message}
+            {start.message}
           </p>
         )}
-        <TrainerNotes notes={next.ok ? notesFor(notes, next.letter, now) : []} />
+        <TrainerNotes notes={start.kind === "refused" ? [] : notesFor(notes, start.letter, now)} />
       </main>
     </>
   );
