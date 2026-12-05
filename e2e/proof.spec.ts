@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { importBackup, logPrefilled, mockupHistory } from "./helpers.ts";
+import { importBackup, logPrefilled, mockupHistory, openWorkout } from "./helpers.ts";
 
 const HOME = process.env.HOME ?? ".";
 const OUT = process.env.PROOF_OUT ?? join(HOME, "code/bend-logging-notes/proof");
@@ -17,6 +17,7 @@ const reachMockupState = async (page: Page) => {
   await page.clock.install();
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   for (let i = 0; i < 3; i++) await logPrefilled(page);
   await expect(page.getByRole("heading", { name: "Row · set 2 of 3" })).toBeVisible();
   const startedAt = await page.evaluate(() => JSON.parse(localStorage.getItem("bend.timers.v1") ?? "{}").rest.startedAt as number);
@@ -56,6 +57,7 @@ test("video: log one set", async ({ browser }) => {
   const page = await context.newPage();
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await page.waitForTimeout(2500);
   const plus = page.getByRole("button", { name: "Increase weight" });
   for (let i = 0; i < 2; i++) {
@@ -80,6 +82,7 @@ test("video: log one set", async ({ browser }) => {
 test("INP lab proxy: stepper, RIR and Log set taps at 4x CPU slowdown", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await page.evaluate(() => {

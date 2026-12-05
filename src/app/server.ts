@@ -5,30 +5,123 @@ import { toBackup } from "./backup.ts";
 export type SignedIn = { readonly credentialId: string };
 export type SyncResult = { readonly inserted: number; readonly duplicates: number };
 
+/** Where this device stands with the server. "local" covers every server that is missing, unhealthy or unreachable. */
+export type Auth =
+  | { readonly kind: "checking" }
+  | { readonly kind: "local" }
+  | { readonly kind: "signed-out"; readonly registered: boolean }
+  | { readonly kind: "signed-in" };
+
+/** A reply the server refused: its status and its error text. */
+export class ServerError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Rejects when `signal` is already aborted, or when it aborts later. */
+const aborted = (signal: AbortSignal): Promise<never> =>
+  new Promise((_, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+const timeoutSignal = (ms: number): AbortSignal => {
+  try {
+    return AbortSignal.timeout(ms);
+  } catch {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  }
+};
+
 /** Every POST is same-origin JSON: the server refuses anything else (server/app.ts). */
-const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> => {
+const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> => {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
     credentials: "same-origin",
+    ...(signal ? { signal } : {}),
   });
-  const json = await response.json();
-  if (!response.ok) throw new Error(typeof json?.error === "string" ? json.error : `The server answered ${response.status}`);
+  const json = await (signal ? Promise.race([response.json(), aborted(signal)]) : response.json());
+  if (!response.ok) throw new ServerError(response.status, typeof json?.error === "string" ? json.error : `The server answered ${response.status}`);
   return json as T;
 };
 
-/** First run only: the setup token is the operator's BEND_SETUP_TOKEN, and the server refuses once a passkey exists. */
-export const registerPasskey = async (setupToken: string): Promise<SignedIn> => {
-  const headers = { "x-bend-setup-token": setupToken };
-  const optionsJSON = await post<Parameters<typeof startRegistration>[0]["optionsJSON"]>("/api/auth/register/options", {}, headers);
-  return post<SignedIn>("/api/auth/register/verify", await startRegistration({ optionsJSON }), headers);
+/** A success the client cannot read is not a success: the auth state changes only on the reply the server sends. */
+const unreadable = (): ServerError => new ServerError(0, "the server's reply was not understood");
+
+const signedInReply = (reply: unknown): SignedIn => {
+  if (isObject(reply) && typeof reply.credentialId === "string") return { credentialId: reply.credentialId };
+  throw unreadable();
 };
 
-export const loginWithPasskey = async (): Promise<SignedIn> => {
-  const optionsJSON = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("/api/auth/login/options", {});
-  return post<SignedIn>("/api/auth/login/verify", await startAuthentication({ optionsJSON }));
+/** First run only: the setup token is the operator's BEND_SETUP_TOKEN, and the server refuses once a passkey exists. */
+export const registerPasskey = async (setupToken: string, signal: AbortSignal): Promise<SignedIn> => {
+  const headers = { "x-bend-setup-token": setupToken };
+  const optionsJSON = await post<Parameters<typeof startRegistration>[0]["optionsJSON"]>("/api/auth/register/options", {}, headers, signal);
+  signal.throwIfAborted();
+  const response = await startRegistration({ optionsJSON });
+  signal.throwIfAborted();
+  return signedInReply(await post<unknown>("/api/auth/register/verify", response, headers, signal));
+};
+
+/** A cancelled `signal` stops the ceremony between steps, so the browser's passkey prompt never opens after it. */
+export const loginWithPasskey = async (signal: AbortSignal): Promise<SignedIn> => {
+  const optionsJSON = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("/api/auth/login/options", {}, {}, signal);
+  signal.throwIfAborted();
+  const response = await startAuthentication({ optionsJSON });
+  signal.throwIfAborted();
+  return signedInReply(await post<unknown>("/api/auth/login/verify", response, {}, signal));
+};
+
+// A cold function can take a few seconds. The deadline covers the headers and the body.
+export const LOGOUT_MS = 8_000;
+
+export const logout = async (limit?: AbortSignal): Promise<void> => {
+  const reply = await post<unknown>("/api/auth/logout", {}, {}, limit ?? timeoutSignal(LOGOUT_MS));
+  if (!isObject(reply) || reply.ok !== true) throw unreadable();
 };
 
 /** Sends sessions as a backup file; the server stores the ones it has not seen and skips the rest. */
 export const syncSessions = (sessions: readonly LoggedSession[]): Promise<SyncResult> => post<SyncResult>("/api/sessions", toBackup(sessions, new Date().toISOString()));
+
+type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
+
+const LOCAL: Auth = { kind: "local" };
+// Health alone may wait 3 s on the database, and a cold function adds more. The probe never holds up the app.
+const PROBE_MS = 8_000;
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
+
+/**
+ * Asks the server where this device stands. Health must say the database is ok before anything else is asked,
+ * and any other answer, a failure or no answer within the probe's time is local: the app runs from IndexedDB as before.
+ */
+export const probeAuth = async (fetch: Fetch, limit?: AbortSignal): Promise<Auth> => {
+  try {
+    // Built in here: a browser without AbortSignal.timeout throws, and that is local too, not a probe that never settles.
+    const signal = limit ?? AbortSignal.timeout(PROBE_MS);
+    const get = async (path: string) => {
+      const response = await fetch(path, { signal });
+      return { status: response.status, body: await response.json().catch((): unknown => undefined) };
+    };
+    const health = await get("/api/health");
+    if (health.status !== 200 || !isObject(health.body) || health.body.db !== "ok") return LOCAL;
+    const me = await get("/api/me");
+    if (me.status === 200) return isObject(me.body) && typeof me.body.credentialId === "string" ? { kind: "signed-in" } : LOCAL;
+    if (me.status !== 401) return LOCAL;
+    const status = await get("/api/auth/status");
+    if (status.status !== 200 || !isObject(status.body) || typeof status.body.registered !== "boolean") return LOCAL;
+    return { kind: "signed-out", registered: status.body.registered };
+  } catch {
+    return LOCAL;
+  }
+};

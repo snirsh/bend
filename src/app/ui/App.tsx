@@ -6,12 +6,18 @@ import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
-import { Menu } from "./Menu.tsx";
+import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { SetStage } from "./SetStage.tsx";
-import { activePlan, useSession, usingFixture } from "./useSession.ts";
+import { SignIn } from "./SignIn.tsx";
+import { useAuth } from "./useAuth.ts";
+import { activePlan, useSession } from "./useSession.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
+import { Week } from "./Week.tsx";
 
-const cueFor = (id: ExerciseId, name: string): Cue => devFixtureCues[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+const cueFor = (id: ExerciseId, name: string): Cue => {
+  const cues = import.meta.env.DEV ? devFixtureCues : undefined;
+  return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+};
 
 const nameOf = (id: ExerciseId) => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
 
@@ -22,12 +28,34 @@ const clock = (ms: number) => {
 
 const kg = (n: number) => String(Math.round(n * 100) / 100);
 
+/**
+ * A swapped screen takes the focused control with it. Unless the new screen placed focus itself (the weight
+ * field), focus goes to its heading, so keyboard and screen reader users land at the top of what changed.
+ */
+const useHeadingFocus = (screen: string) => {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const heading = document.querySelector<HTMLElement>("main h1, main h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [screen]);
+};
+
 export const App = () => {
   const timers = useTimers();
   const base = useSession();
-  // Every way of finishing stops the rest and starts the cooldown.
+  const { auth, setAuth, signOut, signingOut, signOutError, signingIn, defer, offerSignIn } = useAuth();
   const session: SessionApi = {
     ...base,
+    signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
+    signIn: offerSignIn,
+    // Every way of finishing stops the rest and starts the cooldown.
     finish: async () => {
       const saved = await base.finish();
       if (saved) {
@@ -39,37 +67,50 @@ export const App = () => {
   };
   const { phase } = session;
 
+  const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
+  // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
+  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind;
+  useHeadingFocus(screen);
+
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
   // the real layout, so nothing shifts when the workout arrives.
   if (phase.kind === "loading") return null;
 
   return (
     <div className="app">
-      {phase.kind === "active" && (
-        <Active
-          workout={phase.workout}
-          history={phase.history}
-          session={session}
-          timers={timers}
-          onLog={(set) => {
-            void session.log(set).then((saved) => saved && timers.act("rest", start));
-          }}
-        />
-      )}
-      {session.saveError && (
-        <p className="notice save-error" data-tone="error" role="alert">
-          {session.saveError}
-        </p>
-      )}
-      {phase.kind === "finished" && <Finished logged={phase.session} session={session} timers={timers} />}
-      {phase.kind === "failed" && (
+      {/* Sign-in takes over only the home screen, so a workout in progress always resumes straight to its set. */}
+      {auth.kind === "signed-out" && signInShown ? (
+        <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
+      ) : (
         <>
-          <AppBar meta="could not open storage" session={session} />
-          <main className="main">
-            <p className="notice" data-tone="error" role="alert">
-              {phase.message}
+          {phase.kind === "week" && <Week history={phase.history} session={session} />}
+          {phase.kind === "active" && (
+            <Active
+              workout={phase.workout}
+              history={phase.history}
+              session={session}
+              timers={timers}
+              onLog={(set) => {
+                void session.log(set).then((saved) => saved && timers.act("rest", start));
+              }}
+            />
+          )}
+          {session.saveError && (
+            <p className="notice save-error" data-tone="error" role="alert">
+              {session.saveError}
             </p>
-          </main>
+          )}
+          {phase.kind === "finished" && <Finished logged={phase.session} session={session} timers={timers} />}
+          {phase.kind === "failed" && (
+            <>
+              <AppBar meta="could not open storage" session={session} />
+              <main className="main">
+                <p className="notice" data-tone="error" role="alert">
+                  {phase.message}
+                </p>
+              </main>
+            </>
+          )}
         </>
       )}
       <footer className="credit">
@@ -79,21 +120,7 @@ export const App = () => {
   );
 };
 
-type SessionApi = ReturnType<typeof useSession>;
 type TimersApi = ReturnType<typeof useTimers>;
-
-const AppBar = ({ meta, session }: { meta: string; session: SessionApi }) => (
-  <header className="appbar">
-    <div>
-      <p className="brand">bend</p>
-      <div className="meta">{meta}</div>
-    </div>
-    <div className="appbar-end">
-      {usingFixture && <span className="chip">dev fixture</span>}
-      <Menu session={session} />
-    </div>
-  </header>
-);
 
 /** Superset number among the day's superset blocks, for "superset 2 of 5". */
 const blockMeta = (workout: InProgress, slot: SetSlot | undefined): string => {
@@ -134,7 +161,11 @@ const Active = ({
       : `Straight sets · ${next?.exercise.name ?? ""}`;
   return (
     <>
-      <AppBar meta={`session ${letter}${mode === "normal" ? "" : ` · ${mode}`} · ${blockMeta(workout, slot)}`} session={session} />
+      <AppBar
+        meta={`session ${letter}${mode === "normal" ? "" : ` · ${mode}`} · ${blockMeta(workout, slot)}`}
+        session={session}
+        back={workout.logged.length === 0 ? session.home : undefined}
+      />
       <main className="main">
         {next && current ? (
           <>
@@ -421,7 +452,7 @@ const Finished = ({ logged, session, timers }: { logged: LoggedSession; session:
   const sets = logged.exercises.reduce((n, e) => n + e.sets.length, 0);
   return (
     <>
-      <AppBar meta={`session ${logged.letter} · finished`} session={session} />
+      <AppBar meta={`session ${logged.letter} · finished`} session={session} back={session.home} />
       <main className="main">
         <div className="pair">
           <h1>Session {logged.letter} saved</h1>
@@ -443,6 +474,9 @@ const Finished = ({ logged, session, timers }: { logged: LoggedSession; session:
           </ul>
           <button className="log-btn" type="button" onClick={session.startNext}>
             Start next session
+          </button>
+          <button className="tbtn block" type="button" onClick={session.home}>
+            Back to this week
           </button>
         </section>
         <TimerCards timers={timers} />

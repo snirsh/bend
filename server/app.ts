@@ -1,7 +1,7 @@
 import { readConfig, type AuthConfig, type Env } from "./config.ts";
 import { open, readCookies, SESSION_COOKIE } from "./cookies.ts";
 import type { Db, Row } from "./db.ts";
-import { isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
+import { authStatus, isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
 import { syncSessions } from "./sync.ts";
 
 export type Deps = {
@@ -78,6 +78,7 @@ const routes: Readonly<Record<string, Route>> = {
   "POST /api/auth/login/options": { access: "provisioned", run: loginOptions },
   "POST /api/auth/login/verify": { access: "provisioned", run: loginVerify },
   "POST /api/auth/logout": { access: "provisioned", run: logout },
+  "GET /api/auth/status": { access: "provisioned", run: authStatus },
   "GET /api/me": { access: "signed-in", run: me },
   "POST /api/sessions": { access: "signed-in", run: syncSessions },
 };

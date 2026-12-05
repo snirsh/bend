@@ -134,6 +134,30 @@ describe("registration", () => {
   });
 });
 
+describe("auth status", () => {
+  test("is registered only while an active passkey exists: not before registration, yes after, not once it is revoked", async () => {
+    const { pg, browser } = await provisioned();
+    const tab = browser();
+    expect(await tab.get("/api/auth/status")).toEqual({ status: 200, body: { registered: false }, cookies: [] });
+    const key = softAuthenticator();
+    await register(browser(), key);
+    expect(await tab.get("/api/auth/status")).toEqual({ status: 200, body: { registered: true }, cookies: [] });
+    await revoke(pg, key.id);
+    expect(await tab.get("/api/auth/status")).toEqual({ status: 200, body: { registered: false }, cookies: [] });
+  });
+
+  test("needs no sign-in and writes nothing", async () => {
+    const { pg, browser } = await provisioned();
+    await register(browser(), softAuthenticator());
+    // Every insert into any other table writes an audit_log row, so an unchanged count means nothing was written.
+    const audited = async () => (await pg.query<{ n: number }>("select count(*)::int as n from audit_log")).rows[0]!.n;
+    const before = await audited();
+    expect(before).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i++) expect((await browser().get("/api/auth/status")).body).toEqual({ registered: true });
+    expect(await audited()).toBe(before);
+  });
+});
+
 describe("login", () => {
   test("signs in with the registered passkey, clears the challenge and records a rising counter", async () => {
     const { pg, browser } = await provisioned();

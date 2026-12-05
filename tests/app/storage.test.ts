@@ -58,6 +58,13 @@ describe("storage", () => {
     expect(await reopened.loadInProgress()).toBeNull();
   });
 
+  test("adding a session already stored, or twice in one call, stores it once", async () => {
+    const store = await openStore(new IDBFactory());
+    await store.addSessions([a0, a0]);
+    await store.addSessions([a0, b2]);
+    expect(await store.loadHistory()).toEqual([a0, b2]);
+  });
+
   test("finishing the same session twice stores it once", async () => {
     const store = await openStore(new IDBFactory());
     await store.saveInProgress(workout());

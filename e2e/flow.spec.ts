@@ -1,8 +1,23 @@
 import { expect, test } from "@playwright/test";
-import { importBackup, localDate, logPrefilled, logSetButton, mockupHistory, repsInput, savedHistory, savedWorkout, restTime, weightInput } from "./helpers.ts";
+import {
+  holdWrites,
+  importBackup,
+  localDate,
+  logPrefilled,
+  logSetButton,
+  mockupHistory,
+  openWorkout,
+  releaseWrites,
+  repsInput,
+  restTime,
+  savedHistory,
+  savedWorkout,
+  weightInput,
+} from "./helpers.ts";
 
 test("a never-logged exercise asks for a starting weight with the field focused", async ({ page }) => {
   await page.goto("/");
+  await openWorkout(page);
   await expect(page.getByText("pick a starting weight")).toBeVisible();
   await expect(weightInput(page)).toBeFocused();
   await expect(weightInput(page)).toHaveValue("");
@@ -15,6 +30,7 @@ test("a never-logged exercise asks for a starting weight with the field focused"
 test("prefills from last time, steps by the equipment increment, and advances in superset order", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await expect(page.getByText("session B · superset 1 of 1")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Squat · set 1 of 3" })).toBeVisible();
   await expect(weightInput(page)).toHaveValue("80");
@@ -43,6 +59,7 @@ test("prefills from last time, steps by the equipment increment, and advances in
 test("a reload mid-workout resumes at the same set with rough night kept", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await logPrefilled(page);
   await page.getByRole("switch", { name: "Rough night" }).click();
   await expect(page.getByRole("switch", { name: "Rough night" })).toBeChecked();
@@ -55,6 +72,7 @@ test("a reload mid-workout resumes at the same set with rough night kept", async
 test("a malformed import is rejected with a clear error and keeps history", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await page.getByRole("button", { name: "Menu" }).click();
   await page.getByTestId("import-file").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{ nope") });
   await expect(page.getByRole("alert")).toContainText("Not a bend backup");
@@ -66,6 +84,7 @@ test("a deload after a 1-week gap shows its badge and lighter weight", async ({ 
   const weekAgo = new Date(Date.now() - 7 * 86_400_000);
   await page.goto("/");
   await importBackup(page, mockupHistory(weekAgo));
+  await openWorkout(page);
   await expect(page.getByText(/^session B · deload/)).toBeVisible();
   await expect(page.locator(".mode-badge")).toHaveText("deload");
   // 90% of 80 is 72, rounded down to the 2.5 kg grid.
@@ -76,6 +95,7 @@ test("a deload after a 1-week gap shows its badge and lighter weight", async ({ 
 test("a bridge after a 2-week gap shows the target RPE", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory(new Date(Date.now() - 18 * 86_400_000)));
+  await openWorkout(page);
   await expect(page.locator(".mode-badge")).toHaveText("bridge · RPE 5");
   await expect(weightInput(page)).toHaveValue("62.5");
 });
@@ -83,6 +103,7 @@ test("a bridge after a 2-week gap shows the target RPE", async ({ page }) => {
 test("finishing early takes a second tap and saves only the logged sets", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await logPrefilled(page);
   await logPrefilled(page);
   await page.getByRole("button", { name: "Menu" }).click();
@@ -102,6 +123,7 @@ test("finishing early takes a second tap and saves only the logged sets", async 
 test("a typed weight is logged as typed, not snapped to the stepper grid", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await weightInput(page).fill("61");
   await repsInput(page).click();
   await expect(weightInput(page)).toHaveValue("61");
@@ -115,6 +137,7 @@ test("a typed weight is logged as typed, not snapped to the stepper grid", async
 test("a fast double tap on Log set logs one set", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await logSetButton(page).dblclick();
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(1);
@@ -124,12 +147,14 @@ test("a workout left unfinished on an earlier day is saved under that day and to
   await page.clock.install();
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await logPrefilled(page);
   await logPrefilled(page);
   await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(2);
   const then = await page.evaluate(() => Date.now());
   await page.clock.setSystemTime(then + 3 * 86_400_000);
   await page.reload();
+  await openWorkout(page);
   await expect(page.getByText(/^session C/)).toBeVisible();
   const history = await savedHistory(page);
   expect(history.map((s) => [s.letter, s.exercises.reduce((n, e) => n + e.sets.length, 0)])).toEqual([
@@ -142,6 +167,7 @@ test("a workout left unfinished on an earlier day is saved under that day and to
 test("a failed save is reported, not hidden", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await page.evaluate(() => {
     IDBDatabase.prototype.transaction = () => {
       throw new DOMException("Connection to Indexed Database server lost", "UnknownError");
@@ -157,6 +183,7 @@ test("a failed save is reported, not hidden", async ({ page }) => {
 test("a set is shown as logged only once its write commits; a reload while pending keeps the last saved state", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
+  await openWorkout(page);
   await logPrefilled(page);
   await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(1);
 
@@ -183,4 +210,92 @@ test("a set is shown as logged only once its write commits; a reload while pendi
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   expect((await savedWorkout(page))?.logged.length).toBe(1);
+});
+
+test("an import that lands while the first set is still saving keeps both the set and the imported history", async ({ page }) => {
+  await page.goto("/");
+  await openWorkout(page);
+  await holdWrites(page, "state");
+  await weightInput(page).fill("40");
+  await page.getByRole("radio", { name: "2", exact: true }).click();
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await importBackup(page, mockupHistory());
+  await releaseWrites(page);
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await page.getByRole("button", { name: "Menu" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export backup" }).click();
+  const file = JSON.parse(await (await (await download).createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString("utf8")));
+  expect(file.sessions.map((s: { letter: string }) => s.letter)).toEqual(["A"]);
+  expect((await savedWorkout(page))?.logged.length).toBe(1);
+});
+
+test("Finish early waits while a set is still saving, then saves every set", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await logPrefilled(page);
+  await holdWrites(page, "state");
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("button", { name: /^Finish early/ })).toBeDisabled();
+  await releaseWrites(page);
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: "Tap again to save 2 sets and finish" }).click();
+  await expect(page.getByText("2 sets · 2 moves")).toBeVisible();
+});
+
+test("a Rough night toggle that starts after Finish early does not bring the workout back", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await logPrefilled(page);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Tap again to save 1 set and finish" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("switch", { name: "Rough night" }).click({ force: true });
+  await releaseWrites(page);
+  await expect(page.getByRole("heading", { name: /^Session [ABC] saved$/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^(Training day|Done for today|Rest day)$/);
+  expect(await savedWorkout(page)).toBeNull();
+});
+
+test("a second import while one is still running is turned away, so nothing is counted twice", async ({ page }) => {
+  await page.goto("/");
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Menu" }).click();
+  const file = { name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mockupHistory())) };
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-file").setInputFiles(file);
+  await expect(page.getByRole("alert")).toHaveText("An import is already running.");
+  await releaseWrites(page);
+  await expect(page.getByRole("status").filter({ hasText: "Imported 1 session" })).toBeVisible();
+  expect((await savedHistory(page)).length).toBe(1);
+});
+
+test("an import is held from the moment its file is picked, so a second pick while the first file is still being read is turned away", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const w = window as unknown as { releaseRead?: () => void };
+    const text = Blob.prototype.text;
+    let first = true;
+    Blob.prototype.text = function (this: Blob) {
+      if (!first) return text.call(this);
+      first = false;
+      return new Promise<void>((resolve) => (w.releaseRead = resolve)).then(() => text.call(this));
+    };
+  });
+  await page.getByRole("button", { name: "Menu" }).click();
+  const file = (name: string) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mockupHistory())) });
+  await page.getByTestId("import-file").setInputFiles(file("one.json"));
+  await page.getByTestId("import-file").setInputFiles(file("two.json"));
+  await expect(page.getByRole("alert")).toHaveText("An import is already running.");
+  await page.evaluate(() => (window as unknown as { releaseRead: () => void }).releaseRead());
+  await expect(page.getByRole("status").filter({ hasText: "Imported 1 session" })).toBeVisible();
+  expect((await savedHistory(page)).length).toBe(1);
 });

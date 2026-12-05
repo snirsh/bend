@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { logPrefilled, moveFiles, type MoveFile } from "./helpers.ts";
+import { logPrefilled, moveFiles, openWorkout, type MoveFile } from "./helpers.ts";
 
 const squat = moveFiles.find((m) => m.id === "smith-squat")!;
 
@@ -54,7 +54,8 @@ const reach = async (page: Page, id: string) => {
 const tabTo = async (page: Page, name: string) => {
   const target = page.getByRole("button", { name });
   await expect(target).toBeVisible();
-  await page.locator("body").focus();
+  // An empty spot above the app bar: focus leaves the autofocused weight field and Tab starts from the top.
+  await page.mouse.click(1, 1);
   for (let i = 0; i < 12 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(target).toBeFocused();
   const ring = await target.evaluate((el) => getComputedStyle(el));
@@ -65,6 +66,7 @@ const tabTo = async (page: Page, name: string) => {
 for (const move of moveFiles) {
   test(`the ${move.id} loop takes over from its poster and moves`, async ({ page }) => {
     await page.goto("/");
+    await openWorkout(page);
     await reach(page, move.id);
     const slot = page.locator(".loop");
     await expect(slot.locator("canvas")).toBeVisible();
@@ -106,6 +108,7 @@ test("the loop draws nothing while the page is hidden or the slot is off screen"
     }, hidden);
 
   await page.goto("/");
+  await openWorkout(page);
   await expect(page.locator(".loop canvas")).toBeVisible();
   await expect.poll(frames).toBeGreaterThan(10);
 
@@ -129,6 +132,7 @@ test("the loop draws nothing while the page is hidden or the slot is off screen"
 
 test("the loop pauses and plays from the keyboard", async ({ page }) => {
   await page.goto("/");
+  await openWorkout(page);
   await tabTo(page, "Pause squat loop");
   await page.keyboard.press("Enter");
 
@@ -151,6 +155,7 @@ test.describe("with reduced motion", () => {
   test("the key pose shows still, and the steps go by keyboard", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
+    await openWorkout(page);
     const slot = slotOf(page);
     await expect(slot.getByRole("button", { name: "Play squat loop" })).toBeVisible();
     await expect(page.locator(".loop canvas")).toBeVisible();
@@ -174,6 +179,7 @@ test.describe("with reduced motion", () => {
 
   test("follows the setting live, and a pause stands through it", async ({ page }) => {
     await page.goto("/");
+    await openWorkout(page);
     const slot = slotOf(page);
     await expect(slot.getByRole("button", { name: "Pause squat loop" })).toBeVisible();
 
@@ -199,10 +205,11 @@ test("an invalid move file leaves the poster as the still", async ({ page }) => 
   const warnings: string[] = [];
   page.on("pageerror", (error) => errors.push(error));
   page.on("console", (message) => message.type() === "warning" && warnings.push(message.text()));
-  await page.route("**/assets/smith-squat-*.js", (route) =>
-    route.fulfill({ contentType: "text/javascript", body: 'export default { id: "smith-squat", keyframes: [] };' }),
-  );
+  const invalid = 'export default { id: "smith-squat", keyframes: [] };';
+  await page.route("**/assets/smith-squat-*.js", (route) => route.fulfill({ contentType: "text/javascript", body: invalid }));
+  await page.route("**/src/moves/smith-squat.json*", (route) => route.fulfill({ contentType: "text/javascript", body: invalid }));
   await page.goto("/");
+  await openWorkout(page);
   await expect.poll(() => warnings.length).toBe(1);
   await expect(page.getByRole("img", { name: "Squat movement loop" })).toBeVisible();
   await expect(page.locator(".loop img")).toBeVisible();

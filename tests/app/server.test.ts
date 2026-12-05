@@ -1,0 +1,135 @@
+import { describe, expect, test } from "bun:test";
+import { probeAuth, type Auth } from "../../src/app/server.ts";
+
+/** A response is built per request, since a body reads only once. */
+type Answer = (() => Response) | "network error" | "stall" | { readonly afterMs: number; readonly respond: () => Response };
+
+/** A server that answers each path from `answers` and records what was asked, in order. */
+const server = (answers: Readonly<Record<string, Answer>>) => {
+  const asked: string[] = [];
+  const fetch = (path: string, init: { readonly signal: AbortSignal }): Promise<Response> => {
+    asked.push(path);
+    const answer = answers[path];
+    if (answer === undefined) throw new Error(`unexpected request to ${path}`);
+    if (answer === "network error") return Promise.reject(new TypeError("Failed to fetch"));
+    if (answer === "stall") return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    if (typeof answer === "object") {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(answer.respond()), answer.afterMs);
+        init.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal.reason);
+        });
+      });
+    }
+    return Promise.resolve(answer());
+  };
+  return { fetch, asked };
+};
+
+const json =
+  (body: unknown, status = 200) =>
+  () =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const healthy = { "/api/health": json({ db: "ok" }) };
+const signedOut = { ...healthy, "/api/me": json({ error: "not signed in" }, 401) };
+
+describe("probeAuth", () => {
+  const cases: ReadonlyArray<{ name: string; answers: Readonly<Record<string, Answer>>; auth: Auth; asked: string[] }> = [
+    {
+      name: "an unprovisioned server is local, and nothing past health is asked",
+      answers: { "/api/health": json({ db: "unprovisioned" }) },
+      auth: { kind: "local" },
+      asked: ["/api/health"],
+    },
+    { name: "a database in error is local", answers: { "/api/health": json({ db: "error" }) }, auth: { kind: "local" }, asked: ["/api/health"] },
+    { name: "health that is not 200 is local", answers: { "/api/health": json({ db: "ok" }, 500) }, auth: { kind: "local" }, asked: ["/api/health"] },
+    {
+      name: "health that is not JSON (a static host's index.html) is local",
+      answers: { "/api/health": () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }) },
+      auth: { kind: "local" },
+      asked: ["/api/health"],
+    },
+    { name: "health that is JSON but not an object is local", answers: { "/api/health": json("ok") }, auth: { kind: "local" }, asked: ["/api/health"] },
+    { name: "a network failure is local", answers: { "/api/health": "network error" }, auth: { kind: "local" }, asked: ["/api/health"] },
+    { name: "signed in", answers: { ...healthy, "/api/me": json({ credentialId: "c" }) }, auth: { kind: "signed-in" }, asked: ["/api/health", "/api/me"] },
+    {
+      name: "/api/me answering 200 without a credential (a static host's index.html) is local",
+      answers: { ...healthy, "/api/me": () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me"],
+    },
+    { name: "/api/me answering 200 with {} is local", answers: { ...healthy, "/api/me": json({}) }, auth: { kind: "local" }, asked: ["/api/health", "/api/me"] },
+    {
+      name: "/api/me answering 200 with a credentialId that is not a string is local",
+      answers: { ...healthy, "/api/me": json({ credentialId: 42 }) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me"],
+    },
+    {
+      name: "signed out with a passkey registered",
+      answers: { ...signedOut, "/api/auth/status": json({ registered: true }) },
+      auth: { kind: "signed-out", registered: true },
+      asked: ["/api/health", "/api/me", "/api/auth/status"],
+    },
+    {
+      name: "signed out with no passkey yet",
+      answers: { ...signedOut, "/api/auth/status": json({ registered: false }) },
+      auth: { kind: "signed-out", registered: false },
+      asked: ["/api/health", "/api/me", "/api/auth/status"],
+    },
+    {
+      name: "/api/me answering anything but 200 or 401 is local",
+      answers: { ...healthy, "/api/me": json({ error: "not provisioned" }, 503) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me"],
+    },
+    { name: "/api/me failing on the network is local", answers: { ...healthy, "/api/me": "network error" }, auth: { kind: "local" }, asked: ["/api/health", "/api/me"] },
+    {
+      name: "a status that is not a boolean is local",
+      answers: { ...signedOut, "/api/auth/status": json({ registered: "yes" }) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me", "/api/auth/status"],
+    },
+    {
+      name: "a status that is not 200 is local",
+      answers: { ...signedOut, "/api/auth/status": json({ error: "internal error" }, 500) },
+      auth: { kind: "local" },
+      asked: ["/api/health", "/api/me", "/api/auth/status"],
+    },
+  ];
+
+  for (const c of cases) {
+    test(c.name, async () => {
+      const { fetch, asked } = server(c.answers);
+      expect(await probeAuth(fetch)).toEqual(c.auth);
+      expect(asked).toEqual(c.asked);
+    });
+  }
+
+  test("a server that does not answer in time is local, as soon as the limit passes", async () => {
+    const { fetch, asked } = server({ "/api/health": "stall" });
+    const started = performance.now();
+    expect(await probeAuth(fetch, AbortSignal.timeout(20))).toEqual({ kind: "local" });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(asked).toEqual(["/api/health"]);
+  });
+
+  test("a browser without AbortSignal.timeout is local, and the probe still settles", async () => {
+    const timeout = AbortSignal.timeout;
+    Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: undefined });
+    try {
+      expect(await probeAuth(server({ "/api/health": json({ db: "ok" }) }).fetch)).toEqual({ kind: "local" });
+    } finally {
+      Object.defineProperty(AbortSignal, "timeout", { configurable: true, value: timeout });
+    }
+  });
+
+  test("the time limit covers the whole probe, not each request", async () => {
+    // Each answer comes well inside the limit; all three together do not.
+    const slow = (body: unknown, status = 200) => ({ afterMs: 30, respond: json(body, status) });
+    const answers = { "/api/health": slow({ db: "ok" }), "/api/me": slow({ error: "not signed in" }, 401), "/api/auth/status": slow({ registered: true }) };
+    expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(500))).toEqual({ kind: "signed-out", registered: true });
+    expect(await probeAuth(server(answers).fetch, AbortSignal.timeout(75))).toEqual({ kind: "local" });
+  });
+});

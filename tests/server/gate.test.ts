@@ -10,6 +10,7 @@ const ROUTES = [
   ["POST", "/api/auth/login/options"],
   ["POST", "/api/auth/login/verify"],
   ["POST", "/api/auth/logout"],
+  ["GET", "/api/auth/status"],
   ["GET", "/api/me"],
   ["POST", "/api/sessions"],
 ] as const;

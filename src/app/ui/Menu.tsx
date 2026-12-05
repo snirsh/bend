@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import type { useSession } from "./useSession.ts";
+import type { SessionApi } from "./AppBar.tsx";
 
-type Props = { readonly session: ReturnType<typeof useSession> };
+type Props = { readonly session: SessionApi };
 
 const download = (text: string, name: string) => {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -10,14 +10,14 @@ const download = (text: string, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-/** Out-of-the-way actions: backup export/import, finishing early, notification opt-in. */
+/** Out-of-the-way actions: backup export/import, finishing early, notification opt-in, signing out. */
 export const Menu = ({ session }: Props) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [permission, setPermission] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
-  const { phase } = session;
+  const { phase, signOut, signIn } = session;
   const logged = phase.kind === "active" ? phase.workout.logged.length : 0;
 
   const exportNow = () => {
@@ -29,10 +29,12 @@ export const Menu = ({ session }: Props) => {
 
   const importNow = async (picked: File | undefined) => {
     if (!picked) return;
-    const result = await session.importFile(await picked.text());
+    const result = await session.importFile(picked);
     setMessage({ ok: result.ok, text: result.message });
     if (file.current) file.current.value = "";
   };
+
+  const notice = message ?? (signOut?.error ? { ok: false as const, text: signOut.error } : null);
 
   return (
     <>
@@ -69,6 +71,31 @@ export const Menu = ({ session }: Props) => {
               Notify me when rest ends
             </button>
           )}
+          {signIn && phase.kind === "week" && (
+            <button
+              className="tbtn"
+              type="button"
+              onClick={() => {
+                dialog.current?.close();
+                signIn();
+              }}
+            >
+              Sign in
+            </button>
+          )}
+          {signOut && (
+            <button
+              className="tbtn"
+              type="button"
+              disabled={signOut.pending}
+              onClick={() => {
+                setMessage(null);
+                void signOut.run();
+              }}
+            >
+              {signOut.pending ? "Signing out…" : "Sign out"}
+            </button>
+          )}
           <button className="tbtn" type="button" onClick={() => dialog.current?.close()}>
             Close
           </button>
@@ -76,16 +103,16 @@ export const Menu = ({ session }: Props) => {
             <button
               className="tbtn danger"
               type="button"
-              disabled={logged === 0}
+              disabled={logged === 0 || session.saving}
               onClick={() => (confirming ? void session.finish().then((ok) => ok && dialog.current?.close()) : setConfirming(true))}
             >
               {logged === 0 ? "Finish early (log a set first)" : confirming ? `Tap again to save ${logged} set${logged === 1 ? "" : "s"} and finish` : "Finish early"}
             </button>
           )}
         </div>
-        {message && (
-          <p className="notice" data-tone={message.ok ? "ok" : "error"} role={message.ok ? "status" : "alert"} style={{ marginTop: 12 }}>
-            {message.text}
+        {notice && (
+          <p className="notice" data-tone={notice.ok ? "ok" : "error"} role={notice.ok ? "status" : "alert"} style={{ marginTop: 12 }}>
+            {notice.text}
           </p>
         )}
       </dialog>

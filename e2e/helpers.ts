@@ -56,6 +56,43 @@ export const importBackup = async (page: Page, backup: unknown) => {
   await page.getByRole("button", { name: "Close" }).click();
 };
 
+export type Letter = "A" | "B" | "C";
+/** A synthetic one-set session: enough for the week rule and valid for import. */
+export const sessionOn = (date: string, letter: Letter) => ({
+  date,
+  letter,
+  tags: [],
+  exercises: [{ exerciseId: "smith-squat", sets: [{ weight: 80, reps: 8, rir: 2 }] }],
+});
+
+/** Opens the app at local noon on `date` with `sessions` imported. It lands on This Week. */
+export const openWeek = async (page: Page, date: string, sessions: readonly ReturnType<typeof sessionOn>[] = []) => {
+  const noon = new Date(`${date}T12:00:00`);
+  await page.clock.setFixedTime(noon);
+  await page.goto("/");
+  if (sessions.length > 0) await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: noon.toISOString(), sessions });
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+};
+
+export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregistered";
+
+/** Answers the auth probe like a server in `state`. Routes added later take precedence, so a test can answer the ceremonies itself. */
+export const mockServer = (page: Page, state: ServerState) =>
+  page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/health") return route.fulfill({ json: { db: state === "unprovisioned" ? "unprovisioned" : "ok" } });
+    if (path === "/api/me")
+      return state === "signed-in" ? route.fulfill({ json: { credentialId: "synthetic" } }) : route.fulfill({ status: 401, json: { error: "not signed in" } });
+    if (path === "/api/auth/status") return route.fulfill({ json: { registered: state === "signed-out" } });
+    return route.fallback();
+  });
+
+/** From This Week, opens the workout for the next session. */
+export const openWorkout = async (page: Page) => {
+  await page.getByRole("button", { name: /^Start workout/ }).click();
+  await expect(page.getByText(/^session [ABC]/)).toBeVisible();
+};
+
 export const weightInput = (page: Page) => page.getByLabel("Weight", { exact: true });
 export const repsInput = (page: Page) => page.getByLabel("Reps", { exact: true });
 export const logSetButton = (page: Page) => page.getByRole("button", { name: "Log set" });
@@ -109,3 +146,34 @@ export const savedHistory = (page: Page) =>
         };
       }),
   );
+
+/**
+ * The app's next readwrite transactions that include `store` commit, but the app hears so only once `releaseWrites` runs.
+ * A write then stays pending on screen ("Saving…") while other work runs beside it. This includes a finish, which writes sessions and state together.
+ */
+export const holdWrites = (page: Page, store: "state" | "sessions") =>
+  page.evaluate((store) => {
+    const w = window as unknown as { releaseWrites?: boolean };
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+      const tx = transaction.apply(this, args);
+      const stores = [args[0]].flat();
+      if (args[1] === "readwrite" && stores.includes(store)) {
+        let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
+        Object.defineProperty(tx, "oncomplete", {
+          configurable: true,
+          get: () => heard,
+          set: (h) => {
+            heard = h;
+          },
+        });
+        tx.addEventListener("complete", (e) => {
+          const deliver = () => (w.releaseWrites ? heard?.call(tx, e) : setTimeout(deliver, 10));
+          deliver();
+        });
+      }
+      return tx;
+    } as IDBDatabase["transaction"];
+  }, store);
+
+export const releaseWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { releaseWrites?: boolean }).releaseWrites = true));

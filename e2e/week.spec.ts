@@ -1,0 +1,238 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  holdWrites,
+  importBackup,
+  logPrefilled,
+  logSetButton,
+  mockupHistory,
+  openWeek,
+  openWorkout,
+  releaseWrites,
+  savedHistory,
+  sessionOn,
+  weightInput,
+} from "./helpers.ts";
+
+// The week of Sun 2026-01-04 .. Sat 2026-01-10, as in tests/week.test.ts.
+const slots = (page: Page) => page.locator(".slot");
+const nudge = (page: Page) => page.getByRole("status").filter({ hasText: "Every training day left" });
+const start = (page: Page) => page.getByRole("button", { name: /^Start workout/ });
+
+test("an empty history on a Sunday: a training day, A next, no nudge", async ({ page }) => {
+  await openWeek(page, "2026-01-04");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await expect(page.getByText("Jan 4 – 10", { exact: true })).toBeVisible();
+  await expect(page.getByText("dev fixture", { exact: true })).toBeVisible();
+  await expect(slots(page)).toHaveText(["Session A, Next", "Session B, Open", "Session C, Open"]);
+  await expect(page.locator('.slot[data-state="next"]')).toHaveCount(1);
+  await expect(nudge(page)).toHaveCount(0);
+  await expect(start(page)).toHaveText("Start workout · A");
+  await expect(page.getByRole("heading", { name: "Trainer notes" })).toBeVisible();
+  await expect(page.getByText("No notes yet. Notes from your trainer will show here.")).toBeVisible();
+});
+
+test("mid-week with nothing done yet: every day left is needed, so it nudges", async ({ page }) => {
+  await openWeek(page, "2026-01-07", [sessionOn("2026-01-01", "A")]);
+  await expect(slots(page)).toHaveText(["Session B, Next", "Session C, Open", "Session A, Open"]);
+  await expect(nudge(page)).toHaveText("Every training day left counts toward 2 sessions.");
+});
+
+test("mid-week with one done Monday: two days left for one, no nudge", async ({ page }) => {
+  await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
+  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
+  await expect(page.locator('.slot[data-state="done"] svg')).toHaveCount(1);
+  await expect(nudge(page)).toHaveCount(0);
+});
+
+test("Thursday with nothing done: 2 is out of reach, so no nudge and no missed slot yet", async ({ page }) => {
+  await openWeek(page, "2026-01-08");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await expect(slots(page)).toHaveText(["Session A, Next", "Session B, Open", "Session C, Open"]);
+  await expect(nudge(page)).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("Thursday with one done and today open: today's workout reaches 2, no nudge", async ({ page }) => {
+  await openWeek(page, "2026-01-08");
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-08T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "A")] });
+  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
+  await expect(nudge(page)).toHaveCount(0);
+});
+
+test("two done: the third stays next midweek and turns optional after Thursday", async ({ page }) => {
+  const twoDone = [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")];
+  await openWeek(page, "2026-01-08", twoDone);
+  await expect(slots(page)).toHaveText(["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Next"]);
+
+  await page.clock.setFixedTime(new Date("2026-01-09T12:00:00"));
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+  await expect(slots(page)).toHaveText(["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Optional"]);
+  await expect(page.locator('.slot[data-state="missed"]')).toHaveCount(0);
+  await expect(nudge(page)).toHaveCount(0);
+});
+
+const setVisibility = (page: Page, state: "hidden" | "visible") =>
+  page.evaluate((s) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => s });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => s === "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+
+const openWeekNearMidnight = async (page: Page) => {
+  const at = new Date("2026-01-08T23:59:00");
+  await page.clock.install({ time: at });
+  await page.goto("/");
+  await importBackup(page, {
+    app: "bend",
+    schemaVersion: 1,
+    exportedAt: at.toISOString(),
+    sessions: [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")],
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+};
+
+test("a screen left open overnight shows the new day when it comes back into view", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await page.clock.setFixedTime(new Date("2026-01-09T12:00:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+  await expect(slots(page).last()).toHaveText("Session C, Optional");
+});
+
+test("a screen left open overnight, still in view, shows the new day at midnight", async ({ page }) => {
+  await openWeekNearMidnight(page);
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+  await expect(slots(page).last()).toHaveText("Session C, Optional");
+});
+
+test("a screen hidden before midnight does not refresh until it is shown again", async ({ page }) => {
+  await openWeekNearMidnight(page);
+  await setVisibility(page, "hidden");
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await setVisibility(page, "visible");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+});
+
+test("Friday with one done: a rest day with one missed and one optional", async ({ page }) => {
+  await openWeek(page, "2026-01-09", [sessionOn("2026-01-05", "A")]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
+  await expect(page.getByText("Friday · 1 done · minimum 2")).toBeVisible();
+  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Missed", "Session C, Optional"]);
+  await expect(nudge(page)).toHaveCount(0);
+  // Still available on a rest day, but not the primary action.
+  await expect(start(page)).toHaveText("Start workout anyway · B");
+  await expect(start(page)).toHaveClass(/\btbtn\b/);
+});
+
+test("a session logged today: done for today", async ({ page }) => {
+  await openWeek(page, "2026-01-05", [sessionOn("2026-01-05", "A")]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await expect(start(page)).toHaveText("Start workout anyway · B");
+});
+
+test("a week across the new year reads Dec 27 – Jan 2", async ({ page }) => {
+  await openWeek(page, "2026-12-31", [sessionOn("2026-12-30", "A")]);
+  await expect(page.getByText("Dec 27 – Jan 2", { exact: true })).toBeVisible();
+  await expect(slots(page).first()).toHaveText("Session A, Done · Wed 30");
+});
+
+test("Start workout opens the workout for the letter shown next", async ({ page }) => {
+  await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A"), sessionOn("2026-01-06", "B")]);
+  await expect(page.locator('.slot[data-state="next"]')).toHaveText("Session C, Next");
+  await expect(start(page)).toHaveText("Start workout · C");
+  await start(page).click();
+  await expect(page.getByText(/^session C · /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
+});
+
+test("the way back to this week: before any set, and from the finished screen", async ({ page }) => {
+  await openWeek(page, "2026-01-07");
+  await importBackup(page, mockupHistory(new Date("2026-01-07T12:00:00")));
+  await openWorkout(page);
+  const back = page.getByRole("button", { name: "This week", exact: true });
+  await back.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+
+  await openWorkout(page);
+  await logPrefilled(page);
+  // With a set logged, the way out is Finish early.
+  await expect(back).toHaveCount(0);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(page.getByRole("heading", { name: "Session B saved" })).toBeVisible();
+  await expect(back).toBeVisible();
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await expect(page.locator('.slot[data-state="done"]').last()).toHaveText(/^Session B, Done · /);
+});
+
+test("import keeps you on the screen you were on", async ({ page }) => {
+  await openWeek(page, "2026-01-07");
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "A")] });
+  await expect(slots(page).first()).toHaveText("Session A, Done · Mon 5");
+
+  await openWorkout(page);
+  await expect(page.getByText(/^session B · /)).toBeVisible();
+  // With nothing logged, the workout is prescribed again from the new history.
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-06", "B")] });
+  await expect(page.getByText(/^session C · /)).toBeVisible();
+});
+
+test("a history the engine rejects (the clock moved back past a session) shows the failed screen with its menu", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+});
+
+test("the clock moving back past a session while the app sits in the background: an error, the menu stays, no blank page", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+});
+
+test("an import on an open workout after the clock moved back lands on This Week with the engine's error", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await openWorkout(page);
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.getByRole("button", { name: "Menu" }).click();
+  const backup = { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "C")] };
+  await page.getByTestId("import-file").setInputFiles({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)) });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+  expect((await savedHistory(page)).map((x) => x.date)).toEqual(["2026-01-08", "2026-01-05"]);
+});
+
+test("Start workout after the clock moved back, with the page still in view: This Week shows the engine's error", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await page.getByRole("button", { name: /^Start workout/ }).click();
+  await expect(page.getByRole("alert")).toContainText("before the last session");
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toHaveCount(0);
+});
+
+test("an import that lands while the first set is saving, after the clock moved back, keeps the workout and its set", async ({ page }) => {
+  await openWeek(page, "2026-01-08", [sessionOn("2026-01-08", "A")]);
+  await openWorkout(page);
+  await holdWrites(page, "state");
+  await weightInput(page).fill("40");
+  await page.getByRole("radio", { name: "2", exact: true }).click();
+  await logSetButton(page).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "C")] });
+  await releaseWrites(page);
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await expect(page.getByText(/^session [ABC]/)).toBeVisible();
+});
