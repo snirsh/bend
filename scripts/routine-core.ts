@@ -209,16 +209,19 @@ export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): W
   const planEvening = (w: CalendarDate): boolean => (clock.date === plusDays(w, first - 1) && clock.minute >= EVENING_MINUTE) || clock.date === plusDays(w, first);
   const week = [thisWeek, plusDays(thisWeek, 7)].find(planEvening);
   if (week === undefined) return null;
+  const ended = plusDays(week, -7);
+  const sessions = ctx.sessions.filter((s) => s.date >= ended && s.date < week);
+  const summary: WeekSummary = { ended, sessions, checkins: ctx.checkins.filter((c) => c.date >= ended && c.date < week), done: sessions.length, ...settings };
   const noted = ctx.notes.some((n) => n.author === "trainer" && n.kind === "week" && n.weekStart === week);
   const asked = ctx.questions.some((q) => q.proposal?.author === "trainer" && q.proposal.effectiveWeek === week);
-  const proposal = asked ? undefined : ctx.pendingProposals.filter((p) => p.author === "trainer" && p.effectiveWeek === week && p.questionId === null).at(-1);
+  const proposal = asked
+    ? undefined
+    : ctx.pendingProposals.filter((p) => p.author === "trainer" && p.effectiveWeek === week && p.questionId === null && askable(summary, ctx.activePlan, p)).at(-1);
   const needs: WeeklyNeed[] = [];
   if (!noted) needs.push("note");
   if (!asked && !proposal) needs.push("proposal");
   if (!asked) needs.push("approval");
   if (needs.length === 0) return null;
-  const ended = plusDays(week, -7);
-  const sessions = ctx.sessions.filter((s) => s.date >= ended && s.date < week);
   const docs = {
     note: `The week that ended, and the focus of the week of ${week}: at most ${LIMITS.week} characters.`,
     proposal: `The JSON of scripts/trainer.ts propose-plan for the week of ${week}, without effectiveWeek: the routine sets it. The rationale is plain words, at most ${LIMITS.rationale} characters.`,
@@ -226,7 +229,7 @@ export const weeklyDue = (ctx: Context, clock: Clock, settings: WeekSettings): W
   return {
     duty: "weekly",
     week,
-    summary: { ended, sessions, checkins: ctx.checkins.filter((c) => c.date >= ended && c.date < week), done: sessions.length, ...settings },
+    summary,
     activePlan: ctx.activePlan,
     needs,
     ...(proposal ? { proposalId: proposal.id } : {}),
@@ -250,11 +253,15 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
   const written = (n: Note) => n.author === "trainer" && (n.kind === "pre" || (n.kind === "week" && n.weekStart === week)) && localDate(n.createdAt, timeZone) > day;
   if (ctx.notes.some(written)) return null;
   const letter = ctx.sessions.some((s) => s.letter !== null) ? nextLetter(ctx) : null;
-  return { duty: "nudge", day, letter, body: nudgeText(letter), command: "bun scripts/routine.ts nudge" };
+  const body = nudgeText(letter);
+  // The note the app shows first before that workout (src/app/trainer-notes.ts notesFor). A nudge there already stands.
+  const shown = ctx.notes.filter((n) => (n.kind === "week" ? n.weekStart === week : letter !== null && n.letter === letter)).at(-1);
+  if (shown?.body === body) return null;
+  return { duty: "nudge", day, letter, body, command: "bun scripts/routine.ts nudge" };
 };
 
 const BANNED: readonly RegExp[] = [
-  /\b(?:mak(?:e|es|ing)|made)[\s-]*ups?\b/i,
+  /\b(?:mak(?:e|es|ing)|made)[\s-]*(?:(?:it|them|that|this|those|these|the|some|for|sets?|reps?|volume|sessions?|days?|work)\s+){0,3}ups?\b/i,
   /\b(?:catch(?:es|ing)?|caught)[\s-]*up\b/i,
   /\bbehind\b/i,
   /\bmissed\b/i,
@@ -293,6 +300,14 @@ export const madeUpVolume = (summary: WeekSummary, active: Revision | null, prop
   const before = weekSets(current.plan, active.slotsPerWeek);
   const after = weekSets(proposal.plan, proposal.slotsPerWeek);
   return after > before ? `must not add sets after a week below its minimum: ${after} sets a week, up from ${before}` : null;
+};
+
+/** A stored proposal the routine may ask Snir about: the engine reads its plan, its names are gentle, and it adds no sets after a short week. */
+const askable = (summary: WeekSummary, active: Revision | null, p: Revision): boolean => {
+  const { minSessionsPerWeek: _, ...engine } = p.plan as Readonly<Record<string, unknown>>;
+  const parsed = parsePlan(engine);
+  if (!parsed.ok || parsed.plan.catalog.some((e) => bannedPhrases(e.name).length > 0)) return false;
+  return madeUpVolume(summary, active, { rationale: p.reason, plan: parsed.plan, trainingDays: p.trainingDays, slotsPerWeek: p.slotsPerWeek }) === null;
 };
 
 export const gentle = (s: string, path: string): string => {

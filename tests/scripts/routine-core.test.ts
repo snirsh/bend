@@ -161,7 +161,7 @@ describe("weeklyDue", () => {
     effectiveWeek: week,
     trainingDays: [0, 1, 2, 3, 4],
     slotsPerWeek: 3,
-    plan: {},
+    plan: fixturePlan as Pending["plan"],
     createdAt: "2026-12-05T16:11:00.000Z",
     questionId: null,
     verdict: null,
@@ -196,6 +196,19 @@ describe("weeklyDue", () => {
     const order = due(saturday, context({ notes: [weekNote()], pendingProposals: [p] }));
     expect(order).toMatchObject({ needs: ["approval"], proposalId: p.id });
     expect(order!.input).toEqual({});
+  });
+
+  test("a stored proposal that adds sets after a week below the minimum, or names an exercise unkindly, gets no question: a new proposal is due", () => {
+    const active = { ...proposal(), author: "app", status: "active", effectiveWeek: null } as Revision;
+    const bigger = proposal({ slotsPerWeek: 5 });
+    const unkind = proposal({
+      plan: { ...fixturePlan, catalog: fixturePlan.catalog.map((e, i) => (i === 0 ? { ...e, name: "Catch-up press" } : e)) } as Pending["plan"],
+    });
+    for (const p of [bigger, unkind]) {
+      const order = due(saturday, context({ activePlan: active, notes: [weekNote()], pendingProposals: [p] }));
+      expect(order).toMatchObject({ needs: ["proposal", "approval"] });
+      expect(order?.proposalId).toBeUndefined();
+    }
   });
 
   test("Snir's own week note does not count", () => {
@@ -317,6 +330,13 @@ describe("nudgeDue", () => {
     expect(plain(nudge("2026-12-02", [session("2026-11-29")], [note("week", createdAt, { weekStart: week })])?.day)).toBe(nudged);
   });
 
+  test("a second quiet day gets no second nudge while the first is still the newest note for that workout", () => {
+    const first = note("pre", "2026-12-01T06:00:00.000Z", { letter: "B", body: nudgeText("B") });
+    expect(nudge("2026-12-03", [session("2026-11-29")], [first])).toBeNull();
+    const focus = note("pre", "2026-12-02T08:00:00.000Z", { letter: "B", body: "Synthetic focus for B." });
+    expect(nudge("2026-12-03", [session("2026-11-29")], [first, focus])?.day).toBe(day("2026-12-02"));
+  });
+
   test.each([
     ["after the quiet day, counts as its nudge", "2026-12-02T06:00:00.000Z", null],
     ["on the quiet day itself, does not", "2026-12-01T10:00:00.000Z", "2026-12-01"],
@@ -384,6 +404,8 @@ describe("bannedPhrases", () => {
     ["Catching up on sets.", ["Catching up"]],
     ["Doubling up tomorrow.", ["Doubling up"]],
     ["You caught up nicely.", ["caught up"]],
+    ["We can make it up on Thursday.", ["make it up"]],
+    ["We will make those sets up later.", ["make those sets up"]],
     ["Thursday made up for it.", ["made up"]],
     ["You doubled up.", ["doubled up"]],
     ["No longer be\u034fhind.", ["behind"]],
@@ -397,6 +419,8 @@ describe("bannedPhrases", () => {
   test("a neutral sentence, the nudge and every gap question and option pass", () => {
     const texts = [
       "Good depth on the synthetic press; the setup was dismissed as fine.",
+      "Make sure you warm up first.",
+      "That made the set feel easy; ease up next time.",
       ...(["A", "B", "C", null] as const).map(nudgeText),
       ...GAPS.flatMap((g) => [g.body, ...g.options]),
     ];
