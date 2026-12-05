@@ -32,9 +32,9 @@ const INSERT_SESSIONS = `
 /** The calendar date in UTC+14, the zone furthest ahead, so no lifter's local today is after it. */
 const latestToday = (now: Date): CalendarDate => calendarDate(new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 10));
 
-const MAX_INTEGER = 2 ** 31 - 1;
+export const MAX_INTEGER = 2 ** 31 - 1;
 /** Postgres text cannot hold U+0000, and a lone surrogate cannot reach it through JSON. */
-const unstorableText = (s: string): boolean => s.includes("\0") || /\p{Cs}/u.test(s);
+export const unstorableText = (s: string): boolean => s.includes("\0") || /\p{Cs}/u.test(s);
 
 /**
  * parseBackup accepts a few values that Postgres cannot store. Refusing them here, in parseBackup's words,
