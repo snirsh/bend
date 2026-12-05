@@ -1,20 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { nextSession } from "../src/engine/prescribe.ts";
-import type { CalendarDate } from "../src/engine/types.ts";
+import { CHECK_EVERY_MS } from "../src/app/auto-update.ts";
 import { devFixturePlan } from "../src/app/dev-fixture.ts";
+import { today } from "../src/app/today.ts";
 import { logSet, startWorkout } from "../src/app/workout.ts";
 import { localDate, logPrefilled, savedHistory } from "./helpers.ts";
 
-/**
- * Two production builds on one origin. Build A is dist/ as built. Build B is a synthetic copy with a marker in
- * index.html and a new worker version, so only a page that loaded B's index.html carries the marker. The server
- * serves whichever build is current, the way a deploy swaps the files under an open app.
- */
 test.use({ serviceWorkers: "allow" });
 
 const TYPES: Record<string, string> = {
@@ -35,8 +30,13 @@ const headers = Object.fromEntries(
   (JSON.parse(readFileSync("vercel.json", "utf8")) as VercelHeaders).headers.filter((r) => r.source === "/(.*)").flatMap((r) => r.headers.map((h) => [h.key, h.value])),
 );
 
-/** Ports the other suites and jobs use: 47xxx, and the e2e PORT/DEV_PORT range. */
-const taken = (port: number) => port >= 47000 && port < 49000;
+const reservedForOtherJobs = (port: number) => port >= 47000 && port < 49000;
+
+const portOf = (server: Server) => {
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("server is not listening on a port");
+  return address.port;
+};
 
 type Deploy = { readonly origin: string; readonly ship: () => void; readonly close: () => Promise<void> };
 
@@ -67,13 +67,13 @@ const deploy = async (): Promise<Deploy> => {
       server.listen(0, "localhost", () => resolve(server));
     });
   let server = await listen();
-  while (taken((server.address() as AddressInfo).port)) {
+  while (reservedForOtherJobs(portOf(server))) {
     const busy = server;
     server = await listen();
     busy.close();
   }
   return {
-    origin: `http://localhost:${(server.address() as AddressInfo).port}`,
+    origin: `http://localhost:${portOf(server)}`,
     ship: () => {
       root = next;
     },
@@ -86,20 +86,17 @@ const deploy = async (): Promise<Deploy> => {
 
 const build = (page: Page) => page.evaluate(() => document.querySelector('meta[name="bend-build"]')?.getAttribute("content") ?? "a");
 
-/** Resolves once this page is controlled. The first install claims the page without reloading it. */
 const controlled = (page: Page) =>
   page.evaluate(async () => {
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
   });
 
-/** Marks this document. A reload drops the mark. */
 const mark = (page: Page) => page.evaluate(() => Object.assign(window, { bendMark: true }));
-const marked = (page: Page) => page.evaluate(() => (window as { bendMark?: boolean }).bendMark === true);
+const marked = (page: Page) => page.evaluate(() => "bendMark" in window);
 
-/** The app is shown again a minute later, past the update check's throttle. */
 const showAgain = async (page: Page, at: Date) => {
-  await page.clock.setFixedTime(new Date(at.getTime() + 61_000));
+  await page.clock.setFixedTime(new Date(at.getTime() + CHECK_EVERY_MS + 1_000));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 };
 
@@ -114,12 +111,16 @@ test.afterEach(async () => {
 });
 
 test("an open app picks up a new build when shown again and reloads into it", async ({ page }) => {
+  let loads = 0;
+  page.on("load", () => void loads++);
   await page.clock.setFixedTime(NOON);
   await page.goto(site.origin);
   await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
-  await controlled(page);
   await mark(page);
-  expect(await marked(page), "the first install does not reload").toBe(true);
+  await controlled(page);
+  await page.waitForTimeout(1_000);
+  expect(loads, "the first install does not reload").toBe(1);
+  expect(await marked(page)).toBe(true);
   expect(await build(page)).toBe("a");
 
   site.ship();
@@ -134,9 +135,9 @@ test("an open app picks up a new build when shown again and reloads into it", as
 test("a new build mid-workout waits until This Week to reload, and the workout stays in place until then", async ({ page }) => {
   await page.clock.setFixedTime(NOON);
   await page.goto(site.origin);
+  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
   await controlled(page);
-  const today = localDate(0, NOON) as CalendarDate;
-  const workout = logSet(startWorkout(nextSession([], devFixturePlan, today), devFixturePlan), { weight: 40, reps: 8, rir: 2 });
+  const workout = logSet(startWorkout(nextSession([], devFixturePlan, today(NOON)), devFixturePlan), { weight: 40, reps: 8, rir: 2 });
   await page.evaluate(
     (saved) =>
       new Promise<void>((resolve, reject) => {
