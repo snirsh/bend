@@ -204,7 +204,8 @@ describe("weeklyDue", () => {
     const unkind = proposal({
       plan: { ...fixturePlan, catalog: fixturePlan.catalog.map((e, i) => (i === 0 ? { ...e, name: "Catch-up press" } : e)) } as Pending["plan"],
     });
-    for (const p of [bigger, unkind]) {
+    const scolding = proposal({ reason: "You fell behind, so fewer days." });
+    for (const p of [bigger, unkind, scolding]) {
       const order = due(saturday, context({ activePlan: active, notes: [weekNote()], pendingProposals: [p] }));
       expect(order).toMatchObject({ needs: ["proposal", "approval"] });
       expect(order?.proposalId).toBeUndefined();
@@ -253,6 +254,26 @@ describe("reviewsDue", () => {
     expect(reviewsDue(context({ sessions: [s], notes }), today)).toMatchObject([{ needs: ["next"], input: { next: expect.any(String) } }]);
   });
 
+  test("a next note belongs to one review: a later review's note does not complete an earlier one, a nudge counts for none", () => {
+    const [first, second] = [session("2026-12-02"), session("2026-12-03", { letter: "B" })];
+    const reviews = [note("review", "2026-12-02T18:00:00.000Z", { sessionId: first.id }), note("review", "2026-12-03T18:00:00.000Z", { sessionId: second.id })];
+    const nextForSecond = note("pre", "2026-12-03T18:00:01.000Z", { letter: "C" });
+    const nudge = note("pre", "2026-12-03T06:00:00.000Z", { letter: "B", body: nudgeText("B") });
+    const due = reviewsDue(context({ sessions: [first, second], notes: [...reviews, nudge, nextForSecond] }), today);
+    expect(due.map((o) => [o.session.id, o.needs])).toEqual([[first.id, ["next"]]]);
+  });
+
+  test("a next note written on a retry after a later review completes the earlier review", () => {
+    const [first, second] = [session("2026-12-02"), session("2026-12-03", { letter: "B" })];
+    const notes = [
+      note("review", "2026-12-02T18:00:00.000Z", { sessionId: first.id }),
+      note("review", "2026-12-03T18:00:00.000Z", { sessionId: second.id }),
+      note("pre", "2026-12-03T18:00:01.000Z", { letter: "C" }),
+      note("pre", "2026-12-04T08:00:00.000Z", { letter: "C" }),
+    ];
+    expect(reviewsDue(context({ sessions: [first, second], notes }), today)).toEqual([]);
+  });
+
   test("Snir's own review does not count", () => {
     const s = session("2026-12-03");
     const notes = [note("review", "2026-12-03T18:00:00.000Z", { sessionId: s.id, author: "snir" }), note("pre", "2026-12-03T18:01:00.000Z", { author: "snir" })];
@@ -277,6 +298,13 @@ describe("reviewsDue", () => {
   ] as const)("after %s the next letter is %s", (_, letters, next) => {
     const sessions = letters.map((letter, i) => session(`2026-12-0${i + 1}`, letter === null ? { source: "import_xlsx", letter: null } : { letter }));
     expect(nextLetter(context({ sessions }))).toBe(next);
+  });
+
+  test("a spreadsheet session never sets the rotation, so spreadsheet-only history starts at A, and a nudge then names no letter", () => {
+    const sheet = (date: string, letter: "A" | "B" | "C") => session(date, { source: "import_xlsx", label: letter, letter });
+    expect(nextLetter(context({ sessions: [session("2026-11-29"), sheet("2026-11-30", "B")] }))).toBe("B");
+    expect(nextLetter(context({ sessions: [sheet("2026-11-30", "B")] }))).toBe("A");
+    expect(nudgeDue(context({ sessions: [sheet("2026-11-29", "B")] }), at("2026-12-02", "09:00"), DEFAULT_WEEK, TIME_ZONE)).toMatchObject({ letter: null });
   });
 });
 
@@ -335,6 +363,10 @@ describe("nudgeDue", () => {
     expect(nudge("2026-12-03", [session("2026-11-29")], [first])).toBeNull();
     const focus = note("pre", "2026-12-02T08:00:00.000Z", { letter: "B", body: "Synthetic focus for B." });
     expect(nudge("2026-12-03", [session("2026-11-29")], [first, focus])?.day).toBe(day("2026-12-02"));
+  });
+
+  test("a trainer note for another workout's letter, written after the quiet day, is not its nudge", () => {
+    expect(plain(nudge("2026-12-02", [session("2026-11-29")], [note("pre", "2026-12-02T06:00:00.000Z", { letter: "C" })])?.day)).toBe("2026-12-01");
   });
 
   test.each([
@@ -452,6 +484,16 @@ describe("gapOrders", () => {
     const facts = [fact("goal"), fact("session_minutes")];
     expect(gapOrders(context({ facts, checkins: [checkin("2026-12-01", 7.25)] }))).toEqual([ask(limits!)]);
     expect(gapOrders(context({ facts, checkins: [checkin("2026-12-01", null)] }))).toEqual([ask(sleep!)]);
+  });
+
+  test("an answer newer than an inferred fact is a fact order; one older than the fact is already recorded", () => {
+    const inferred = fact("goal", "inferred", "2026-11-20T00:00:00.000Z");
+    const answered = (at: string) => question(goal!.body, ["Get stronger"], { answers: [{ id: id(), body: "Get stronger", createdAt: at }] });
+    expect(gapOrders(context({ facts: [inferred], questions: [answered("2026-11-25T00:00:00.000Z")] }))).toMatchObject([
+      { duty: "fact", key: "goal", answer: "Get stronger" },
+      { duty: "ask", key: "session_minutes" },
+    ]);
+    expect(gapOrders(context({ facts: [inferred], questions: [answered("2026-11-10T00:00:00.000Z")] }))).toEqual([ask(minutes!)]);
   });
 
   test("a retracted fact leaves the gap to ask", () => {

@@ -165,15 +165,40 @@ export const weekSettings = ({ activePlan }: Context): WeekSettings =>
 
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
 
-export const nextLetter = ({ sessions }: Context): SessionLetter => {
-  const last = sessions.filter((s) => s.letter !== null).at(-1)?.letter;
+/** Sessions that set the app's rotation. The app's history never holds spreadsheet sessions, so neither does this. */
+const rotating = ({ sessions }: Context): readonly Session[] => sessions.filter((s) => s.source !== "import_xlsx" && s.letter !== null);
+
+export const nextLetter = (ctx: Context): SessionLetter => {
+  const last = rotating(ctx).at(-1)?.letter;
   return last ? NEXT_LETTER[last] : "A";
+};
+
+const isNudge = (n: Note): boolean => n.body === nudgeText(n.letter) || n.body === nudgeText(null);
+
+/**
+ * The trainer reviews that have their note for the next workout. In date order, each trainer pre note that is not a
+ * nudge belongs to the latest review still without one, so a follow-up written on a later retry finds its review.
+ */
+const followedUp = (notes: readonly Note[]): ReadonlySet<string> => {
+  const waiting: string[] = [];
+  const done = new Set<string>();
+  // A review and its follow-up can share a millisecond, so a tie puts the review first.
+  const order = (n: Note) => `${n.createdAt}${n.kind === "review" ? 0 : 1}`;
+  for (const n of [...notes].sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0))) {
+    if (n.author !== "trainer") continue;
+    if (n.kind === "review") waiting.push(n.id);
+    else if (n.kind === "pre" && !isNudge(n)) {
+      const review = waiting.pop();
+      if (review !== undefined) done.add(review);
+    }
+  }
+  return done;
 };
 
 export const sessionNeeds = ({ notes }: Context, session: Session): SessionNeed[] => {
   const review = notes.find((n) => n.author === "trainer" && n.kind === "review" && n.sessionId === session.id);
   if (!review) return ["review", "next"];
-  return notes.some((n) => n.author === "trainer" && n.kind === "pre" && n.createdAt >= review.createdAt) ? [] : ["next"];
+  return followedUp(notes).has(review.id) ? [] : ["next"];
 };
 
 export const reviewsDue = (ctx: Context, clock: Clock): SessionOrder[] => {
@@ -250,9 +275,9 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
   if (earlier.length === 0) return null;
   const day = plusDays(week, Math.max(...earlier));
   if (ctx.sessions.some((s) => s.date === day)) return null;
-  const written = (n: Note) => n.author === "trainer" && (n.kind === "pre" || (n.kind === "week" && n.weekStart === week)) && localDate(n.createdAt, timeZone) > day;
-  if (ctx.notes.some(written)) return null;
-  const letter = ctx.sessions.some((s) => s.letter !== null) ? nextLetter(ctx) : null;
+  const letter = rotating(ctx).length > 0 ? nextLetter(ctx) : null;
+  const forNext = (n: Note) => (n.kind === "week" ? n.weekStart === week : n.kind === "pre" && letter !== null && n.letter === letter);
+  if (ctx.notes.some((n) => n.author === "trainer" && forNext(n) && localDate(n.createdAt, timeZone) > day)) return null;
   const body = nudgeText(letter);
   // The note the app shows first before that workout (src/app/trainer-notes.ts notesFor). A nudge there already stands.
   const shown = ctx.notes.filter((n) => (n.kind === "week" ? n.weekStart === week : letter !== null && n.letter === letter)).at(-1);
@@ -307,7 +332,7 @@ export const madeUpVolume = (summary: WeekSummary, active: Revision | null, prop
 const askable = (summary: WeekSummary, active: Revision | null, p: Revision): boolean => {
   const { minSessionsPerWeek: _, ...engine } = p.plan as Readonly<Record<string, unknown>>;
   const parsed = parsePlan(engine);
-  if (!parsed.ok || parsed.plan.catalog.some((e) => bannedPhrases(e.name).length > 0)) return false;
+  if (!parsed.ok || bannedPhrases(p.reason).length > 0 || parsed.plan.catalog.some((e) => bannedPhrases(e.name).length > 0)) return false;
   return madeUpVolume(summary, active, { rationale: p.reason, plan: parsed.plan, trainingDays: p.trainingDays, slotsPerWeek: p.slotsPerWeek }) === null;
 };
 
@@ -382,7 +407,6 @@ const known = (ctx: Context, gap: Gap): boolean => ctx.facts.some((f) => gap.key
 export const gapOrders = (ctx: Context): (FactOrder | AskOrder)[] => {
   const facts = GAPS.flatMap((gap): FactOrder[] => {
     const rows = ctx.facts.filter((f) => gap.keys.includes(f.key));
-    if (rows.some((f) => f.status !== "retracted")) return [];
     const answer = latest(ctx.questions.filter((q) => q.body === gap.body).flatMap((q) => q.answers.map((a) => ({ ...a, questionId: q.id }))));
     const fact = latest(rows);
     if (!answer || (fact && answer.createdAt <= fact.createdAt)) return [];

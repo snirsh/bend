@@ -281,13 +281,15 @@ describe("weekly", () => {
     expect(writes()).toEqual([]);
   });
 
-  test("a stored proposal whose reason holds a banned word still gets its note and question, which leaves the reason out", async () => {
+  test("a stored proposal whose reason holds a banned word gets no question: the week needs a new proposal", async () => {
     const { pg } = await proposedOutside("You fell behind, so fewer days.");
-    const result = await run(["weekly"], io({ note: words.note }), recording(pg, SATURDAY_EVENING).deps);
-    const questions = (await pg.query("select context from trainer_questions")).rows;
+    const noteOnly = await run(["weekly"], io({ note: words.note }), recording(pg, SATURDAY_EVENING).deps);
+    const result = await run(["weekly"], io(words), recording(pg, SATURDAY_EVENING).deps);
+    const questions = (await pg.query("select q.context, p.reason from trainer_questions q join plan_revisions p on p.id = q.proposal_id")).rows;
     await pg.close();
-    expect(result).toEqual({ code: 0, output: { written: [ROW, { ...ROW, table: "trainer_questions" }], skipped: ["proposal"] } });
-    expect(questions).toEqual([{ context: null }]);
+    expect(noteOnly).toEqual({ code: 2, output: { error: "proposal: missing" } });
+    expect(result).toEqual({ code: 0, output: { written: [ROW, { ...ROW, table: "plan_revisions" }, { ...ROW, table: "trainer_questions" }], skipped: [] } });
+    expect(questions).toEqual([{ context: words.proposal.rationale, reason: words.proposal.rationale }]);
   });
 
   test("outside the window it is not due", async () => {
