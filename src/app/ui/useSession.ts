@@ -20,6 +20,28 @@ export type Phase =
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
   | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession };
 
+/**
+ * Stores the session, then reloads history. `guard` is set for the whole call.
+ * It is cleared only when finishSession itself fails, so a later update cannot
+ * write the workout back after the session is already stored.
+ */
+export const finishLoggedSession = async (
+  store: Pick<Store, "finishSession" | "loadHistory">,
+  session: LoggedSession,
+  guard: { current: boolean },
+): Promise<{ ok: true; history: readonly LoggedSession[] } | { ok: false; committed: boolean; error: unknown }> => {
+  guard.current = true;
+  let committed = false;
+  try {
+    await store.finishSession(session);
+    committed = true;
+    return { ok: true, history: await store.loadHistory() };
+  } catch (error) {
+    if (!committed) guard.current = false;
+    return { ok: false, committed, error };
+  }
+};
+
 const fresh = (history: readonly LoggedSession[]): InProgress => startWorkout(nextSession(history, activePlan, today()), activePlan);
 
 /**
@@ -103,26 +125,23 @@ export const useSession = () => {
     if (!session) return false;
     // Mark this finish pending before the first await, so a Rough-night toggle (or any
     // other update) cannot write the workout back after finishSession has deleted it.
-    savingNow.current = true;
     setSaving(true);
-    try {
-      await store.finishSession(session);
-      const history = await store.loadHistory();
+    const result = await finishLoggedSession(store, session, savingNow);
+    setSaving(false);
+    if (result.ok) {
       setSaveError(null);
-      setPhase({ kind: "finished", history, session });
+      setPhase({ kind: "finished", history: result.history, session });
       return true;
-    } catch (e) {
-      savingNow.current = false;
-      setSaving(false);
-      failed("The session")(e);
-      return false;
-    } finally {
-      // After a successful finish, leave savingNow set so a stale `update` from this
-      // render cannot write the workout back once finishSession has deleted it.
-      // startNext clears it when a new workout begins. The saving flag is released so
-      // the finished screen is usable.
-      setSaving(false);
     }
+    if (result.committed) {
+      // The session is stored; the history read failed. Stay on the finished
+      // screen with the session we just saved, and keep updates blocked.
+      setSaveError(null);
+      setPhase({ kind: "finished", history: [...phase.history, session], session });
+      return true;
+    }
+    failed("The session")(result.error);
+    return false;
   }, [store, phase, saving]);
 
   const startNext = useCallback(() => {
