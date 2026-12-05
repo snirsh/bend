@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { calendarDate } from "../../src/engine/dates.ts";
-import { notesFor, parseFeedNotes, type TrainerNote } from "../../src/app/trainer-notes.ts";
+import type { Auth } from "../../src/app/server.ts";
+import { feedAnswer, notesFor, notesShown, parseFeedNotes, type FeedState, type TrainerNote } from "../../src/app/trainer-notes.ts";
 
 /** A note as the feed lists it (server/trainer.ts on the trainer branch). */
 const raw = (over: Record<string, unknown> = {}) => ({
@@ -114,5 +115,37 @@ describe("notesFor", () => {
     const notes = [note("old", "2026-01-01T09:00:00.000Z"), note("new", "2026-01-06T09:00:00.000Z")];
     notesFor(notes, "A", wednesday);
     expect(ids(notes)).toEqual(["old", "new"]);
+  });
+});
+
+describe("feedAnswer and notesShown", () => {
+  const signedIn = (): Auth => ({ kind: "signed-in" });
+  const bodies = { first: feed(raw({ id: "1", body: "First." })), second: feed(raw({ id: "2", body: "Second." })) };
+  const shown = (state: FeedState | null, auth: Auth) => notesShown(state, auth).map((n) => n.body);
+
+  test("a read that fails keeps the notes on screen", () => {
+    const auth = signedIn();
+    const state = feedAnswer(feedAnswer(null, auth, 1, bodies.first), auth, 2, null);
+    expect(shown(state, auth)).toEqual(["First."]);
+  });
+
+  test("an answer to an older read is dropped once a newer one landed", () => {
+    const auth = signedIn();
+    const state = feedAnswer(feedAnswer(null, auth, 2, bodies.second), auth, 1, bodies.first);
+    expect(shown(state, auth)).toEqual(["Second."]);
+  });
+
+  test("an older read's answer still lands when the newer read failed", () => {
+    const auth = signedIn();
+    const state = feedAnswer(feedAnswer(null, auth, 2, null), auth, 1, bodies.first);
+    expect(shown(state, auth)).toEqual(["First."]);
+  });
+
+  test("notes read under an earlier sign-in never show for a new one, even when its read fails", () => {
+    const before = signedIn();
+    const after = signedIn();
+    const state = feedAnswer(feedAnswer(null, before, 3, bodies.first), after, 1, null);
+    expect(shown(state, after)).toEqual([]);
+    expect(shown(feedAnswer(state, after, 1, bodies.second), after)).toEqual(["Second."]);
   });
 });

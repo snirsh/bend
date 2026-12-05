@@ -1,28 +1,24 @@
 import { useEffect, useState } from "react";
 import { fetchFeed, type Auth } from "../server.ts";
-import { parseFeedNotes, type TrainerNote } from "../trainer-notes.ts";
+import { feedAnswer, notesShown, type FeedState, type TrainerNote } from "../trainer-notes.ts";
 
 const NONE: readonly TrainerNote[] = [];
 
 /**
  * The trainer's latest notes, kept in memory only and shown only while signed in. They are read when the app turns signed
  * in while online, and again each time the device comes back online, so a read lost to a dropped connection is not the
- * last word. Only the newest read's answer lands, and a read that fails keeps the notes already on screen. Nothing waits
- * on it.
+ * last word. `feedAnswer` decides which answer lands. Nothing waits on it.
  */
 export const useTrainerNotes = (auth: Auth): readonly TrainerNote[] => {
-  const [notes, setNotes] = useState(NONE);
-  const signedIn = auth.kind === "signed-in";
+  const [state, setState] = useState<FeedState | null>(null);
   useEffect(() => {
-    if (!signedIn) return;
+    if (auth.kind !== "signed-in") return;
     let live = true;
-    let newest = 0;
+    let reads = 0;
     const read = () => {
       if (!navigator.onLine) return;
-      const mine = ++newest;
-      void fetchFeed().then((body) => {
-        if (live && mine === newest && body !== null) setNotes(parseFeedNotes(body));
-      });
+      const mine = ++reads;
+      void fetchFeed().then((body) => live && setState((now) => feedAnswer(now, auth, mine, body)));
     };
     read();
     window.addEventListener("online", read);
@@ -30,6 +26,6 @@ export const useTrainerNotes = (auth: Auth): readonly TrainerNote[] => {
       live = false;
       window.removeEventListener("online", read);
     };
-  }, [signedIn]);
-  return signedIn ? notes : NONE;
+  }, [auth]);
+  return auth.kind === "signed-in" ? notesShown(state, auth) : NONE;
 };
