@@ -67,6 +67,19 @@ test("RIR runs from 0 to 5+, 5+ logs 5, and the six choices fit the phone width"
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
+test("on a 320 px screen every RIR segment keeps a 44 px target and nothing overflows", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await openWorkout(page);
+  const boxes = await page.getByRole("radio").evaluateAll((items) => items.map((item) => item.getBoundingClientRect()).map(({ width, height }) => ({ width, height })));
+  expect(boxes).toHaveLength(6);
+  for (const box of boxes) {
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 test("an imported RIR above 5 prefills 5+", async ({ page }) => {
   const history = mockupHistory();
   const [squat] = history.sessions[0]!.exercises;

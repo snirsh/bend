@@ -876,3 +876,22 @@ button:disabled {
 .save-error {
   margin: 8px 20px 0;
 }
+
+/* At 320 px the default gutters leave 254 px for six RIR segments. Narrower gutters keep each one a 44 px target. */
+@media (max-width: 340px) {
+  .appbar {
+    padding-inline: 12px;
+  }
+  .main {
+    padding: 0 12px;
+  }
+  .save-error {
+    margin-inline: 12px;
+  }
+  .now {
+    padding-inline: 8px;
+  }
+  .rir-seg {
+    gap: 2px;
+  }
+}
