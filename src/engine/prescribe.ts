@@ -1,25 +1,14 @@
 import { INCREMENTS_KG, MODE } from "./config.ts";
 import { classifyModes } from "./mode.ts";
 import { atLeastOneStep, progression, type CountedSession, type Progression } from "./progression.ts";
-import type { CalendarDate, Exercise, LoggedSession, Mode, Plan, PlanDay, PrescribedExercise, Prescription, SessionLetter } from "./types.ts";
+import { slots } from "./slots.ts";
+import type { CalendarDate, Exercise, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "./types.ts";
 import { validateHistory } from "./validate.ts";
 
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
 const FLOAT_SLACK = 1e-9;
 
-type Slot = Pick<PrescribedExercise, "exerciseId" | "substitutedFrom">;
 type Dose = Pick<PrescribedExercise, "targetSets" | "targetReps" | "weight" | "targetRpe">;
-
-const slots = (day: PlanDay, mode: Mode, plan: Plan): Slot[] => {
-  const ids = day.blocks.flatMap((b) => (b.kind === "superset" ? [...b.exercises] : [b.exercise]));
-  if (mode !== "bridge") return ids.map((exerciseId) => ({ exerciseId }));
-  const onDay = new Set(ids);
-  return ids.flatMap((id): Slot[] => {
-    const swap = plan.bridgeSwaps.find((s) => s.from === id);
-    if (!swap) return [{ exerciseId: id }];
-    return onDay.has(swap.to) ? [] : [{ exerciseId: swap.to, substitutedFrom: id }];
-  });
-};
 
 const scaleDown = (kg: number | null, factor: number, increment: number): number | null =>
   kg === null ? null : atLeastOneStep(Math.floor((kg * factor) / increment + FLOAT_SLACK) * increment, kg, increment);

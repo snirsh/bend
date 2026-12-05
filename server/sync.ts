@@ -1,6 +1,7 @@
 import { mergeHistory, parseBackup, sessionKey } from "../src/app/backup.ts";
 import { calendarDate } from "../src/engine/dates.ts";
 import type { CalendarDate, LoggedSession } from "../src/engine/types.ts";
+import { unstorableText } from "../src/engine/validate.ts";
 import type { Reply, SignedIn } from "./app.ts";
 
 /**
@@ -33,8 +34,7 @@ const INSERT_SESSIONS = `
 const latestToday = (now: Date): CalendarDate => calendarDate(new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 10));
 
 export const MAX_INTEGER = 2 ** 31 - 1;
-/** Postgres text cannot hold U+0000, and a lone surrogate cannot reach it through JSON. */
-export const unstorableText = (s: string): boolean => s.includes("\0") || /\p{Cs}/u.test(s);
+export { unstorableText };
 
 /**
  * parseBackup accepts a few values that Postgres cannot store. Refusing them here, in parseBackup's words,

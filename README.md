@@ -112,7 +112,7 @@ The trainer, backup and owner connection strings stay on the operator's machine.
 
 **Provisioning (operator only).**
 
-1. Create the Neon project in AWS eu-central-1 (Frankfurt). `vercel.json` runs the function in `fra1`, next to it. As the database owner, run `db/migrations/0001_init.sql`.
+1. Create the Neon project in AWS eu-central-1 (Frankfurt). `vercel.json` runs the function in `fra1`, next to it. As the database owner, run `db/migrations/0001_init.sql`, then `db/migrations/0002_trainer_gate.sql`.
 2. As the owner, create the two login roles with SQL: `create role bend_app login password '...'` and the same for `bend_trainer`. Do not create them in the Neon Console. Neon makes console roles members of `neon_superuser`, which can write every table, and `db/grants.sql` refuses to run for them.
 3. As the owner, run `db/grants.sql`.
 4. Set the Vercel variables above and redeploy.
@@ -138,6 +138,52 @@ bun scripts/import-xlsx.ts ~/bend-private/history.xlsx --map ~/bend-private/map.
 - It only inserts. Each session goes in with its sets in one statement, so it lands whole or not at all. A database error stops the run and names the sheet row and SQLSTATE, never the database's message. When the database gives no answer, the script says it cannot tell whether that session was stored. A rerun skips every stored session, so it picks up where the last run stopped.
 - Weights are stored as written. An exercise is a dumbbell exercise when its name has the word `db`, `dumbbell` or `dumbbells`, unless the map's `dumbbell` says otherwise. A dumbbell set with a weight is stored as the combined weight (`weight_basis` is `combined`), unless the set looks logged per hand. Those sets keep a null `weight_basis` and are flagged in the report. A set with no weight has a null `weight_basis` and no flag. A set marked not done keeps any weight or reps it has, as written, and is flagged in the report and counted in the summary. A set's RIR is null.
 - The spreadsheet holds personal data. The script refuses an input file inside the repo or any of its worktrees. Never commit a real export or report. The tests build a synthetic spreadsheet in a temp folder.
+
+## Trainer
+
+The trainer is a separate bot. It connects to the database as `bend_trainer` and writes only through `scripts/trainer.ts`. Snir reads what it writes, and answers its questions, through two app endpoints.
+
+**The CLI.** `bun scripts/trainer.ts <command> [flags]` connects with `BEND_TRAINER_DATABASE_URL`. It refuses a connection string for any other role unless you pass `--allow-role-mismatch`. Commands that take JSON read it from `--file <path>` or from stdin. Every command prints JSON. Exit code 2 means bad usage or input, and 1 means the database refused or failed. Every write is one `INSERT`. With `--dry-run`, a write command checks its input and prints what it would write, without connecting. The CLI refuses input the database cannot store: text with U+0000 or a lone surrogate, and a number too large to be finite, such as `1e400`.
+
+The CLI never prints the connection string, or any part of it but the role name. Before it prints anything, it replaces the connection string and its password, raw and decoded, with `<redacted>` in every string and key, so the output stays valid JSON. It refuses to connect when `BUN_CONFIG_VERBOSE_FETCH` is set: Bun then prints every request with its headers, and the Neon driver sends the connection string in a header.
+
+```sh
+bun scripts/trainer.ts context --weeks 2
+bun scripts/trainer.ts propose-plan --file proposal.json
+bun scripts/trainer.ts activate-plan --proposal <proposal id>
+echo '{"body":"Depth held on the last set."}' | bun scripts/trainer.ts note --session <session id>
+echo '{"body":"Warm up longer before squats."}' | bun scripts/trainer.ts note --letter A
+echo '{"body":"Deload week: stop two reps short."}' | bun scripts/trainer.ts note --week 2026-12-06
+echo '{"body":"How did you sleep?","options":["well","badly"]}' | bun scripts/trainer.ts ask
+echo '{"kind":"plan-approval","proposal":"<proposal id>","body":"Switch to three days a week?"}' | bun scripts/trainer.ts ask
+echo '{"key":"sleep_hours","value":6,"status":"inferred","source":"session notes"}' | bun scripts/trainer.ts fact
+```
+
+- `context` writes nothing. It prints the active plan, the pending proposals, the sessions and notes of the last `--weeks` weeks (1 to 52, default 4), every open question and those asked in that time, and the latest row of each fact. A plan-approval question carries its `proposal`, as in the feed.
+- `propose-plan` stores a `proposed` plan revision. Its JSON has `rationale`, `plan`, `trainingDays`, `slotsPerWeek` and an optional `effectiveWeek`, which must be a Sunday. `trainingDays` lists weekdays from 0 (Sunday) to 4 (Thursday), and `slotsPerWeek` is 1 to 5. Both are required, so a proposal never falls back to the defaults and resets Snir's days. `parsePlan` in `src/engine/validate.ts` checks `plan`, which may also hold `minSessionsPerWeek` (1 to 5). Each exercise has 1 to 20 sets and a rep range within 1 to 100. Days A, B and C each need at least one block, and an exercise appears at most once in a day, as the app logs sets by exercise. The same holds for a day's bridge workout: two bridge swaps may not lead to one exercise, and a proposal's bridge workout may not drop every exercise of a day.
+- `activate-plan` stores an `active` copy of a proposal, when the database allows it. On a database without migration 0002, or where its gate trigger would not fire (disabled, or set to fire only on replicas), it stores nothing and says so, as the gate would not run there.
+- `note` stores a note, addressed with at least one of `--session <id>`, `--letter A|B|C` and `--week <a Sunday, YYYY-MM-DD>`. With `--session` it is a `review` of that session, and it takes the session's letter unless `--letter` names another. A history session with no rotation letter gives none. Without a session, `--week` makes a `week` note for that week, and `--letter` makes a `pre` note for workouts of that letter. The two do not go together without a session. The app shows a note before a workout when its letter is that workout's, or when it is a `week` note for the current week, newest first, until newer notes replace it. The feed gives a note stored with no letter its session's letter, so notes written before the CLI copied it still show.
+- `ask` stores a question, with optional `options` and `context`. Snir answers an ordinary question in free text, so its options are suggestions. With `"kind": "plan-approval"` and a `proposal`, it asks Snir to accept or reject that proposal, and the options are always `accept` and `reject`.
+- `fact` stores a profile fact. Its `status` is `confirmed` when Snir said it, `inferred` when the trainer deduced it, and `retracted` when it no longer holds. `asOf` is an optional date.
+
+**Propose-only for the first 14 days.** For 14 days after its first write, the trainer may only propose plans. The database enforces this, not the CLI. Migration 0002 adds a trigger on `plan_revisions` that refuses an `active` row from `bend_trainer` unless both of these hold:
+
+1. Its `based_on` is a `proposed` revision, and it copies that proposal's plan, training days, slots per week, week start and effective week. So activating cannot change the plan Snir saw.
+2. Snir accepted that proposal, or 336 hours have passed since the trainer's first write and Snir has not rejected it.
+
+The first write is the earliest `audit_log` row with actor `bend_trainer` in `plan_revisions`, `session_notes`, `trainer_questions` or `profile_facts`. `audit_log` is the only record of who wrote a row: questions and facts have no author. Only the audit trigger writes `audit_log`, and the trainer cannot insert into it. The window is 336 hours rather than 14 calendar days, because a day across a change of clocks is 23 or 25 hours long.
+
+Only a pending proposal activates: one that no active row is based on, and that is newer than the current plan. Otherwise the error starts with `superseded:`, so a retried activation cannot add a second row or bring back an older plan. Trainer activations take a lock that lasts until their transaction ends, so two at once run one after the other and the second sees the first. A proposal counts as accepted when the latest answer to its plan-approval question is `accept`, so a later `reject` withdraws an earlier `accept`. A proposal whose latest answer is `reject` stays blocked after the 14 days too, and its error message starts with `rejected:`. When the window is still open and the proposal is not accepted, the error message starts with `propose-only:`. Other triggers make the trainer write plan revisions and session notes as author `trainer`, and refuse any answer but `accept` or `reject` to a plan-approval question. The owner's own inserts are not gated.
+
+The `plan_revisions` trigger also refuses an activation that runs at any isolation level but READ COMMITTED. Under REPEATABLE READ, the trigger would read an older snapshot and could miss a `reject` that Snir gave since. `activate-plan` runs one statement at the default level, READ COMMITTED.
+
+The database dates every row the trainer inserts. A trigger on `plan_revisions`, `session_notes`, `trainer_questions`, `profile_facts` and `exercises` sets `created_at` to the time of the insert (`clock_timestamp()`, not the transaction's start), whatever value the trainer gave. An activation is dated again once it holds the activation lock, so active rows sort in the order they went in. The current plan is the latest active row by `created_at`, so a future date would keep a trainer plan current over every later one. The owner's inserts keep the `created_at` they give.
+
+**Approving early.** Snir answers the plan-approval question with `accept` through `POST /api/trainer/answers`. Then the trainer runs `activate-plan`. The answer alone activates nothing, because `bend_app` cannot write `plan_revisions`.
+
+**Endpoints.** Both need a signed-in session, and both answer 503 until the server is provisioned. `GET /api/trainer/feed` returns the active plan, the pending proposals, the latest 20 session notes (newest first) and the open questions. A proposal is pending when it is newer than the active plan, no active row is based on it, and its approval question was not last answered `reject`. Each pending proposal has `questionId`, its latest plan-approval question or `null`, and `verdict`, `accept` once Snir accepted it or `null`. An answered question leaves the open questions, so this is where Snir finds the id to withdraw an acceptance by answering `reject`. Each question has a `proposal` field. A plan-approval question holds its full proposal there, so Snir sees the plan he is asked about even after it stops being pending. An ordinary question has `null`. `POST /api/trainer/answers` takes `{"questionId": "<id>", "body": "..."}` and stores one answer. The body is trimmed and may hold at most 2000 characters. An unknown question is a 404. A plan-approval question takes only `accept` or `reject`. Any other question takes free text, whatever its options say.
+
+**Provisioning.** As the owner, run `db/migrations/0002_trainer_gate.sql` after `0001_init.sql`. It works before or after `db/grants.sql`. The table grants cover the columns it adds, and a trigger needs no `EXECUTE` grant to fire. It adds `trainer_questions.proposal_id` and `profile_facts.status`, which is `confirmed` unless the insert says otherwise. Keep `BEND_TRAINER_DATABASE_URL` on the operator's machine, like the backup and owner connection strings.
 
 ## License
 

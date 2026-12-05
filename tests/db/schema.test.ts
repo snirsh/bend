@@ -150,9 +150,16 @@ describe("the migration", () => {
       [fn, type & 2 ? "before" : "after", type & 1 ? "row" : "statement", ...["insert", "delete", "update", "truncate"].filter((_, i) => type & (4 << i))].join(" ");
     const appendOnly = ["bend_append_only before row delete update", "bend_append_only before statement truncate"];
     const audited = [...appendOnly, "bend_audit_insert after row insert"];
+    const stamped = "bend_trainer_created_at before row insert";
     const own: Record<string, readonly string[]> = {
       sessions: ["bend_client_key_sha256 before row insert", "bend_session_has_sets after row insert"],
       session_sets: ["bend_sets_with_session before row insert"],
+      plan_revisions: ["bend_trainer_plan_gate before row insert", stamped],
+      session_notes: ["bend_trainer_note_author before row insert", stamped],
+      trainer_questions: ["bend_approval_question before row insert", stamped],
+      trainer_answers: ["bend_approval_answer before row insert"],
+      profile_facts: [stamped],
+      exercises: [stamped],
     };
     for (const table of await catalogTables(pg)) {
       const found = rows.filter((r) => r.table === table).map((r) => label(r.fn, r.type));
@@ -203,7 +210,7 @@ describe("grants", () => {
 });
 
 describe("audit_log", () => {
-  // SET SESSION AUTHORIZATION cannot be undone in PGlite, so each case gets its own database.
+  // Each case gets its own database, so audit_log holds only that case's rows.
   test.each([
     ["bend_app", "sessions", ROWS.sessions!(1), "client_key"],
     ["bend_trainer", "plan_revisions", ROWS.plan_revisions!(1), "reason"],
