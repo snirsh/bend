@@ -230,13 +230,16 @@ describe("activate-plan", () => {
     expect(await run(["activate-plan", "--proposal", await id()], io(), asTrainer(pg))).toEqual({ code: 1, output: { error: NO_PROPOSAL } });
   });
 
-  test("with the gate disabled by the owner it activates nothing", async () => {
+  test.each([
+    ["disabled", "disable trigger"],
+    ["set to fire only on replicas", "enable replica trigger"],
+  ])("with the gate %s by the owner it activates nothing", async (_, alter) => {
     const fresh = await migratedPglite();
     const deps = asTrainer(fresh);
     const { id } = (await run(["propose-plan"], io(proposal()), deps)).output as { id: string };
     const question = (await run(["ask"], io({ kind: "plan-approval", proposal: id, body: "Adopt it?" }), deps)).output as { id: string };
     await pgliteDb(fresh, "bend_app").query("insert into trainer_answers (question_id, body) values ($1, 'accept')", [question.id]);
-    await fresh.exec("alter table plan_revisions disable trigger plan_revisions_trainer_gate");
+    await fresh.exec(`alter table plan_revisions ${alter} plan_revisions_trainer_gate`);
     const result = await run(["activate-plan", "--proposal", id], io(), deps);
     const active = (await fresh.query("select count(*)::int as n from plan_revisions where status = 'active'")).rows;
     await fresh.close();

@@ -71,14 +71,15 @@ const insert = (table: Table, row: Row): Action => {
 const COPIED = "effective_week, week_starts_on, training_days, slots_per_week";
 /**
  * One statement, so the active row is an exact copy of the proposal the database checks it against. It inserts nothing
- * where migration 0002 is missing or its gate is disabled, as there the gate would not run.
+ * where migration 0002 is missing or its gate would not fire in this session (disabled, or set to fire only on replicas).
  */
 const ACTIVATE = `
   insert into plan_revisions (author, status, reason, plan, based_on, ${COPIED})
   select 'trainer', 'active', reason, plan, id, ${COPIED} from plan_revisions where id = $1 and status = 'proposed'
     and exists (
       select 1 from pg_trigger
-      where tgname = 'plan_revisions_trainer_gate' and tgrelid = 'public.plan_revisions'::regclass and tgenabled <> 'D'
+      where tgname = 'plan_revisions_trainer_gate' and tgrelid = 'public.plan_revisions'::regclass
+        and (tgenabled = 'A' or (tgenabled = 'O' and current_setting('session_replication_role') <> 'replica'))
     )
   ${RETURNING}`;
 
