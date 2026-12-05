@@ -5,18 +5,30 @@ import { parseFeedNotes, type TrainerNote } from "../trainer-notes.ts";
 const NONE: readonly TrainerNote[] = [];
 
 /**
- * The trainer's latest notes, read once each time the app turns signed in while online and kept in memory only. They show
- * only while signed in. A feed that fails or is not there yet is no notes, and nothing waits on it.
+ * The trainer's latest notes, kept in memory only and shown only while signed in. They are read when the app turns signed
+ * in while online, and again each time the device comes back online, so a read lost to a dropped connection is not the
+ * last word. Only the newest read's answer lands, and a read that fails keeps the notes already on screen. Nothing waits
+ * on it.
  */
 export const useTrainerNotes = (auth: Auth): readonly TrainerNote[] => {
   const [notes, setNotes] = useState(NONE);
   const signedIn = auth.kind === "signed-in";
   useEffect(() => {
-    if (!signedIn || !navigator.onLine) return;
+    if (!signedIn) return;
     let live = true;
-    void fetchFeed().then((body) => live && setNotes(parseFeedNotes(body)));
+    let newest = 0;
+    const read = () => {
+      if (!navigator.onLine) return;
+      const mine = ++newest;
+      void fetchFeed().then((body) => {
+        if (live && mine === newest && body !== null) setNotes(parseFeedNotes(body));
+      });
+    };
+    read();
+    window.addEventListener("online", read);
     return () => {
       live = false;
+      window.removeEventListener("online", read);
     };
   }, [signedIn]);
   return signedIn ? notes : NONE;

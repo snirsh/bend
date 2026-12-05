@@ -66,3 +66,30 @@ test("signed out, the feed is never asked for and This Week keeps the empty copy
   await expect(notesCard(page).getByText(EMPTY)).toBeVisible();
   expect(asked).toEqual([]);
 });
+
+test("a feed that failed while the connection dropped is read again once the device is back online", async ({ page, context }) => {
+  await mockServer(page, "signed-in", trainerFeed(trainerNote("a", "2026-01-03", "Slow the squat down.")));
+  let reads = 0;
+  await page.route("**/api/trainer/feed", (route) => (++reads === 1 ? route.abort("internetdisconnected") : route.fallback()));
+  await openWeek(page, SUNDAY);
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.getByText(EMPTY)).toBeVisible();
+
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect(notesCard(page).locator("p")).toHaveText(["Slow the squat down."]);
+  expect(reads).toBe(2);
+});
+
+test("notes on screen stay when a later read of the feed fails", async ({ page, context }) => {
+  await mockServer(page, "signed-in", trainerFeed(trainerNote("a", "2026-01-03", "Slow the squat down.")));
+  let reads = 0;
+  await page.route("**/api/trainer/feed", (route) => (++reads === 1 ? route.fallback() : route.abort("internetdisconnected")));
+  await openWeek(page, SUNDAY);
+  await expect(notesCard(page).locator("p")).toHaveText(["Slow the squat down."]);
+
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect.poll(() => reads).toBe(2);
+  await expect(notesCard(page).locator("p")).toHaveText(["Slow the squat down."]);
+});
