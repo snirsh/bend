@@ -319,3 +319,11 @@ test("keyboard only: the name opens the dialog, Escape returns to the name, Ente
   await expect(page.locator('.pill[data-state="done"]').first()).toContainText("Sq 1 · 82.5×8");
   await expect(page.getByRole("heading", { level: 2, name: "Row · set 1 of 3", exact: true })).toBeVisible();
 });
+
+test("two quick taps on Cues open it and close it again", async ({ page }) => {
+  await page.goto("/");
+  await importBackup(page, mockupHistory());
+  await openWorkout(page);
+  await cuesToggle(page).dblclick();
+  await expect(cuesToggle(page)).toHaveAttribute("aria-expanded", "false");
+});

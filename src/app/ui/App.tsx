@@ -1,6 +1,6 @@
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
@@ -53,6 +53,30 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
+/**
+ * The second tap of a double tap belongs to the screen the first tap left. When the first tap swapped the screen, the
+ * second lands on whatever took the old control's place, so it is dropped before any handler sees it.
+ */
+const useDropCarriedTap = (screen: string) => {
+  const swapped = useRef(0);
+  const tapped = useRef(0);
+  useLayoutEffect(() => {
+    swapped.current = performance.now();
+  }, [screen]);
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.detail > 1 && swapped.current > tapped.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      tapped.current = performance.now();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+};
+
 type View =
   | { readonly kind: "week"; readonly returnSlot?: number }
   | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot: number }
@@ -94,6 +118,7 @@ export const App = () => {
   const progress = useProgress(auth, progressVisit);
   const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useHeadingFocus(screen);
+  useDropCarriedTap(screen);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
   useEffect(() => {
     if (screen === view.kind) return;

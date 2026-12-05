@@ -215,3 +215,11 @@ test("a double tap on Show all shows every session and opens none", async ({ pag
   await expect(rows(page)).toHaveCount(14);
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
 });
+
+test("a double tap on Back in a session returns to Progress, not past it", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+  await openProgress(page);
+  await row(page, "Jan 5, Session A, 8 sets").click();
+  await backToProgress(page).dblclick();
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+});

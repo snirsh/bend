@@ -32,7 +32,7 @@ export const Cues = ({ cue, name, children }: { readonly cue: MovementCue; reado
           aria-expanded={open}
           aria-label={name === undefined ? undefined : `${name} cues`}
           aria-controls={panel}
-          onClick={(e) => e.detail <= 1 && setOpen(!open)}
+          onClick={() => setOpen(!open)}
         >
           Cues
           <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
