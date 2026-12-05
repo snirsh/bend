@@ -297,3 +297,23 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible();
   });
 });
+
+test("after Start this workout, a run of taps on + that the browser counts as new taps loses at most the first", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  const box = (await startHere(page).boundingBox())!;
+  await page.mouse.click(box.x + 290, box.y + 10);
+  const plus = (await page.getByRole("button", { name: "Increase weight" }).boundingBox())!;
+  for (const _ of [1, 2, 3, 4]) await page.mouse.click(plus.x + plus.width / 2, plus.y + plus.height / 2);
+  await expect(page.getByLabel("Weight", { exact: true })).toHaveValue(/^(87\.5|90)$/);
+});
+
+test("right after Start this workout, a tap the browser counts as new focuses the weight field", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  const box = (await startHere(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const field = (await page.getByLabel("Weight", { exact: true }).boundingBox())!;
+  await page.mouse.click(field.x + field.width / 2, field.y + field.height - 2);
+  await expect(page.getByLabel("Weight", { exact: true })).toBeFocused();
+});

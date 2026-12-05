@@ -55,15 +55,15 @@ const useHeadingFocus = (screen: string) => {
 
 const CARRY_MS = 500;
 const CARRY_PX = 30;
-const MOUSE_EVENTS = ["mousedown", "mouseup"] as const;
+const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
 
 /**
  * The second tap of a double tap belongs to the screen the first tap left, and lands on whatever took the old control's
- * place. A click carries the browser's own count, so a click counted as a second or third one is dropped when the screen
- * swapped since the last click that acted. Pointer events carry no count, and the weight steppers act on them, so a
- * press after a swap that starts within 500 ms and 30 px of the last release is held back from them, as is the rest of
- * that press but its click, which the count decides. A click with no pointer behind it, from a keyboard or assistive
- * technology, counts 0 and always acts.
+ * place. Mouse events carry the browser's own count, so one counted as a second or third tap is dropped when the screen
+ * swapped since the last click that acted, and no focus or selection follows it. Pointer events carry no count, and the
+ * weight steppers act on them, so after a swap a pointer press within 500 ms and 30 px of the last release is kept from
+ * controls until a click acts. A click with no pointer behind it, from a keyboard or assistive technology, counts 0 and
+ * always acts.
  */
 const useDropCarriedTap = (screen: string) => {
   const swaps = useRef(0);
@@ -74,41 +74,31 @@ const useDropCarriedTap = (screen: string) => {
     let last = { releasedAt: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
     let held = false;
     let clicked = 0;
-    const stop = (e: Event) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    const hold = (e: Event) => {
-      if (held) stop(e);
-    };
     const press = (e: PointerEvent) => {
       held = swaps.current !== last.swaps && e.timeStamp - last.releasedAt < CARRY_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < CARRY_PX;
       last = { ...last, x: e.clientX, y: e.clientY, swaps: held ? last.swaps : swaps.current };
-      hold(e);
+      if (held) e.stopPropagation();
     };
     const release = (e: PointerEvent) => {
       last = { ...last, releasedAt: e.timeStamp };
-      hold(e);
+      if (held) e.stopPropagation();
     };
-    const cancel = () => {
-      held = false;
-    };
-    const click = (e: MouseEvent) => {
-      held = false;
-      if (e.detail > 1 && swaps.current !== clicked) return stop(e);
-      clicked = swaps.current;
+    const mouse = (e: MouseEvent) => {
+      if (e.detail > 1 && swaps.current !== clicked) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (e.type === "click") {
+        clicked = swaps.current;
+        last = { ...last, swaps: swaps.current };
+      }
     };
     window.addEventListener("pointerdown", press, true);
     window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", cancel, true);
-    for (const type of MOUSE_EVENTS) window.addEventListener(type, hold, true);
-    window.addEventListener("click", click, true);
+    for (const type of MOUSE_EVENTS) window.addEventListener(type, mouse, true);
     return () => {
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", cancel, true);
-      for (const type of MOUSE_EVENTS) window.removeEventListener(type, hold, true);
-      window.removeEventListener("click", click, true);
+      for (const type of MOUSE_EVENTS) window.removeEventListener(type, mouse, true);
     };
   }, []);
 };
