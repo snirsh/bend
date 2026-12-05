@@ -1,0 +1,19 @@
+import type { CalendarDate } from "../../engine/types.ts";
+
+// Fixed English names rather than the device locale, so dates read the same everywhere.
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+export const month = (date: CalendarDate): string => MONTHS[Number(date.slice(5, 7)) - 1]!;
+export const dayOfMonth = (date: CalendarDate): number => Number(date.slice(8, 10));
+
+/** "Jan 4". */
+export const shortDate = (date: CalendarDate): string => `${month(date)} ${dayOfMonth(date)}`;
+
+/** "Jan 6": the local day of an ISO timestamp, such as when a note was written. */
+export const localDay = (iso: string): string => {
+  const d = new Date(iso);
+  return `${MONTHS[d.getMonth()]!} ${d.getDate()}`;
+};
+
+/** A weight or other measure with at most two decimals and no trailing zeros. */
+export const kg = (n: number): string => String(Math.round(n * 100) / 100);

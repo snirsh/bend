@@ -27,7 +27,7 @@ const DAY_MS = 86_400_000;
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
 
 const utcMs = (date: CalendarDate): number => Date.parse(`${date}T00:00:00Z`);
-const plusDays = (date: CalendarDate, days: number): CalendarDate => new Date(utcMs(date) + days * DAY_MS).toISOString().slice(0, 10) as CalendarDate;
+export const plusDays = (date: CalendarDate, days: number): CalendarDate => new Date(utcMs(date) + days * DAY_MS).toISOString().slice(0, 10) as CalendarDate;
 
 export const weekday = (date: CalendarDate): Weekday => new Date(utcMs(date)).getUTCDay() as Weekday;
 
@@ -42,8 +42,8 @@ export const weekMinimum = (settings: WeekSettings): number => Math.min(settings
 
 export const isTrainingDay = (settings: WeekSettings, date: CalendarDate): boolean => settings.trainingDays.some((d) => d === weekday(date));
 
-// Stable sort, so same-date sessions keep their input order, exactly as nextSession orders history.
-const byDate = (history: readonly LoggedSession[]): LoggedSession[] => [...history].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+/** Stable, so same-date sessions keep their input order, exactly as nextSession orders history. */
+export const byDate = (history: readonly LoggedSession[]): LoggedSession[] => [...history].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
 const rotation = (after: SessionLetter | undefined, count: number): SessionLetter[] => {
   const letters: SessionLetter[] = [];

@@ -111,15 +111,19 @@ export const sendSessions = async (sessions: readonly LoggedSession[], limit?: A
   return isObject(reply) && typeof reply.inserted === "number" && typeof reply.duplicates === "number" ? 200 : 0;
 };
 
-/** The trainer feed's JSON body, or null for any other status, an unreadable body, a network failure or no answer in time. */
-export const fetchFeed = async (limit?: AbortSignal): Promise<unknown> => {
+/** A GET's JSON body, or null for any other status than 200, an unreadable body, a network failure or no answer in time. */
+const getJson = async (path: string, limit?: AbortSignal): Promise<unknown> => {
   try {
-    const response = await fetch("/api/trainer/feed", { credentials: "same-origin", signal: limit ?? AbortSignal.timeout(REQUEST_MS) });
+    const response = await fetch(path, { credentials: "same-origin", signal: limit ?? AbortSignal.timeout(REQUEST_MS) });
     return response.status === 200 ? await response.json() : null;
   } catch {
     return null;
   }
 };
+
+export const fetchFeed = (limit?: AbortSignal): Promise<unknown> => getJson("/api/trainer/feed", limit);
+
+export const fetchProgress = (limit?: AbortSignal): Promise<unknown> => getJson("/api/progress", limit);
 
 type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
 

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { calendarDate } from "../../src/engine/dates.ts";
 import type { Auth } from "../../src/app/server.ts";
-import { feedAnswer, notesFor, notesShown, parseFeedNotes, type FeedState, type TrainerNote } from "../../src/app/trainer-notes.ts";
+import { land, shownFor, type Landed } from "../../src/app/reads.ts";
+import { notesFor, parseFeedNotes, type TrainerNote } from "../../src/app/trainer-notes.ts";
 
 /** A note as the feed lists it (server/trainer.ts on the trainer branch). */
 const raw = (over: Record<string, unknown> = {}) => ({
@@ -127,10 +128,12 @@ describe("notesFor", () => {
   });
 });
 
-describe("feedAnswer and notesShown", () => {
+describe("which feed answer lands, and what shows", () => {
+  type FeedState = Landed<readonly TrainerNote[]>;
+  const feedAnswer = (state: FeedState | null, auth: Auth, read: number, body: unknown) => land(state, auth, read, body, parseFeedNotes);
   const signedIn = (): Auth => ({ kind: "signed-in" });
   const bodies = { first: feed(raw({ id: "1", body: "First." })), second: feed(raw({ id: "2", body: "Second." })) };
-  const shown = (state: FeedState | null, auth: Auth) => notesShown(state, auth).map((n) => n.body);
+  const shown = (state: FeedState | null, auth: Auth) => (shownFor(state, auth) ?? []).map((n) => n.body);
 
   test("a read that fails keeps the notes on screen", () => {
     const auth = signedIn();

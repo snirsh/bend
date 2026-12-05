@@ -94,11 +94,11 @@ export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregi
 const NOT_SIGNED_IN = { status: 401, json: { error: "not signed in" } };
 
 /**
- * Answers the auth probe, POST /api/sessions and GET /api/trainer/feed like a server in `state`. With no `feed` the feed
- * is 404, as before it ships. Routes added later take precedence, so a test can answer the ceremonies itself, or pass a
- * sync on to this one with `route.fallback()`.
+ * Answers the auth probe, POST /api/sessions, GET /api/trainer/feed and GET /api/progress like a server in `state`. With no
+ * `feed` or `progress` that endpoint is 404, as before it ships. Routes added later take precedence, so a test can answer the
+ * ceremonies itself, or pass a sync on to this one with `route.fallback()`.
  */
-export const mockServer = (page: Page, state: ServerState, feed?: unknown) =>
+export const mockServer = (page: Page, state: ServerState, feed?: unknown, progress?: unknown) =>
   page.route("**/api/**", (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -115,8 +115,95 @@ export const mockServer = (page: Page, state: ServerState, feed?: unknown) =>
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
       return feed === undefined ? route.fulfill({ status: 404, json: { error: "not found" } }) : route.fulfill({ json: feed });
     }
+    if (path === "/api/progress") {
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      return progress === undefined ? route.fulfill({ status: 404, json: { error: "not found" } }) : route.fulfill({ json: progress });
+    }
     return route.fallback();
   });
+
+/** One session where each lift's first set is its top set and a lighter back-off set follows. */
+const liftsOn = (date: string, letter: Letter, ...lifts: [id: string, weight: number, reps: number][]) => ({
+  date,
+  letter,
+  tags: [],
+  exercises: lifts.map(([exerciseId, weight, reps]) => ({
+    exerciseId,
+    sets: [
+      { weight, reps, rir: 2 },
+      { weight: weight - 5, reps, rir: 3 },
+    ],
+  })),
+});
+
+/** Wednesday 2026-01-07: PROGRESS_SESSIONS end on Monday this week. */
+export const PROGRESS_DAY = "2026-01-07";
+
+/**
+ * Synthetic history over the 8 weeks to PROGRESS_DAY, 2 3 1 0 2 4 1 1 sessions a week. The last session logs the row and
+ * the squat, so the row comes first (same session, by id), then the squat, then the bench press.
+ */
+export const PROGRESS_SESSIONS = [
+  liftsOn("2025-11-17", "A", ["smith-squat", 70, 8], ["chest-supported-row", 55, 10], ["bench-press", 55, 8]),
+  liftsOn("2025-11-19", "B", ["smith-squat", 72.5, 8], ["chest-supported-row", 55, 10], ["bench-press", 55, 8]),
+  liftsOn("2025-11-24", "C", ["smith-squat", 75, 8], ["chest-supported-row", 57.5, 10], ["bench-press", 57.5, 8]),
+  liftsOn("2025-11-26", "A", ["smith-squat", 75, 9], ["chest-supported-row", 57.5, 10], ["bench-press", 57.5, 8]),
+  liftsOn("2025-11-28", "B", ["smith-squat", 77.5, 8], ["chest-supported-row", 60, 10], ["bench-press", 57.5, 8]),
+  liftsOn("2025-12-01", "C", ["smith-squat", 77.5, 8], ["chest-supported-row", 60, 10], ["bench-press", 60, 8]),
+  liftsOn("2025-12-14", "A", ["smith-squat", 80, 6], ["chest-supported-row", 60, 10], ["bench-press", 60, 8]),
+  liftsOn("2025-12-16", "B", ["smith-squat", 80, 8], ["chest-supported-row", 62.5, 10], ["bench-press", 60, 8]),
+  liftsOn("2025-12-21", "C", ["smith-squat", 82.5, 6], ["chest-supported-row", 62.5, 10], ["bench-press", 62.5, 8]),
+  liftsOn("2025-12-23", "A", ["smith-squat", 82.5, 8], ["chest-supported-row", 62.5, 10], ["bench-press", 62.5, 8]),
+  liftsOn("2025-12-25", "B", ["smith-squat", 85, 5], ["chest-supported-row", 65, 10], ["bench-press", 62.5, 8]),
+  liftsOn("2025-12-27", "C", ["smith-squat", 85, 6], ["chest-supported-row", 65, 10], ["bench-press", 65, 8]),
+  liftsOn("2025-12-29", "A", ["smith-squat", 85, 6], ["chest-supported-row", 65, 10], ["bench-press", 65, 8]),
+  liftsOn("2026-01-05", "B", ["smith-squat", 82.5, 8], ["chest-supported-row", 65, 11]),
+];
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+/** A GET /api/progress body as server/progress.ts sends it, newest first, written at UTC noon. */
+export const progressBody = ({ checkins = [] as { date: string; sleepHours: number | null; bodyweightKg: number | null }[] } = {}) => ({
+  revisions: [
+    {
+      id: id(3),
+      author: "trainer",
+      status: "proposed",
+      reason: "Add a third training day.\nKeep Thursday optional.",
+      effectiveWeek: "2026-01-11",
+      createdAt: "2026-01-06T12:00:00.000Z",
+      basedOn: null,
+      current: false,
+    },
+    {
+      id: id(1),
+      author: "app",
+      status: "active",
+      reason: "Starting plan: full body A/B/C.",
+      effectiveWeek: null,
+      createdAt: "2025-11-15T12:00:00.000Z",
+      basedOn: null,
+      current: true,
+    },
+  ],
+  weekNotes: [{ id: id(2), author: "trainer", weekStart: "2026-01-04", body: "Good start to the week.", createdAt: "2026-01-04T12:00:00.000Z" }],
+  checkins,
+});
+
+/** Bodyweight and sleep for the five days to PROGRESS_DAY, newest first. */
+export const CHECKINS = [
+  { date: "2026-01-07", sleepHours: 7.5, bodyweightKg: 72.4 },
+  { date: "2026-01-06", sleepHours: 6, bodyweightKg: 72.6 },
+  { date: "2026-01-05", sleepHours: 8, bodyweightKg: 72.5 },
+  { date: "2026-01-04", sleepHours: 7, bodyweightKg: 72.9 },
+  { date: "2026-01-03", sleepHours: 6.5, bodyweightKg: 73.1 },
+];
+
+/** From This Week, opens Progress. */
+export const openProgress = async (page: Page) => {
+  await page.getByRole("button", { name: "Progress" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+};
 
 /** From This Week, opens the workout for the next session. */
 export const openWorkout = async (page: Page) => {

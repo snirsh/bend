@@ -1,5 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectVisibleFocus, importBackup, mockServer, mockupHistory, openWeek, openWorkout, repsInput, restTime, sessionOn, weightInput } from "./helpers.ts";
+import {
+  CHECKINS,
+  expectVisibleFocus,
+  importBackup,
+  mockServer,
+  mockupHistory,
+  openProgress,
+  openWeek,
+  openWorkout,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
+  progressBody,
+  repsInput,
+  restTime,
+  sessionOn,
+  weightInput,
+} from "./helpers.ts";
 
 test("This Week by keyboard: Tab reaches Start workout with a visible focus ring at every stop, and Enter opens it", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
@@ -130,6 +146,15 @@ for (const viewport of [
         await mockServer(page, "unregistered");
         await page.goto("/");
         await expect(page.getByRole("heading", { name: "Set up your passkey" })).toBeVisible();
+      },
+    ],
+    [
+      "Progress",
+      async (page: Page) => {
+        await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
+        await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+        await openProgress(page);
+        await expect(page.getByRole("region", { name: "Sleep" })).toBeVisible();
       },
     ],
   ] as const) {

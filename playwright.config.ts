@@ -31,12 +31,12 @@ export default defineConfig({
     {
       name: "dev",
       use: { baseURL: `http://localhost:${DEV_PORT}`, ...chrome },
-      testIgnore: ["api-bypass.spec.ts", "prod-build.spec.ts", "offline.spec.ts"],
+      testIgnore: ["api-bypass.spec.ts", "prod-build.spec.ts", "offline.spec.ts", "proof-progress-inp.spec.ts"],
     },
     {
       name: "preview",
       use: { baseURL: `http://localhost:${PORT}`, ...chrome },
-      testMatch: ["api-bypass.spec.ts", "prod-build.spec.ts", "offline.spec.ts"],
+      testMatch: ["api-bypass.spec.ts", "prod-build.spec.ts", "offline.spec.ts", "proof-progress-inp.spec.ts"],
     },
   ],
 });

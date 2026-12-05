@@ -14,7 +14,7 @@ const revision = (r: string) =>
     'createdAt', ${iso(`${r}.created_at`)})`;
 
 /** The current plan is the latest active row (db/migrations/0001_init.sql). */
-const LATEST_ACTIVE = "select * from plan_revisions where status = 'active' order by created_at desc, id desc limit 1";
+export const LATEST_ACTIVE = "select * from plan_revisions where status = 'active' order by created_at desc, id desc limit 1";
 
 const ACTIVE_PLAN: Query = { text: `select (select ${revision("r")} from (${LATEST_ACTIVE}) r) as value` };
 
@@ -103,7 +103,7 @@ const FACTS: Query = {
 };
 
 /** Runs the named queries in one snapshot and returns each one's `value` under its name. */
-const snapshot = async <K extends string>(db: Db, queries: Readonly<Record<K, Query>>): Promise<Record<K, unknown>> => {
+export const snapshot = async <K extends string>(db: Db, queries: Readonly<Record<K, Query>>): Promise<Record<K, unknown>> => {
   const names = Object.keys(queries) as K[];
   const results = await db.readOnlySnapshot(names.map((name) => queries[name]));
   return Object.fromEntries(names.map((name, i) => [name, results[i]![0]!.value])) as Record<K, unknown>;
