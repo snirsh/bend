@@ -470,7 +470,8 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
         <div className="pair">
           <h1>Session {logged.letter} saved</h1>
           <div className="sub">
-            {sets} sets · {logged.exercises.length} moves{logged.tags.includes("rough-night") ? " · rough night" : ""}
+            {sets} set{sets === 1 ? "" : "s"} · {logged.exercises.length} move{logged.exercises.length === 1 ? "" : "s"}
+            {logged.tags.includes("rough-night") ? " · rough night" : ""}
           </div>
           <p className="sub" role="status">
             {synced ? "Synced" : "Saved on this device"}

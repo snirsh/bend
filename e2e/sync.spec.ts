@@ -39,6 +39,7 @@ test("signed in and online: the finished session is sent and shows Synced", asyn
   await openWorkout(page);
   await finishEarly(page);
   await expect(syncLine(page)).toHaveText("Synced");
+  await expect(page.getByText("1 set · 1 move", { exact: true })).toBeVisible();
   const history = await savedHistory(page);
   expect(history).toHaveLength(1);
   expect(sessionsIn(bodies)).toEqual([history]);
