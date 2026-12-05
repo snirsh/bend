@@ -228,7 +228,7 @@ const Review = ({ auth, view }: { auth: Auth; view: ProgressView }) => {
       </h2>
       <div className="now done-card">
         {log.length === 0 ? (
-          <p>{reviewLine(auth, view)}</p>
+          <p role="status">{reviewLine(auth, view)}</p>
         ) : (
           <>
             {current?.kind === "revision" && (

@@ -62,8 +62,9 @@ for (const scheme of ["dark", "light"] as const) {
   }
 }
 
-test("video: This Week, Progress, pick a lift, back", async ({ browser }) => {
+test("video: This Week, Progress, pick a lift, back", async ({ browser, baseURL }) => {
   const context = await browser.newContext({
+    baseURL,
     viewport: { width: 390, height: 844 },
     colorScheme: "dark",
     serviceWorkers: "block",
