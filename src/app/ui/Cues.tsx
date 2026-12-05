@@ -19,14 +19,21 @@ const CueText = ({ cue, ...rest }: { readonly cue: MovementCue } & HTMLAttribute
   </div>
 );
 
-export const Cues = ({ cue, children }: { readonly cue: MovementCue; readonly children: ReactNode }) => {
+export const Cues = ({ cue, name, children }: { readonly cue: MovementCue; readonly name?: string; readonly children: ReactNode }) => {
   const [open, setOpen] = useState(false);
   const panel = useId();
   return (
     <div className="cues">
       <div className="cues-bar">
         {children}
-        <button className="cues-toggle" type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
+        <button
+          className="cues-toggle"
+          type="button"
+          aria-expanded={open}
+          aria-label={name === undefined ? undefined : `${name} cues`}
+          aria-controls={panel}
+          onClick={() => setOpen(!open)}
+        >
           Cues
           <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
             <path d="m2.5 3.75 2.5 2.5 2.5-2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

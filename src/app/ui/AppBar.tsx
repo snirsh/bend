@@ -7,13 +7,13 @@ export type SessionApi = ReturnType<typeof useSession> & {
   readonly signIn: (() => void) | null;
 };
 
-type Props = { readonly meta: string; readonly session: SessionApi; readonly back?: (() => void) | undefined };
+type Props = { readonly meta: string; readonly session: SessionApi; readonly back?: (() => void) | undefined; readonly backLabel?: string };
 
-export const AppBar = ({ meta, session, back }: Props) => (
+export const AppBar = ({ meta, session, back, backLabel = "This week" }: Props) => (
   <header className="appbar">
     <div className="appbar-start">
       {back && (
-        <button className="icon-btn back-btn" type="button" aria-label="This week" onClick={back}>
+        <button className="icon-btn back-btn" type="button" aria-label={backLabel} onClick={back}>
           <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
             <path d="M11 3.5 5.5 9l5.5 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>

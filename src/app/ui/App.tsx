@@ -1,7 +1,7 @@
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { useEffect, useId, useRef, useState } from "react";
-import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise } from "../../engine/types.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
@@ -11,7 +11,9 @@ import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { kg } from "./format.ts";
+import { Preview } from "./Preview.tsx";
 import { Progress } from "./Progress.tsx";
+import { SessionDetail } from "./SessionDetail.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { useAuth } from "./useAuth.ts";
@@ -51,14 +53,69 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
+const CARRY_MS = 500;
+const CARRY_PX = 30;
+const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
+
+/**
+ * The second tap of a double tap belongs to the screen the first tap left, and lands on whatever took the old control's
+ * place. Mouse events carry the browser's own count, so one counted as a second or third tap is dropped when the screen
+ * swapped since the last click that acted, and no focus or selection follows it. Pointer events carry no count, and the
+ * weight steppers act on them, so after a swap a pointer press within 500 ms and 30 px of the last release is kept from
+ * controls until a click acts. A click with no pointer behind it, from a keyboard or assistive technology, counts 0 and
+ * always acts.
+ */
+const useDropCarriedTap = (screen: string) => {
+  const swaps = useRef(0);
+  useLayoutEffect(() => {
+    swaps.current += 1;
+  }, [screen]);
+  useEffect(() => {
+    let last = { releasedAt: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
+    let held = false;
+    let clicked = 0;
+    const press = (e: PointerEvent) => {
+      held = swaps.current !== last.swaps && e.timeStamp - last.releasedAt < CARRY_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < CARRY_PX;
+      last = { ...last, x: e.clientX, y: e.clientY, swaps: held ? last.swaps : swaps.current };
+      if (held) e.stopPropagation();
+    };
+    const release = (e: PointerEvent) => {
+      last = { ...last, releasedAt: e.timeStamp };
+      if (held) e.stopPropagation();
+    };
+    const mouse = (e: MouseEvent) => {
+      if (e.detail > 1 && swaps.current !== clicked) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (e.type === "click") {
+        clicked = swaps.current;
+        last = { ...last, swaps: swaps.current };
+      }
+    };
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    for (const type of MOUSE_EVENTS) window.addEventListener(type, mouse, true);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      for (const type of MOUSE_EVENTS) window.removeEventListener(type, mouse, true);
+    };
+  }, []);
+};
+
+type View =
+  | { readonly kind: "week"; readonly returnSlot?: number }
+  | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot: number }
+  | { readonly kind: "progress"; readonly returnSession?: string }
+  | { readonly kind: "session"; readonly key: string };
+
 export const App = () => {
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
   const notes = useTrainerNotes(auth);
-  // Progress is a view of This Week, not a step of the workout, so it stays out of the session's phase.
-  const [progressOpen, setProgressOpen] = useState(false);
+  const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
@@ -83,10 +140,16 @@ export const App = () => {
 
   const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
-  const progressShown = phase.kind === "week" && progressOpen;
-  const progress = useProgress(auth, progressShown);
-  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : progressShown ? "progress" : phase.kind;
+  const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
+  const progress = useProgress(auth, progressVisit);
+  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useHeadingFocus(screen);
+  useDropCarriedTap(screen);
+  // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
+  useEffect(() => {
+    if (screen === view.kind) return;
+    if ((view.kind === "week" && view.returnSlot !== undefined) || (view.kind === "progress" && view.returnSession !== undefined)) setView({ kind: view.kind });
+  }, [screen, view]);
 
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
   // the real layout, so nothing shifts when the workout arrives.
@@ -99,12 +162,43 @@ export const App = () => {
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
       ) : (
         <>
-          {phase.kind === "week" &&
-            (progressOpen ? (
-              <Progress history={phase.history} session={session} auth={auth} progress={progress} onBack={() => setProgressOpen(false)} />
-            ) : (
-              <Week history={phase.history} session={session} notes={notes} onProgress={() => setProgressOpen(true)} />
-            ))}
+          {phase.kind === "week" && view.kind === "week" && (
+            <Week
+              history={phase.history}
+              session={session}
+              notes={notes}
+              returnSlot={view.returnSlot}
+              onPreview={(letter, slot) => setView({ kind: "preview", letter, slot })}
+              onProgress={() => setView({ kind: "progress" })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "preview" && (
+            <Preview
+              history={phase.history}
+              session={session}
+              notes={notes}
+              letter={view.letter}
+              onBack={() => setView({ kind: "week", returnSlot: view.slot })}
+              onStart={() => {
+                setView({ kind: "week" });
+                session.startNext();
+              }}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "progress" && (
+            <Progress
+              history={phase.history}
+              session={session}
+              auth={auth}
+              progress={progress}
+              returnSession={view.returnSession}
+              onBack={() => setView({ kind: "week" })}
+              onSession={(key) => setView({ kind: "session", key })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "session" && (
+            <SessionDetail history={phase.history} session={session} sessionKey={view.key} onBack={() => setView({ kind: "progress", returnSession: view.key })} />
+          )}
           {phase.kind === "active" && (
             <Active
               workout={phase.workout}

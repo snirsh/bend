@@ -1,7 +1,7 @@
-import { useEffect, useId, useReducer } from "react";
-import { nextSession } from "../../engine/prescribe.ts";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef } from "react";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
+import { todaysStart } from "../preview.ts";
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
@@ -88,29 +88,35 @@ export const useRefreshOnShow = () => {
   }, []);
 };
 
-/** The next letter, or why the engine refuses the history, say after the device clock moved back past a session. */
-const prescribable = (
-  history: readonly LoggedSession[],
-  now: CalendarDate,
-): { readonly ok: true; readonly letter: SessionLetter } | { readonly ok: false; readonly message: string } => {
-  try {
-    return { ok: true, letter: nextSession(history, activePlan, now).letter };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : String(e) };
-  }
+export const useReturnFocus = (find: () => HTMLElement | null | undefined) => {
+  useLayoutEffect(() => {
+    const el = find();
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest" });
+  }, []);
 };
 
-type Props = { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[]; onProgress: () => void };
+type Props = {
+  history: readonly LoggedSession[];
+  session: SessionApi;
+  notes: readonly TrainerNote[];
+  returnSlot: number | undefined;
+  onPreview: (letter: SessionLetter, slot: number) => void;
+  onProgress: () => void;
+};
 
-export const Week = ({ history, session, notes, onProgress }: Props) => {
+export const Week = ({ history, session, notes, returnSlot, onPreview, onProgress }: Props) => {
   useRefreshOnShow();
   const id = useId();
+  const list = useRef<HTMLOListElement>(null);
+  useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
   const now = today();
   const slots = weekSlots(history, DEFAULT_WEEK, now);
   const done = slots.filter((s) => s.status === "done").length;
   const minimum = weekMinimum(DEFAULT_WEEK);
   const day: Today = history.some((s) => s.date === now) ? "done" : isTrainingDay(DEFAULT_WEEK, now) ? "training" : "rest";
-  const next = prescribable(history, now);
+  const start = todaysStart(history, activePlan, DEFAULT_WEEK, now);
   return (
     <>
       <AppBar meta={weekRange(now)} session={session} />
@@ -138,36 +144,40 @@ export const Week = ({ history, session, notes, onProgress }: Props) => {
               </svg>
             </button>
           </div>
-          <ol className="slots">
+          <ol className="slots" ref={list}>
             {slots.map((slot, i) => (
               <li className="slot" data-state={slot.status} key={i}>
-                <span className="slot-letter">
-                  <span className="sr">Session </span>
-                  {slot.letter}
-                  <span className="sr">, </span>
-                </span>
-                <span className="slot-status">
-                  {slot.status === "done" && (
-                    <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
-                      <path d="m2 5.3 2 2 4-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <button className="slot-btn" type="button" aria-label={`Session ${slot.letter}, ${statusOf(slot)}, preview`} onClick={() => onPreview(slot.letter, i)}>
+                  <span className="slot-top">
+                    <span className="slot-letter">{slot.letter}</span>
+                    <svg className="slot-chev" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                      <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
-                  )}
-                  <span>{statusOf(slot)}</span>
-                </span>
+                  </span>{" "}
+                  <span className="slot-status">
+                    {slot.status === "done" && (
+                      <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                        <path d="m2 5.3 2 2 4-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                    <span>{statusOf(slot)}</span>
+                  </span>
+                </button>
               </li>
             ))}
           </ol>
         </section>
-        {next.ok && activePlan.days[next.letter].blocks.length > 0 ? (
-          <button className={day === "training" ? "log-btn" : "tbtn block"} type="button" onClick={session.startNext}>
-            {day === "training" ? "Start workout" : "Start workout anyway"} · {next.letter}
+        {start.kind === "start" && (
+          <button className={start.anyway ? "tbtn block" : "log-btn"} type="button" onClick={session.startNext}>
+            {start.anyway ? "Start workout anyway" : "Start workout"} · {start.letter}
           </button>
-        ) : next.ok ? null : (
+        )}
+        {start.kind === "refused" && (
           <p className="notice" data-tone="error" role="alert">
-            {next.message}
+            {start.message}
           </p>
         )}
-        <TrainerNotes notes={next.ok ? notesFor(notes, next.letter, now) : []} />
+        <TrainerNotes notes={start.kind === "refused" ? [] : notesFor(notes, start.letter, now)} />
       </main>
     </>
   );

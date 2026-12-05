@@ -714,15 +714,40 @@ button:disabled {
 }
 .slot {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 72px;
-  padding: 8px 10px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--muted);
+}
+.slot-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 70px;
+  padding: 8px 10px 10px;
+  border-radius: calc(var(--radius) - 1px);
+  text-align: left;
+  touch-action: manipulation;
+}
+.slot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.slot-chev {
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
+  flex: none;
+  opacity: 0.7;
+}
+@media (hover: hover) {
+  .slot:not([data-state="next"]):hover {
+    border-color: var(--muted);
+  }
 }
 .slot-letter {
   font-size: 28px;
@@ -765,7 +790,8 @@ button:disabled {
 /* The section label and the way to Progress share one row. The button sits out of the flow, so its 44 px hit area adds no height. */
 .section-head {
   position: relative;
-  margin: 6px 0;
+  /* The Progress button's 44 px target, centred on the 14 px heading, ends here, above the slots it would cover. */
+  margin: 6px 0 15px;
 }
 .section-head h2 {
   margin: 0;
@@ -798,6 +824,63 @@ button:disabled {
   .text-btn:hover {
     background: var(--chip);
   }
+}
+
+.planned-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.planned {
+  padding: 10px 12px 8px;
+}
+.planned + .planned {
+  border-top: 1px solid var(--line);
+}
+.planned-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.planned-head h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.planned-head .last {
+  flex: none;
+  font-size: 12px;
+}
+.target {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.target[data-empty] {
+  font-family: var(--font);
+  font-weight: 450;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+}
+.planned .cues-toggle {
+  margin-top: 0;
+}
+.planned .cues .cue-text {
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  border-bottom: 0;
 }
 
 /* Progress */
@@ -1008,6 +1091,117 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
 }
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.history li + li {
+  border-top: 1px solid var(--line);
+}
+.history-row {
+  width: 100%;
+  min-height: var(--touch);
+  display: grid;
+  grid-template-columns: 7.25em minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  text-align: left;
+  touch-action: manipulation;
+}
+.history li:first-child .history-row {
+  border-top-left-radius: calc(var(--radius) - 1px);
+  border-top-right-radius: calc(var(--radius) - 1px);
+}
+.history li:last-child .history-row {
+  border-bottom-left-radius: calc(var(--radius) - 1px);
+  border-bottom-right-radius: calc(var(--radius) - 1px);
+}
+.history-row:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .history-row:hover {
+    background: color-mix(in srgb, var(--chip) 60%, var(--surface));
+  }
+}
+.history-date {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.history-row .last {
+  font-size: 12px;
+}
+.history-row svg {
+  width: 10px;
+  height: 10px;
+  color: var(--muted);
+}
+.more-btn {
+  margin-top: 8px;
+}
+
+.logged {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.logged-ex {
+  padding: 10px 12px 8px;
+}
+.logged-ex + .logged-ex {
+  border-top: 1px solid var(--line);
+}
+.logged-ex h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.set-table {
+  width: 100%;
+  margin-top: 4px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.set-table th,
+.set-table td {
+  height: 26px;
+  padding: 0;
+  text-align: right;
+}
+.set-table th:first-child {
+  width: 3em;
+  text-align: left;
+}
+.set-table thead th {
+  height: 22px;
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.set-table tbody th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.set-table tbody tr + tr {
+  border-top: 1px solid var(--line);
+}
+
 .plan-now {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);

@@ -325,12 +325,12 @@ test("check-ins show a section only for a value they carry: bodyweight alone sho
   await expect(section(page, "Sleep")).toHaveCount(0);
 });
 
-test("with sleep and bodyweight, both sections show, below the review", async ({ page }) => {
+test("with sleep and bodyweight, both sections show, below the sessions and the review", async ({ page }) => {
   await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
   await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
   await openProgress(page);
   await expect(section(page, "Sleep").locator(".figure")).toHaveText("7.5 h");
-  await expect(page.locator("main section h2")).toHaveText(["Lifts", "Sessions per week", "Trainer review", "Bodyweight", "Sleep"]);
+  await expect(page.locator("main section h2")).toHaveText(["Lifts", "Sessions per week", "Sessions", "Trainer review", "Bodyweight", "Sleep"]);
 });
 
 test("a server error says the review could not load, not that there is none, and lifts and weeks stay", async ({ page }) => {

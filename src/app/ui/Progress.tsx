@@ -1,13 +1,14 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarDate, ExerciseId, LoggedSession } from "../../engine/types.ts";
 import { DEFAULT_WEEK, weekMinimum } from "../../plan/week.ts";
 import { change, liftTrends, reviewLog, series, weekCounts, type LiftTrend, type ProgressView, type ReviewEntry, type TopSet } from "../progress.ts";
 import type { Auth } from "../server.ts";
+import { sessionRows } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
-import { dayOfMonth, kg, localDay, month, shortDate } from "./format.ts";
+import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
 import { nameOf } from "./useSession.ts";
-import { useRefreshOnShow } from "./Week.tsx";
+import { useRefreshOnShow, useReturnFocus } from "./Week.tsx";
 
 type Props = {
   readonly history: readonly LoggedSession[];
@@ -15,14 +16,16 @@ type Props = {
   readonly auth: Auth;
   /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
   readonly progress: ProgressView;
+  readonly returnSession: string | undefined;
   readonly onBack: () => void;
+  readonly onSession: (key: string) => void;
 };
 
 /**
  * Read-only. Lifts and sessions per week come from the history on this device, so they work offline and signed out. The
  * trainer review and check-ins come from the server and sit below them, so a late answer moves nothing above.
  */
-export const Progress = ({ history, session, auth, progress, onBack }: Props) => {
+export const Progress = ({ history, session, auth, progress, returnSession, onBack, onSession }: Props) => {
   useRefreshOnShow();
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
@@ -39,6 +42,7 @@ export const Progress = ({ history, session, auth, progress, onBack }: Props) =>
         </div>
         <Lifts trends={liftTrends(history)} />
         <Weeks history={history} />
+        <Sessions history={history} returnSession={returnSession} onOpen={onSession} />
         <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
         {sleep.length > 0 && <Measure title="Sleep" unit="h" points={sleep} />}
@@ -188,6 +192,66 @@ const Weeks = ({ history }: { history: readonly LoggedSession[] }) => {
           {DEFAULT_WEEK.slotsPerWeek} slots a week. {minimum} is a full week.
         </p>
       </div>
+    </section>
+  );
+};
+
+const SESSIONS_SHOWN = 10;
+
+const Sessions = ({ history, returnSession, onOpen }: { history: readonly LoggedSession[]; returnSession: string | undefined; onOpen: (key: string) => void }) => {
+  const id = useId();
+  const rows = sessionRows(history);
+  const focused = returnSession === undefined ? -1 : rows.findIndex((row) => row.key === returnSession);
+  const [all, setAll] = useState(focused >= SESSIONS_SHOWN);
+  const list = useRef<HTMLOListElement>(null);
+  const revealed = useRef(false);
+  useReturnFocus(() => (focused < 0 ? null : list.current?.querySelectorAll("button")[focused]));
+  useEffect(() => {
+    if (!revealed.current) return;
+    revealed.current = false;
+    list.current?.querySelectorAll("button")[SESSIONS_SHOWN]?.focus();
+  }, [all]);
+  const now = today();
+  return (
+    <section className="prog" aria-labelledby={id}>
+      <h2 className="big-lab" id={id}>
+        Sessions
+      </h2>
+      {rows.length === 0 ? (
+        <p className="now empty">No sessions logged yet. Finish a workout and it shows here, set by set.</p>
+      ) : (
+        <>
+          <ol className="history" ref={list}>
+            {(all ? rows : rows.slice(0, SESSIONS_SHOWN)).map((row) => (
+              <li key={row.key}>
+                <button
+                  className="history-row"
+                  type="button"
+                  aria-label={`${dayIn(row.date, now)}, Session ${row.letter}, ${plural(row.sets, "set")}`}
+                  onClick={(e) => e.detail <= 1 && onOpen(row.key)}
+                >
+                  <span className="history-date">{dayIn(row.date, now)}</span> <span>Session {row.letter}</span> <span className="last">{plural(row.sets, "set")}</span>
+                  <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                    <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {!all && rows.length > SESSIONS_SHOWN && (
+            <button
+              className="tbtn block more-btn"
+              type="button"
+              onClick={() => {
+                revealed.current = true;
+                setAll(true);
+              }}
+            >
+              Show all {rows.length} sessions
+            </button>
+          )}
+        </>
+      )}
     </section>
   );
 };

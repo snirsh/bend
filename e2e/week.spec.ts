@@ -14,7 +14,11 @@ import {
 } from "./helpers.ts";
 
 // The week of Sun 2026-01-04 .. Sat 2026-01-10, as in tests/week.test.ts.
-const slots = (page: Page) => page.locator(".slot");
+const slotButtons = (page: Page) => page.locator(".slot").getByRole("button");
+const expectSlots = async (page: Page, names: readonly string[]) => {
+  await expect(slotButtons(page)).toHaveCount(names.length);
+  for (const [i, name] of names.entries()) await expect(slotButtons(page).nth(i)).toHaveAccessibleName(`${name}, preview`);
+};
 const nudge = (page: Page) => page.getByRole("status").filter({ hasText: "Every training day left" });
 const start = (page: Page) => page.getByRole("button", { name: /^Start workout/ });
 
@@ -23,7 +27,7 @@ test("an empty history on a Sunday: a training day, A next, no nudge", async ({ 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
   await expect(page.getByText("Jan 4 – 10", { exact: true })).toBeVisible();
   await expect(page.getByText("dev fixture", { exact: true })).toBeVisible();
-  await expect(slots(page)).toHaveText(["Session A, Next", "Session B, Open", "Session C, Open"]);
+  await expectSlots(page, ["Session A, Next", "Session B, Open", "Session C, Open"]);
   await expect(page.locator('.slot[data-state="next"]')).toHaveCount(1);
   await expect(nudge(page)).toHaveCount(0);
   await expect(start(page)).toHaveText("Start workout · A");
@@ -33,21 +37,21 @@ test("an empty history on a Sunday: a training day, A next, no nudge", async ({ 
 
 test("mid-week with nothing done yet: every day left is needed, so it nudges", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-01", "A")]);
-  await expect(slots(page)).toHaveText(["Session B, Next", "Session C, Open", "Session A, Open"]);
+  await expectSlots(page, ["Session B, Next", "Session C, Open", "Session A, Open"]);
   await expect(nudge(page)).toHaveText("Every training day left counts toward 2 sessions.");
 });
 
 test("mid-week with one done Monday: two days left for one, no nudge", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
-  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
-  await expect(page.locator('.slot[data-state="done"] svg')).toHaveCount(1);
+  await expectSlots(page, ["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
+  await expect(page.locator('.slot[data-state="done"] .slot-status svg')).toHaveCount(1);
   await expect(nudge(page)).toHaveCount(0);
 });
 
 test("Thursday with nothing done: 2 is out of reach, so no nudge and no missed slot yet", async ({ page }) => {
   await openWeek(page, "2026-01-08");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Training day");
-  await expect(slots(page)).toHaveText(["Session A, Next", "Session B, Open", "Session C, Open"]);
+  await expectSlots(page, ["Session A, Next", "Session B, Open", "Session C, Open"]);
   await expect(nudge(page)).toHaveCount(0);
   await expect(page.getByRole("status")).toHaveCount(0);
 });
@@ -55,19 +59,19 @@ test("Thursday with nothing done: 2 is out of reach, so no nudge and no missed s
 test("Thursday with one done and today open: today's workout reaches 2, no nudge", async ({ page }) => {
   await openWeek(page, "2026-01-08");
   await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-08T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "A")] });
-  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
+  await expectSlots(page, ["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"]);
   await expect(nudge(page)).toHaveCount(0);
 });
 
 test("two done: the third stays next midweek and turns optional after Thursday", async ({ page }) => {
   const twoDone = [sessionOn("2026-01-04", "A"), sessionOn("2026-01-06", "B")];
   await openWeek(page, "2026-01-08", twoDone);
-  await expect(slots(page)).toHaveText(["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Next"]);
+  await expectSlots(page, ["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Next"]);
 
   await page.clock.setFixedTime(new Date("2026-01-09T12:00:00"));
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
-  await expect(slots(page)).toHaveText(["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Optional"]);
+  await expectSlots(page, ["Session A, Done · Sun 4", "Session B, Done · Tue 6", "Session C, Optional"]);
   await expect(page.locator('.slot[data-state="missed"]')).toHaveCount(0);
   await expect(nudge(page)).toHaveCount(0);
 });
@@ -98,14 +102,14 @@ test("a screen left open overnight shows the new day when it comes back into vie
   await page.clock.setFixedTime(new Date("2026-01-09T12:00:00"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
-  await expect(slots(page).last()).toHaveText("Session C, Optional");
+  await expect(slotButtons(page).last()).toHaveAccessibleName("Session C, Optional, preview");
 });
 
 test("a screen left open overnight, still in view, shows the new day at midnight", async ({ page }) => {
   await openWeekNearMidnight(page);
   await page.clock.fastForward(60_000);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
-  await expect(slots(page).last()).toHaveText("Session C, Optional");
+  await expect(slotButtons(page).last()).toHaveAccessibleName("Session C, Optional, preview");
 });
 
 test("a screen hidden before midnight does not refresh until it is shown again", async ({ page }) => {
@@ -121,7 +125,7 @@ test("Friday with one done: a rest day with one missed and one optional", async 
   await openWeek(page, "2026-01-09", [sessionOn("2026-01-05", "A")]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rest day");
   await expect(page.getByText("Friday · 1 done · minimum 2")).toBeVisible();
-  await expect(slots(page)).toHaveText(["Session A, Done · Mon 5", "Session B, Missed", "Session C, Optional"]);
+  await expectSlots(page, ["Session A, Done · Mon 5", "Session B, Missed", "Session C, Optional"]);
   await expect(nudge(page)).toHaveCount(0);
   // Still available on a rest day, but not the primary action.
   await expect(start(page)).toHaveText("Start workout anyway · B");
@@ -137,12 +141,12 @@ test("a session logged today: done for today", async ({ page }) => {
 test("a week across the new year reads Dec 27 – Jan 2", async ({ page }) => {
   await openWeek(page, "2026-12-31", [sessionOn("2026-12-30", "A")]);
   await expect(page.getByText("Dec 27 – Jan 2", { exact: true })).toBeVisible();
-  await expect(slots(page).first()).toHaveText("Session A, Done · Wed 30");
+  await expect(slotButtons(page).first()).toHaveAccessibleName("Session A, Done · Wed 30, preview");
 });
 
 test("Start workout opens the workout for the letter shown next", async ({ page }) => {
   await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A"), sessionOn("2026-01-06", "B")]);
-  await expect(page.locator('.slot[data-state="next"]')).toHaveText("Session C, Next");
+  await expect(page.locator('.slot[data-state="next"]').getByRole("button")).toHaveAccessibleName("Session C, Next, preview");
   await expect(start(page)).toHaveText("Start workout · C");
   await start(page).click();
   await expect(page.getByText(/^session C · /)).toBeVisible();
@@ -168,13 +172,13 @@ test("the way back to this week: before any set, and from the finished screen", 
   await expect(back).toBeVisible();
   await page.getByRole("button", { name: "Back to this week" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
-  await expect(page.locator('.slot[data-state="done"]').last()).toHaveText(/^Session B, Done · /);
+  await expect(page.locator('.slot[data-state="done"]').last().getByRole("button")).toHaveAccessibleName(/^Session B, Done · /);
 });
 
 test("import keeps you on the screen you were on", async ({ page }) => {
   await openWeek(page, "2026-01-07");
   await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "A")] });
-  await expect(slots(page).first()).toHaveText("Session A, Done · Mon 5");
+  await expect(slotButtons(page).first()).toHaveAccessibleName("Session A, Done · Mon 5, preview");
 
   await openWorkout(page);
   await expect(page.getByText(/^session B · /)).toBeVisible();
