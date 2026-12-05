@@ -5,10 +5,10 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import { run, type Deps, type Io } from "../../scripts/trainer.ts";
 import type { Db } from "../../server/db.ts";
-import { migratedPglite, pgliteDb } from "../db/harness.ts";
+import { grantsSql, migratedPglite, migrations, pgliteDb } from "../db/harness.ts";
 import { fixturePlan } from "../fixtures/plan.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -183,6 +183,8 @@ describe("writes as bend_trainer", () => {
   });
 });
 
+const NO_PROPOSAL = "no such proposal, or the database lacks the gate of db/migrations/0002_trainer_gate.sql";
+
 describe("activate-plan", () => {
   test("is refused inside the 14-day window, then allowed once Snir accepts, and copies the proposal", async () => {
     const fresh = await migratedPglite();
@@ -225,7 +227,23 @@ describe("activate-plan", () => {
         ),
     ],
   ])("of %s is no such proposal", async (_, id) => {
-    expect(await run(["activate-plan", "--proposal", await id()], io(), asTrainer(pg))).toEqual({ code: 1, output: { error: "no such proposal" } });
+    expect(await run(["activate-plan", "--proposal", await id()], io(), asTrainer(pg))).toEqual({ code: 1, output: { error: NO_PROPOSAL } });
+  });
+
+  // Without 0002 the trainer's grants would let the copy in unchecked, so the CLI must not report an activation there.
+  test("on a database without migration 0002 it activates nothing", async () => {
+    const bare = new PGlite();
+    await bare.exec(migrations[0]!);
+    await bare.exec("create role bend_app login; create role bend_trainer login;");
+    await bare.exec(grantsSql);
+    const [row] = await pgliteDb(bare, "bend_trainer").query(
+      "insert into plan_revisions (author, status, reason, plan) values ('trainer', 'proposed', 'Synthetic', '{}') returning id::text as id",
+    );
+    const result = await run(["activate-plan", "--proposal", String(row!.id)], io(), asTrainer(bare));
+    const active = (await bare.query("select count(*)::int as n from plan_revisions where status = 'active'")).rows;
+    await bare.close();
+    expect(result).toEqual({ code: 1, output: { error: NO_PROPOSAL } });
+    expect(active).toEqual([{ n: 0 }]);
   });
 });
 
