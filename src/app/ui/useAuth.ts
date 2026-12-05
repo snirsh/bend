@@ -55,7 +55,6 @@ export const useAuth = () => {
       setSigningOut(false);
     }
     setSignOutError(null);
-    setDeferred(false);
     setAuth({ kind: "signed-out", registered: true });
     return true;
   }, []);

@@ -76,6 +76,28 @@ test("signed in: This Week with Sign out in the menu, and signing out shows Sign
   expect(sent.filter((r) => r.path === "/api/auth/logout").map((r) => r.body)).toEqual(["{}"]);
 });
 
+test("signing out after a deferred probe keeps This Week and offers Sign in from the menu", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/health", async (route) => {
+    await answered;
+    await route.fulfill({ json: { db: "ok" } });
+  });
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
+  const me = page.waitForResponse("**/api/me");
+  await page.goto("/");
+  await expect(thisWeek(page)).toBeVisible();
+  await page.getByRole("button", { name: "Menu" }).click();
+  answer();
+  await me;
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(thisWeek(page)).toBeVisible();
+  await expect(signInHeading(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+});
+
 test("Sign out sends one request at a time", async ({ page }) => {
   await mockServer(page, "signed-in");
   let answer: () => void = () => {};
