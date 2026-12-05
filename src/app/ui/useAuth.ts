@@ -44,14 +44,24 @@ export const useAuth = () => {
 
   useEffect(() => {
     let probing = false;
+    let queued = false;
     const reprobe = () => {
-      if (probing || latest.current.kind !== "local" || document.visibilityState !== "visible") return;
+      if (probing) {
+        queued = true;
+        return;
+      }
+      if (latest.current.kind !== "local" || document.visibilityState !== "visible") return;
       probing = true;
       void probeAuth(fetch).then((found) => {
         probing = false;
-        if (found.kind === "local") return;
-        if (found.kind === "signed-out") setDeferred(true);
-        setAuth((now) => (now.kind === "local" ? found : now));
+        if (found.kind !== "local") {
+          if (found.kind === "signed-out") setDeferred(true);
+          setAuth((now) => (now.kind === "local" ? found : now));
+          queued = false;
+        } else if (queued) {
+          queued = false;
+          reprobe();
+        }
       });
     };
     window.addEventListener("online", reprobe);

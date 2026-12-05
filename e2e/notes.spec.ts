@@ -7,8 +7,10 @@ const SUNDAY = "2026-01-04";
 const notesCard = (page: Page) => page.getByRole("region", { name: "Trainer notes" });
 const EMPTY = "No notes yet. Notes from your trainer will show here.";
 
-// The fixtures stamp createdAt at UTC noon. noteDay is local, so pin UTC for the "Jan 3" / "Jan 2" assertions.
+// The fixtures stamp createdAt at UTC noon. noteDay is local, so pin the browser and the fixed clock to UTC noon on SUNDAY.
 test.use({ timezoneId: "UTC" });
+const noonUtc = new Date(`${SUNDAY}T12:00:00.000Z`);
+const openNotesWeek = (page: Page) => openWeek(page, SUNDAY, [], noonUtc);
 
 test("the notes for the next session and this week show on This Week and at the end of the workout, newest first", async ({ page }) => {
   await mockServer(
@@ -22,7 +24,7 @@ test("the notes for the next session and this week show on This Week and at the 
       trainerNote("mine", "2026-01-04", "A note Snir wrote.", { author: "snir" }),
     ),
   );
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   const items = notesCard(page).getByRole("listitem");
   await expect(items).toHaveCount(2);
   await expect(items.locator("p")).toHaveText(["Slow the squat down.\nThree seconds on the way down.", "Two sessions this week is plenty."]);
@@ -45,7 +47,7 @@ test("the notes for the next session and this week show on This Week and at the 
 
 test("a body that looks like HTML shows as the text it is", async ({ page }) => {
   await mockServer(page, "signed-in", trainerFeed(trainerNote("html", "2026-01-03", "<b>hi</b> <img src=x onerror=alert(1)>")));
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   await expect(notesCard(page).getByText("<b>hi</b> <img src=x onerror=alert(1)>", { exact: true })).toBeVisible();
   await expect(notesCard(page).locator("b, img")).toHaveCount(0);
 });
@@ -53,7 +55,7 @@ test("a body that looks like HTML shows as the text it is", async ({ page }) => 
 test("a feed that is not there yet keeps the empty copy on This Week and adds nothing to the workout", async ({ page }) => {
   await mockServer(page, "signed-in");
   const feed = page.waitForResponse("**/api/trainer/feed");
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   expect((await feed).status()).toBe(404);
   await expect(notesCard(page).getByText(EMPTY)).toBeVisible();
   await openWorkout(page);
@@ -64,7 +66,7 @@ test("signed out, the feed is never asked for and This Week keeps the empty copy
   const asked: string[] = [];
   page.on("request", (r) => r.url().includes("/api/trainer/") && asked.push(r.url()));
   await mockServer(page, "signed-out", trainerFeed(trainerNote("a", "2026-01-03", "Hidden.")));
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   await page.getByRole("button", { name: "Continue on this device" }).click();
   await expect(notesCard(page).getByText(EMPTY)).toBeVisible();
   expect(asked).toEqual([]);
@@ -74,7 +76,7 @@ test("a feed that failed while the connection dropped is read again once the dev
   await mockServer(page, "signed-in", trainerFeed(trainerNote("a", "2026-01-03", "Slow the squat down.")));
   let reads = 0;
   await page.route("**/api/trainer/feed", (route) => (++reads === 1 ? route.abort("internetdisconnected") : route.fallback()));
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   await expect.poll(() => reads).toBe(1);
   await expect(page.getByText(EMPTY)).toBeVisible();
 
@@ -88,7 +90,7 @@ test("notes on screen stay when a later read of the feed fails", async ({ page, 
   await mockServer(page, "signed-in", trainerFeed(trainerNote("a", "2026-01-03", "Slow the squat down.")));
   let reads = 0;
   await page.route("**/api/trainer/feed", (route) => (++reads === 1 ? route.fallback() : route.abort("internetdisconnected")));
-  await openWeek(page, SUNDAY);
+  await openNotesWeek(page);
   await expect(notesCard(page).locator("p")).toHaveText(["Slow the squat down."]);
 
   await context.setOffline(true);

@@ -65,12 +65,11 @@ export const sessionOn = (date: string, letter: Letter) => ({
   exercises: [{ exerciseId: "smith-squat", sets: [{ weight: 80, reps: 8, rir: 2 }] }],
 });
 
-/** Opens the app at local noon on `date` with `sessions` imported. It lands on This Week. */
-export const openWeek = async (page: Page, date: string, sessions: readonly ReturnType<typeof sessionOn>[] = []) => {
-  const noon = new Date(`${date}T12:00:00`);
-  await page.clock.setFixedTime(noon);
+/** Opens the app at `clock` with `sessions` imported. It lands on This Week. `clock` defaults to local noon on `date`. */
+export const openWeek = async (page: Page, date: string, sessions: readonly ReturnType<typeof sessionOn>[] = [], clock = new Date(`${date}T12:00:00`)) => {
+  await page.clock.setFixedTime(clock);
   await page.goto("/");
-  if (sessions.length > 0) await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: noon.toISOString(), sessions });
+  if (sessions.length > 0) await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: clock.toISOString(), sessions });
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 };
 

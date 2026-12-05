@@ -877,8 +877,8 @@ button:disabled {
   margin: 8px 20px 0;
 }
 
-/* At 320 px the default gutters leave 254 px for six RIR segments. Narrower gutters keep each one a 44 px target. */
-@media (max-width: 340px) {
+/* At 320 px the default gutters leave 254 px for six RIR segments. Narrower gutters keep each one a 44 px target through 359 px. */
+@media (max-width: 359px) {
   .appbar {
     padding-inline: 12px;
   }
