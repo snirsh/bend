@@ -171,6 +171,15 @@ describe("sendSessions", () => {
     expect(parsed.ok && parsed.backup.sessions).toEqual(sessions);
   });
 
+  test.each([
+    ["a static host's index.html", new Response("<!doctype html><title>bend</title>", { status: 200, headers: { "Content-Type": "text/html" } })],
+    ["JSON that is not the server's reply", new Response(JSON.stringify({ ok: true }), { status: 200 })],
+    ["an empty body", new Response("", { status: 200 })],
+  ])("a 200 with %s is not a store: it resolves with 0", async (_, reply) => {
+    serve(async () => reply);
+    expect(await sendSessions(sessions)).toBe(0);
+  });
+
   test.each([401, 409, 500, 503])("resolves with %p rather than throwing", async (status) => {
     serve(async () => new Response(JSON.stringify({ error: "x" }), { status }));
     expect(await sendSessions(sessions)).toBe(status);

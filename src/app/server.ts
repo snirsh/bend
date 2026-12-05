@@ -95,6 +95,8 @@ const REQUEST_MS = 15_000;
 /**
  * POSTs the sessions as a backup file and resolves with the HTTP status: the server stores the ones it has not seen and
  * skips the rest. A network failure, or no answer within the time limit, rejects. `limit` replaces the default limit.
+ * A 200 counts only with the server's own reply: a page a proxy or static host answers with resolves with 0, so the
+ * sessions stay pending rather than being marked synced.
  */
 export const sendSessions = async (sessions: readonly LoggedSession[], limit?: AbortSignal): Promise<number> => {
   const response = await fetch("/api/sessions", {
@@ -104,7 +106,9 @@ export const sendSessions = async (sessions: readonly LoggedSession[], limit?: A
     credentials: "same-origin",
     signal: limit ?? AbortSignal.timeout(REQUEST_MS),
   });
-  return response.status;
+  if (response.status !== 200) return response.status;
+  const reply: unknown = await response.json().catch(() => undefined);
+  return isObject(reply) && typeof reply.inserted === "number" && typeof reply.duplicates === "number" ? 200 : 0;
 };
 
 /** The trainer feed's JSON body, or null for any other status, an unreadable body, a network failure or no answer in time. */
