@@ -39,7 +39,7 @@
     "oxlint": "1.95.0",
     "read-excel-file": "9.3.20",
     "typescript": "^5.7.0",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "write-excel-file": "4.1.1"
   }
 }
