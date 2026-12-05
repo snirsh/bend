@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CHECKINS, mockServer, openProgress, openWeek, pastDoubleTap, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
+import { CHECKINS, mockServer, openProgress, openWeek, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
 
 const section = (page: Page, name: string) => page.getByRole("region", { name });
 const lift = (page: Page, name: string) => section(page, "Lifts").getByRole("radio", { name: new RegExp(`^${name},`) });
@@ -73,7 +73,6 @@ test("picking a lower lift keeps its row under the finger while the detail above
   const top = (name: string) => row(name).evaluate((el) => el.getBoundingClientRect().top);
   // Each row sits high enough that the page has room to scroll back by the closing detail's height.
   await row("Smith squat").evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 120));
-  await pastDoubleTap(page);
   const before = await top("Smith squat");
   await row("Smith squat").click({ position: { x: 300, y: 22 } });
   await expect(lift(page, "Smith squat")).toBeChecked();

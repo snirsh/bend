@@ -1,16 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import {
-  expectVisibleFocus,
-  HISTORY_SESSIONS,
-  pastDoubleTap,
-  mockServer,
-  openProgress,
-  openWeek,
-  PREVIEW_DAY,
-  PROGRESS_DAY,
-  PROGRESS_SESSIONS,
-  progressBody,
-} from "./helpers.ts";
+import { expectVisibleFocus, HISTORY_SESSIONS, mockServer, openProgress, openWeek, PREVIEW_DAY, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
 
 const sessions = (page: Page) => page.getByRole("region", { name: "Sessions", exact: true });
 const rows = (page: Page) => sessions(page).getByRole("listitem").getByRole("button");
@@ -124,7 +113,6 @@ test("signed in, opening a session and coming back reads the review once for the
   await expect(page.getByText("Good start to the week.")).toBeVisible();
   await page.waitForLoadState("networkidle");
   expect(reads).toHaveLength(1);
-  await pastDoubleTap(page);
   await page.getByRole("button", { name: "This week", exact: true }).click();
   await openProgress(page);
   await expect.poll(() => reads.length).toBe(2);
@@ -236,4 +224,24 @@ test("a double tap on Back in a session returns to Progress, not past it", async
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
   await expect(row(page, "Jan 5, Session A, 8 sets")).toBeFocused();
   expect(await page.evaluate(() => String(getSelection()))).toBe("");
+});
+
+test("a triple tap on Back in a session returns to Progress, not past it", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+  await openProgress(page);
+  await row(page, "Jan 5, Session A, 8 sets").click();
+  await backToProgress(page).click({ clickCount: 3 });
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+  await expect(row(page, "Jan 5, Session A, 8 sets")).toBeFocused();
+});
+
+test("a tap the browser counts as a new one acts at once, even on the spot of the tap that swapped the screen", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+  await openProgress(page);
+  await row(page, "Jan 5, Session A, 8 sets").click();
+  const back = (await backToProgress(page).boundingBox())!;
+  await page.mouse.click(back.x + back.width / 2, back.y + back.height / 2);
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+  await page.mouse.click(back.x + back.width / 2, back.y + back.height / 2);
+  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeVisible();
 });

@@ -58,12 +58,12 @@ const CARRY_PX = 30;
 const MOUSE_EVENTS = ["mousedown", "mouseup"] as const;
 
 /**
- * The second tap of a double tap belongs to the screen the first tap left. When the screen swapped since the last press,
- * a press within the double-tap time and distance of it lands on whatever took the old control's place, so the whole
- * press is dropped, from pointerdown to click, before any control sees it. Pointer events carry no click count, and
- * controls such as the weight steppers act on pointerdown, so the press is told by where it starts and how soon after
- * the last release, which is where the browser counts a double tap from. A click with no pointer behind it (keyboard or
- * assistive technology) is never dropped, and a press that ends without a click, such as a scroll, ends the drop.
+ * The second tap of a double tap belongs to the screen the first tap left, and lands on whatever took the old control's
+ * place. A click carries the browser's own count, so a click counted as a second or third one is dropped when the screen
+ * swapped since the last click that acted. Pointer events carry no count, and the weight steppers act on them, so a
+ * press after a swap that starts within 500 ms and 30 px of the last release is held back from them, as is the rest of
+ * that press but its click, which the count decides. A click with no pointer behind it, from a keyboard or assistive
+ * technology, counts 0 and always acts.
  */
 const useDropCarriedTap = (screen: string) => {
   const swaps = useRef(0);
@@ -71,42 +71,44 @@ const useDropCarriedTap = (screen: string) => {
     swaps.current += 1;
   }, [screen]);
   useEffect(() => {
-    let last = { at: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
-    let carried = false;
-    const drop = (e: Event) => {
-      if (!carried) return;
+    let last = { releasedAt: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
+    let held = false;
+    let clicked = 0;
+    const stop = (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
     };
+    const hold = (e: Event) => {
+      if (held) stop(e);
+    };
     const press = (e: PointerEvent) => {
-      carried = swaps.current !== last.swaps && e.timeStamp - last.at < CARRY_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < CARRY_PX;
-      if (!carried) last = { at: e.timeStamp, x: e.clientX, y: e.clientY, swaps: swaps.current };
-      drop(e);
+      held = swaps.current !== last.swaps && e.timeStamp - last.releasedAt < CARRY_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < CARRY_PX;
+      last = { ...last, x: e.clientX, y: e.clientY, swaps: held ? last.swaps : swaps.current };
+      hold(e);
     };
     const release = (e: PointerEvent) => {
-      if (!carried) last = { ...last, at: e.timeStamp };
-      drop(e);
+      last = { ...last, releasedAt: e.timeStamp };
+      hold(e);
     };
     const cancel = () => {
-      carried = false;
+      held = false;
     };
     const click = (e: MouseEvent) => {
-      if (e.detail > 0) drop(e);
-      carried = false;
+      held = false;
+      if (e.detail > 1 && swaps.current !== clicked) return stop(e);
+      clicked = swaps.current;
     };
     window.addEventListener("pointerdown", press, true);
     window.addEventListener("pointerup", release, true);
     window.addEventListener("pointercancel", cancel, true);
-    for (const type of MOUSE_EVENTS) window.addEventListener(type, drop, true);
+    for (const type of MOUSE_EVENTS) window.addEventListener(type, hold, true);
     window.addEventListener("click", click, true);
-    window.addEventListener("keydown", cancel, true);
     return () => {
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointercancel", cancel, true);
-      for (const type of MOUSE_EVENTS) window.removeEventListener(type, drop, true);
+      for (const type of MOUSE_EVENTS) window.removeEventListener(type, hold, true);
       window.removeEventListener("click", click, true);
-      window.removeEventListener("keydown", cancel, true);
     };
   }, []);
 };

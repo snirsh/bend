@@ -269,6 +269,20 @@ test.describe("on a phone", () => {
     await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
   });
 
+  test("a slow triple tap on the edge of Start this workout leaves the weight as prescribed", async ({ page }) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const box = (await startHere(page).boundingBox())!;
+    const touch = await touchOf(page);
+    for (const _ of [1, 2, 3]) {
+      await touch("touchStart", box.x + 290, box.y + 10);
+      await page.waitForTimeout(60);
+      await touch("touchEnd");
+      await page.waitForTimeout(250);
+    }
+    await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("80");
+  });
+
   test("a second tap that turns into a scroll leaves the next assistive click working", async ({ page }) => {
     await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
     await openPreview(page, "Session B, Next");
