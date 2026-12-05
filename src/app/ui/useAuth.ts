@@ -38,39 +38,59 @@ export const useAuth = () => {
 
   // Read by the listeners below, which outlive the render they came from.
   const latest = useRef(auth);
+  const queued = useRef<{ hiddenOk: boolean } | null>(null);
+  const reprobeRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     latest.current = auth;
   });
 
   useEffect(() => {
     let probing = false;
-    let queued = false;
-    const reprobe = () => {
-      if (probing) {
-        queued = true;
+    const reprobe = (hiddenOk = false) => {
+      if (probing || latest.current.kind === "checking") {
+        queued.current = { hiddenOk: (queued.current?.hiddenOk ?? false) || hiddenOk };
         return;
       }
-      if (latest.current.kind !== "local" || document.visibilityState !== "visible") return;
+      if (latest.current.kind !== "local") return;
+      if (!hiddenOk && document.visibilityState !== "visible") return;
       probing = true;
       void probeAuth(fetch).then((found) => {
         probing = false;
         if (found.kind !== "local") {
           if (found.kind === "signed-out") setDeferred(true);
           setAuth((now) => (now.kind === "local" ? found : now));
-          queued = false;
-        } else if (queued) {
-          queued = false;
-          reprobe();
+          queued.current = null;
+        } else if (queued.current) {
+          const again = queued.current;
+          queued.current = null;
+          reprobe(again.hiddenOk);
         }
       });
     };
-    window.addEventListener("online", reprobe);
-    document.addEventListener("visibilitychange", reprobe);
+    reprobeRef.current = () => {
+      const next = queued.current;
+      queued.current = null;
+      if (next) reprobe(next.hiddenOk);
+    };
+    const onOnline = () => reprobe(true);
+    const onVisible = () => reprobe(false);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.removeEventListener("online", reprobe);
-      document.removeEventListener("visibilitychange", reprobe);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
+
+  // A reconnect during the startup probe is tried once that probe settles to local.
+  useEffect(() => {
+    if (auth.kind === "checking") return;
+    if (auth.kind !== "local") {
+      queued.current = null;
+      return;
+    }
+    if (queued.current) reprobeRef.current();
+  }, [auth.kind]);
 
   // One logout at a time, whichever menu sent it: a late second logout would clear a sign-in made after the first.
   const [signingOut, setSigningOut] = useState(false);
