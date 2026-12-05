@@ -213,6 +213,29 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       expect({ held, after }).toEqual({ held: 1, after: 0 });
     });
 
+    // A trainer row dated when its transaction began could sort before rows made while the transaction stayed open, and
+    // an activation could then pass for older than the plan it follows.
+    test("in a transaction that stayed open, the trainer's proposal and activation are dated when they are inserted", async () => {
+      const proposal = await answered(trainer, app, "accept");
+      const lag = await pg.transaction(async (tx) => {
+        await tx.exec("set local session authorization bend_trainer");
+        await tx.exec("select pg_sleep(0.05)");
+        const since = async (sql: string, params: unknown[] = []) =>
+          (await tx.query<{ ms: number }>(`with r as (${sql} returning created_at) select (extract(epoch from r.created_at - now()) * 1000)::int as ms from r`, params))
+            .rows[0]!.ms;
+        return {
+          proposed: await since("insert into plan_revisions (author, status, reason, plan) values ('trainer', 'proposed', 'Late proposal', '{}')"),
+          activated: await since(
+            `insert into plan_revisions (author, status, reason, based_on, ${COPIED.join(", ")})
+             select 'trainer', 'active', 'Late activation', p.id, ${COPIED.map((c) => `p.${c}`).join(", ")} from plan_revisions p where p.id = $1`,
+            [proposal],
+          ),
+        };
+      });
+      expect(lag.proposed).toBeGreaterThanOrEqual(40);
+      expect(lag.activated).toBeGreaterThanOrEqual(40);
+    });
+
     test("a proposal the trainer backdated by 30 days is still refused", async () => {
       const proposal = await propose(trainer, { created_at: "2025-01-01T00:00:00Z" });
       expect(await refusal(activate(trainer, proposal))).toMatchObject(PROPOSE_ONLY);
@@ -314,7 +337,8 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
   test.each(Object.keys(DATED).flatMap((table) => ["2100-01-01T00:00:00Z", "2000-01-01T00:00:00Z"].map((at) => [table, at])))(
     "a row the trainer dates in %s at %s is stored at the time of its insert, while the owner's keeps its date",
     async (table, at) => {
-      const insert = (db: Db) => db.query(`insert into ${table} ${DATED[table]} returning created_at = now() as now, created_at = $1 as given`, [at]);
+      const insert = (db: Db) =>
+        db.query(`insert into ${table} ${DATED[table]} returning abs(extract(epoch from created_at - now())) < 1 as now, created_at = $1 as given`, [at]);
       expect(await insert(trainer)).toEqual([{ now: true, given: false }]);
       expect(await insert(owner)).toEqual([{ now: false, given: true }]);
     },

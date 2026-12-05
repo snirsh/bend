@@ -48,6 +48,9 @@ begin
   -- One trainer activation at a time, until its transaction ends: a second waits here, and at READ COMMITTED its
   -- queries below then see the active row the first committed.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('bend_trainer_plan_gate'));
+  -- Dated once the lock is held, so active rows sort in the order the lock let them in, however long the
+  -- transaction was open before.
+  new.created_at := pg_catalog.clock_timestamp();
   select * into proposal from public.plan_revisions where id = new.based_on;
   if not found or proposal.status <> 'proposed' then
     raise exception 'an active revision by the trainer must be based on a proposed revision';
@@ -91,7 +94,7 @@ create function bend_trainer_created_at() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 begin
   if 'bend_trainer' in (session_user, current_user) then
-    new.created_at := now();
+    new.created_at := pg_catalog.clock_timestamp();
   end if;
   return new;
 end

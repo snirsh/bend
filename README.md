@@ -177,7 +177,7 @@ Only a pending proposal activates: one that no active row is based on, and that 
 
 The `plan_revisions` trigger also refuses an activation that runs at any isolation level but READ COMMITTED. Under REPEATABLE READ, the trigger would read an older snapshot and could miss a `reject` that Snir gave since. `activate-plan` runs one statement at the default level, READ COMMITTED.
 
-The database dates every row the trainer inserts. A trigger on `plan_revisions`, `session_notes`, `trainer_questions`, `profile_facts` and `exercises` sets `created_at` to the time of the insert, whatever value the trainer gave. The current plan is the latest active row by `created_at`, so a future date would keep a trainer plan current over every later one. The owner's inserts keep the `created_at` they give.
+The database dates every row the trainer inserts. A trigger on `plan_revisions`, `session_notes`, `trainer_questions`, `profile_facts` and `exercises` sets `created_at` to the time of the insert (`clock_timestamp()`, not the transaction's start), whatever value the trainer gave. An activation is dated again once it holds the activation lock, so active rows sort in the order they went in. The current plan is the latest active row by `created_at`, so a future date would keep a trainer plan current over every later one. The owner's inserts keep the `created_at` they give.
 
 **Approving early.** Snir answers the plan-approval question with `accept` through `POST /api/trainer/answers`. Then the trainer runs `activate-plan`. The answer alone activates nothing, because `bend_app` cannot write `plan_revisions`.
 
