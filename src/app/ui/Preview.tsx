@@ -108,7 +108,13 @@ const Planned = ({ exercise }: { exercise: PreviewExercise }) => {
         <h2>{exercise.name}</h2>
         <Dose exercise={exercise} />
       </div>
-      {cue ? <Cues cue={cue}>{target}</Cues> : target}
+      {cue ? (
+        <Cues cue={cue} name={exercise.name}>
+          {target}
+        </Cues>
+      ) : (
+        target
+      )}
     </li>
   );
 };

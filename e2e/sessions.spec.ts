@@ -207,3 +207,11 @@ test("a session opens at the top of the page, wherever Progress was scrolled", a
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(400);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
+
+test("a double tap on Show all shows every session and opens none", async ({ page }) => {
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  await openProgress(page);
+  await sessions(page).getByRole("button", { name: "Show all 14 sessions" }).dblclick();
+  await expect(rows(page)).toHaveCount(14);
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+});

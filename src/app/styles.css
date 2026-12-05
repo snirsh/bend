@@ -873,6 +873,9 @@ button:disabled {
   color: var(--muted);
   letter-spacing: -0.01em;
 }
+.planned .cues-toggle {
+  margin-top: 0;
+}
 .planned .cues .cue-text {
   margin-bottom: 0;
   padding-bottom: 4px;

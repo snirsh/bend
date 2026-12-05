@@ -32,6 +32,17 @@ test("each slot opens its session's preview with focus on its heading, and the w
   }
 });
 
+test("the way back from a preview focuses its slot once: after a workout started later, This Week focuses its heading", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session C, Open");
+  await back(page).click();
+  await expect(slot(page, "Session C, Open")).toBeFocused();
+  await page.getByRole("button", { name: "Start workout · B" }).click();
+  await back(page).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeFocused();
+  await expect(slot(page, "Session C, Open")).not.toBeFocused();
+});
+
 test("the preview lists the moves the workout will prescribe today: sets × rep range, the target weight and the cues", async ({ page }) => {
   await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
   await openPreview(page, "Session B, Next");
@@ -189,4 +200,21 @@ test("a preview opens at the top of the page", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(600);
   await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeInViewport();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test("each Cues button names its move, a tap on the sets and reps toggles nothing, and a double tap on a slot opens its preview with every cue closed", async ({
+  page,
+}) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await slot(page, "Session C, Open").dblclick();
+  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeVisible();
+  const cues = exercises(page).getByRole("button", { name: /cues$/ });
+  await expect(cues).toHaveCount(3);
+  for (const [i, name] of ["Smith squat cues", "Chest supported row cues", "Bench press cues"].entries()) {
+    await expect(cues.nth(i)).toHaveAccessibleName(name);
+    await expect(cues.nth(i)).toHaveAttribute("aria-expanded", "false");
+  }
+  const dose = (await exercises(page).first().locator(".last [aria-hidden]").boundingBox())!;
+  await page.mouse.click(dose.x + dose.width / 2, dose.y + dose.height / 2);
+  await expect(cues.first()).toHaveAttribute("aria-expanded", "false");
 });

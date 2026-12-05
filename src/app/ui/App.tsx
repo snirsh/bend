@@ -94,6 +94,11 @@ export const App = () => {
   const progress = useProgress(auth, progressVisit);
   const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useHeadingFocus(screen);
+  // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
+  useEffect(() => {
+    if (screen === view.kind) return;
+    if ((view.kind === "week" && view.returnSlot !== undefined) || (view.kind === "progress" && view.returnSession !== undefined)) setView({ kind: view.kind });
+  }, [screen, view]);
 
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
   // the real layout, so nothing shifts when the workout arrives.

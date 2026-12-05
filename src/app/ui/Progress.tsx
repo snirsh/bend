@@ -228,7 +228,7 @@ const Sessions = ({ history, returnSession, onOpen }: { history: readonly Logged
                   className="history-row"
                   type="button"
                   aria-label={`${dayIn(row.date, now)}, Session ${row.letter}, ${plural(row.sets, "set")}`}
-                  onClick={() => onOpen(row.key)}
+                  onClick={(e) => e.detail <= 1 && onOpen(row.key)}
                 >
                   <span className="history-date">{dayIn(row.date, now)}</span> <span>Session {row.letter}</span> <span className="last">{plural(row.sets, "set")}</span>
                   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
