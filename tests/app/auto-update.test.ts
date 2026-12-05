@@ -6,12 +6,14 @@ type Worker = { readonly build: string };
 const page = ({ controller = { build: "a" } as Worker | null, storage = new Map<string, string>(), at = 1_000_000 } = {}) => {
   const clock = { now: at };
   const calls = { updates: 0, reloads: 0 };
+  const timers: { at: number; run: () => void }[] = [];
   let current = controller;
   const updates = autoUpdate({
     controller: () => current,
     now: () => clock.now,
     update: () => void calls.updates++,
     reload: () => void calls.reloads++,
+    later: (run, ms) => void timers.push({ at: clock.now + ms, run }),
     storage: () => ({ getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v) }),
   });
   /** A worker for `build` takes over the page. */
@@ -21,7 +23,12 @@ const page = ({ controller = { build: "a" } as Worker | null, storage = new Map<
   };
   /** The worker already in control claims the page again. */
   const claimAgain = () => updates.controllerChanged();
-  return { updates, calls, clock, storage, takeOver, claimAgain, controller: () => current };
+  /** Moves the clock to `at` and runs the timers due by then. */
+  const advanceTo = (at: number) => {
+    clock.now = at;
+    for (const t of timers.filter((t) => t.at <= at)) t.run();
+  };
+  return { updates, calls, clock, storage, takeOver, claimAgain, advanceTo, controller: () => current };
 };
 
 test("the first install's claim does not reload the page", () => {
@@ -64,7 +71,7 @@ test("the worker claiming the page again after a reload never reloads it again",
   expect(next.calls.reloads).toBe(0);
 });
 
-test("a newer worker within a minute of a reload waits out the minute, then reloads on This Week", () => {
+test("a newer worker within a minute of a reload waits out the minute, then reloads on This Week by itself", () => {
   const first = page();
   first.updates.show("week");
   first.takeOver("b");
@@ -75,8 +82,9 @@ test("a newer worker within a minute of a reload waits out the minute, then relo
   expect(next.calls.reloads).toBe(0);
   next.updates.check();
   expect(next.calls.reloads).toBe(0);
-  next.clock.now = first.clock.now + RELOAD_AT_MOST_EVERY_MS;
-  next.updates.check();
+  next.advanceTo(first.clock.now + RELOAD_AT_MOST_EVERY_MS - 1);
+  expect(next.calls.reloads).toBe(0);
+  next.advanceTo(first.clock.now + RELOAD_AT_MOST_EVERY_MS);
   expect(next.calls.reloads).toBe(1);
 });
 
@@ -141,6 +149,7 @@ test("without session storage the reload still runs", () => {
     now: () => 0,
     update: () => {},
     reload: () => void reloads++,
+    later: () => {},
     storage: () => {
       throw new DOMException("blocked", "SecurityError");
     },

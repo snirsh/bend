@@ -144,7 +144,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
   const progress = useProgress(auth, progressVisit);
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
-  useEffect(() => onScreen(screen), [onScreen, screen]);
+  useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   useHeadingFocus(screen);
   useDropCarriedTap(screen);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.

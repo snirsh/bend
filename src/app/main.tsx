@@ -14,6 +14,7 @@ const updates = autoUpdate({
       .then((r) => r?.update())
       .catch(() => {}),
   reload: () => location.reload(),
+  later: (run, ms) => void setTimeout(run, ms),
   storage: () => sessionStorage,
 });
 

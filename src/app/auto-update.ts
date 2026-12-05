@@ -11,6 +11,7 @@ export type AutoUpdateDeps = {
   readonly now: () => number;
   readonly update: () => void;
   readonly reload: () => void;
+  readonly later: (run: () => void, ms: number) => void;
   readonly storage: () => Pick<Storage, "getItem" | "setItem">;
 };
 
@@ -20,11 +21,11 @@ export const autoUpdate = (deps: AutoUpdateDeps) => {
   let screen: Screen = "loading";
   let state: "current" | "waiting" | "reloading" = "current";
 
-  const reloadedRecently = () => {
+  const msUntilReloadAllowed = () => {
     try {
-      return deps.now() - Number(deps.storage().getItem(RELOADED_AT)) < RELOAD_AT_MOST_EVERY_MS;
+      return Math.max(0, Number(deps.storage().getItem(RELOADED_AT)) + RELOAD_AT_MOST_EVERY_MS - deps.now());
     } catch {
-      return false;
+      return 0;
     }
   };
 
@@ -37,7 +38,7 @@ export const autoUpdate = (deps: AutoUpdateDeps) => {
   };
 
   const reloadIfDue = () => {
-    if (state === "waiting" && screen === "week" && !reloadedRecently()) reload();
+    if (state === "waiting" && screen === "week" && msUntilReloadAllowed() === 0) reload();
   };
 
   return {
@@ -52,8 +53,10 @@ export const autoUpdate = (deps: AutoUpdateDeps) => {
       const previous = controller;
       controller = deps.controller();
       if (previous === null || controller === previous || state !== "current") return;
-      if (RELOAD_NOW.has(screen) && !reloadedRecently()) reload();
-      else state = "waiting";
+      const wait = msUntilReloadAllowed();
+      if (RELOAD_NOW.has(screen) && wait === 0) return reload();
+      state = "waiting";
+      if (wait > 0) deps.later(reloadIfDue, wait);
     },
     show: (next: Screen) => {
       screen = next;

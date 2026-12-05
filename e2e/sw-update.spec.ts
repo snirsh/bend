@@ -38,7 +38,13 @@ const portOf = (server: Server) => {
   return address.port;
 };
 
-type Deploy = { readonly origin: string; readonly ship: () => void; readonly close: () => Promise<void> };
+type Deploy = { readonly origin: string; readonly ship: () => void; readonly signOut: () => void; readonly close: () => Promise<void> };
+
+const SIGNED_OUT: Record<string, readonly [number, unknown]> = {
+  "api/health": [200, { db: "ok" }],
+  "api/me": [401, { error: "not signed in" }],
+  "api/auth/status": [200, { registered: true }],
+};
 
 const deploy = async (): Promise<Deploy> => {
   const dir = mkdtempSync(join(tmpdir(), "bend-sw-update-"));
@@ -50,10 +56,16 @@ const deploy = async (): Promise<Deploy> => {
   writeFileSync(sw, readFileSync(sw, "utf8").replace(/const VERSION = "(\w+)"/, 'const VERSION = "$1b"'));
 
   let root = "dist";
+  let signedOut = false;
   const listen = (): Promise<Server> =>
     new Promise((resolve) => {
       const server = createServer((req, res) => {
         const path = normalize(new URL(req.url ?? "/", "http://x").pathname).replace(/^\/+/, "") || "index.html";
+        const api = signedOut ? SIGNED_OUT[path] : undefined;
+        if (api) {
+          res.writeHead(api[0], { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(api[1]));
+          return;
+        }
         let body: Buffer;
         try {
           body = readFileSync(join(root, path));
@@ -76,6 +88,9 @@ const deploy = async (): Promise<Deploy> => {
     origin: `http://localhost:${portOf(server)}`,
     ship: () => {
       root = next;
+    },
+    signOut: () => {
+      signedOut = true;
     },
     close: async () => {
       await new Promise((resolve) => server.close(resolve));
@@ -179,4 +194,40 @@ test("a new build mid-workout waits until This Week to reload, and the workout s
   expect(await marked(page)).toBe(false);
   const history = await savedHistory(page);
   expect(history.map((s) => s.exercises.reduce((n, e) => n + e.sets.length, 0))).toEqual([2]);
+});
+
+test("a new worker that takes over as the app leaves This Week waits for This Week", async ({ page }) => {
+  let loads = 0;
+  page.on("load", () => void loads++);
+  site.signOut();
+  await page.goto(site.origin);
+  await controlled(page);
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await mark(page);
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.evaluate(() => {
+    const sw = navigator.serviceWorker;
+    const next = {};
+    document.addEventListener(
+      "click",
+      () =>
+        queueMicrotask(() => {
+          Object.defineProperty(sw, "controller", { configurable: true, get: () => next });
+          sw.dispatchEvent(new Event("controllerchange"));
+        }),
+      { once: true },
+    );
+  });
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Continue on this device" })).toBeVisible();
+  await page.waitForTimeout(1_000);
+  expect(loads, "no reload as the app leaves This Week").toBe(1);
+  expect(await marked(page)).toBe(true);
+
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await reloaded;
+  expect(loads).toBe(2);
 });
