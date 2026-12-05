@@ -1090,6 +1090,121 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
 }
+/* Sessions: one 44 px row per logged session, newest first */
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.history li + li {
+  border-top: 1px solid var(--line);
+}
+.history-row {
+  width: 100%;
+  min-height: var(--touch);
+  display: grid;
+  grid-template-columns: 7.25em minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  text-align: left;
+  touch-action: manipulation;
+}
+.history li:first-child .history-row {
+  border-top-left-radius: calc(var(--radius) - 1px);
+  border-top-right-radius: calc(var(--radius) - 1px);
+}
+.history li:last-child .history-row {
+  border-bottom-left-radius: calc(var(--radius) - 1px);
+  border-bottom-right-radius: calc(var(--radius) - 1px);
+}
+.history-row:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  /* Lighter than the chip, so the muted set count keeps 4.5:1 in light. */
+  .history-row:hover {
+    background: color-mix(in srgb, var(--chip) 60%, var(--surface));
+  }
+}
+.history-date {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.history-row .last {
+  font-size: 12px;
+}
+.history-row svg {
+  width: 10px;
+  height: 10px;
+  color: var(--muted);
+}
+.more-btn {
+  margin-top: 8px;
+}
+
+/* A logged session: every set of every exercise */
+.logged {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.logged-ex {
+  padding: 10px 12px 8px;
+}
+.logged-ex + .logged-ex {
+  border-top: 1px solid var(--line);
+}
+.logged-ex h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+/* Fixed columns, so the numbers line up from one exercise to the next. */
+.set-table {
+  width: 100%;
+  margin-top: 4px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.set-table th,
+.set-table td {
+  height: 26px;
+  padding: 0;
+  text-align: right;
+}
+.set-table th:first-child {
+  width: 3em;
+  text-align: left;
+}
+.set-table thead th {
+  height: 22px;
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.set-table tbody th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.set-table tbody tr + tr {
+  border-top: 1px solid var(--line);
+}
+
 .plan-now {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);

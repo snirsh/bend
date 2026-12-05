@@ -7,7 +7,7 @@ import { today } from "../today.ts";
 import type { TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Cues } from "./Cues.tsx";
-import { kg } from "./format.ts";
+import { kg, plural } from "./format.ts";
 import { activePlan } from "./useSession.ts";
 import { TrainerNotes, useRefreshOnShow } from "./Week.tsx";
 
@@ -48,8 +48,6 @@ export const Preview = ({ history, session, notes, letter, onBack, onStart }: Pr
     </>
   );
 };
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const summary = (exercises: readonly PreviewExercise[]): string => {
   const sets = exercises.reduce((n, e) => n + e.sets, 0);

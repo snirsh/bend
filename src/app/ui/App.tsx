@@ -13,6 +13,7 @@ import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { kg } from "./format.ts";
 import { Preview } from "./Preview.tsx";
 import { Progress } from "./Progress.tsx";
+import { SessionDetail } from "./SessionDetail.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { useAuth } from "./useAuth.ts";
@@ -52,11 +53,15 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
-/** The screens reached from This Week while no workout runs. The way back from a preview focuses the slot it was opened from. */
+/**
+ * The screens reached from This Week while no workout runs. Each one's way back says what to focus there: the slot a
+ * preview was opened from, or the row a session was opened from.
+ */
 type View =
   | { readonly kind: "week"; readonly focus?: number }
   | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot: number }
-  | { readonly kind: "progress" };
+  | { readonly kind: "progress"; readonly focus?: string }
+  | { readonly kind: "session"; readonly key: string };
 
 export const App = () => {
   const timers = useTimers();
@@ -90,7 +95,8 @@ export const App = () => {
 
   const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
-  const progress = useProgress(auth, phase.kind === "week" && view.kind === "progress");
+  // A session opened from Progress is part of the same visit, so going back to Progress does not read the review again.
+  const progress = useProgress(auth, phase.kind === "week" && (view.kind === "progress" || view.kind === "session"));
   const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useHeadingFocus(screen);
 
@@ -130,7 +136,18 @@ export const App = () => {
             />
           )}
           {phase.kind === "week" && view.kind === "progress" && (
-            <Progress history={phase.history} session={session} auth={auth} progress={progress} onBack={() => setView({ kind: "week" })} />
+            <Progress
+              history={phase.history}
+              session={session}
+              auth={auth}
+              progress={progress}
+              focus={view.focus}
+              onBack={() => setView({ kind: "week" })}
+              onSession={(key) => setView({ kind: "session", key })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "session" && (
+            <SessionDetail history={phase.history} session={session} sessionKey={view.key} onBack={() => setView({ kind: "progress", focus: view.key })} />
           )}
           {phase.kind === "active" && (
             <Active

@@ -9,6 +9,13 @@ export const dayOfMonth = (date: CalendarDate): number => Number(date.slice(8, 1
 /** "Jan 4". */
 export const shortDate = (date: CalendarDate): string => `${month(date)} ${dayOfMonth(date)}`;
 
+/** "Jan 4" in `today`'s year, "Dec 29, 2025" in any other. */
+export const dayIn = (date: CalendarDate, today: CalendarDate): string =>
+  date.slice(0, 4) === today.slice(0, 4) ? shortDate(date) : `${shortDate(date)}, ${date.slice(0, 4)}`;
+
+/** "1 set", "9 sets". */
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 /** "Jan 6": the local day of an ISO timestamp, such as when a note was written. */
 export const localDay = (iso: string): string => {
   const d = new Date(iso);

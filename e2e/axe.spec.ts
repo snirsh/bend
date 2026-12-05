@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   CHECKINS,
   finishEarly,
+  HISTORY_SESSIONS,
   importBackup,
   logPrefilled,
   mockServer,
@@ -155,6 +156,24 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
     await expect(page.getByRole("region", { name: "Sleep" })).toBeVisible();
+  },
+  "progress-sessions-all": async (page) => {
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Show all 14 sessions" }).click();
+    await expect(page.getByRole("region", { name: "Sessions", exact: true }).getByRole("listitem")).toHaveCount(14);
+  },
+  "session-detail": async (page) => {
+    await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Jan 5, Session A, 8 sets" }).click();
+    await expect(page.getByRole("table")).toHaveCount(3);
+  },
+  "session-detail-rough-night": async (page) => {
+    await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Jan 5, Session B, 1 set" }).click();
+    await expect(page.getByText(/ · rough night$/)).toBeVisible();
   },
   "finished-synced": async (page) => {
     await mockServer(page, "signed-in");
