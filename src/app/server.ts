@@ -89,9 +89,6 @@ export const logout = async (limit?: AbortSignal): Promise<void> => {
   if (!isObject(reply) || reply.ok !== true) throw unreadable();
 };
 
-// vercel.json stops the function at 10 s and the rest is for the network, so a hung request never holds a sync in flight.
-const REQUEST_MS = 15_000;
-
 /**
  * POSTs the sessions as a backup file and resolves with the HTTP status: the server stores the ones it has not seen and
  * skips the rest. A network failure, or no answer within the time limit, rejects. `limit` replaces the default limit.

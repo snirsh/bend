@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { parseBackup } from "../../src/app/backup.ts";
-import { fetchFeed, probeAuth, sendSessions, type Auth } from "../../src/app/server.ts";
+import { fetchFeed, logout, probeAuth, sendSessions, type Auth } from "../../src/app/server.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
 
@@ -226,5 +226,29 @@ describe("fetchFeed", () => {
     const started = performance.now();
     expect(await fetchFeed(AbortSignal.timeout(20))).toBeNull();
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("logout", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const stall = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+
+  test("a server that does not answer within the limit rejects, so Sign out can be tried again", async () => {
+    serve(stall);
+    const waited = new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 1_000));
+    const settled = logout(AbortSignal.timeout(20)).then(
+      () => "resolved",
+      () => "rejected",
+    );
+    expect(await Promise.race([settled, waited])).toBe("rejected");
+  });
+
+  test("with no limit given, the request still has one", async () => {
+    const asked = serve(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await logout();
+    expect(asked[0]!.init.signal).toBeInstanceOf(AbortSignal);
   });
 });
