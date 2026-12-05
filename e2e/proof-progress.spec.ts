@@ -22,6 +22,20 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     await openWeek(page, PROGRESS_DAY);
     await openProgress(page);
   },
+  "progress-loading": async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody());
+    await page.route("**/api/progress", () => {});
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByText("Loading your trainer’s review…")).toBeVisible();
+  },
+  "progress-failed": async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody());
+    await page.route("**/api/progress", (route) => route.fulfill({ status: 500, json: { error: "internal error" } }));
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByText(/^The review could not load\./)).toBeVisible();
+  },
   "progress-full": async (page) => {
     await full(page);
     await openProgress(page);
