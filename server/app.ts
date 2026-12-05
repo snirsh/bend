@@ -2,6 +2,7 @@ import { readConfig, type AuthConfig, type Env } from "./config.ts";
 import { open, readCookies, SESSION_COOKIE } from "./cookies.ts";
 import type { Db, Row } from "./db.ts";
 import { authStatus, isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
+import { progress } from "./progress.ts";
 import { syncSessions } from "./sync.ts";
 import { answerQuestion, trainerFeed } from "./trainer.ts";
 
@@ -84,6 +85,7 @@ const routes: Readonly<Record<string, Route>> = {
   "POST /api/sessions": { access: "signed-in", run: syncSessions },
   "GET /api/trainer/feed": { access: "signed-in", run: trainerFeed },
   "POST /api/trainer/answers": { access: "signed-in", run: answerQuestion },
+  "GET /api/progress": { access: "signed-in", run: progress },
 };
 
 const NOT_PROVISIONED: Reply = { status: 503, body: { error: "not provisioned" } };
