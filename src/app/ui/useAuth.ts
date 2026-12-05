@@ -92,7 +92,7 @@ export const useAuth = () => {
    * in waits for the way home. With This Week already on screen, Sign in waits in the menu instead of replacing it.
    */
   const expire = useCallback((weekOnScreen: boolean) => {
-    if (weekOnScreen) setDeferred(true);
+    setDeferred(weekOnScreen);
     setAuth((now) => (now.kind === "signed-in" ? { kind: "signed-out", registered: true } : now));
   }, []);
 

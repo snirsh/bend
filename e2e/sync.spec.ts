@@ -163,6 +163,41 @@ test("a 401 mid-workout keeps the workout on screen, and Sign in waits until you
   expect(bodies).toHaveLength(1);
 });
 
+test("a 401 mid-workout after a deferred probe still shows Sign in when you return to This Week", async ({ page }) => {
+  await mockServer(page, "unprovisioned");
+  await page.goto("/");
+  await importBackup(page, mockupHistory(WEDNESDAY));
+  await page.unroute("**/api/**");
+
+  await mockServer(page, "signed-in");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/health", async (route) => {
+    await answered;
+    await route.fulfill({ json: { db: "ok" } });
+  });
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const bodies = await recordSyncs(page, async (route) => {
+    await held;
+    await route.fulfill({ status: 401, json: { error: "not signed in" } });
+  });
+  const me = page.waitForResponse("**/api/me");
+  await page.reload();
+  await openWorkout(page);
+  answer();
+  await me;
+  await logPrefilled(page);
+  release();
+
+  await expect(signInHeading(page)).toHaveCount(0);
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await finishEarly(page);
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await expect(signInHeading(page)).toBeVisible();
+  expect(bodies).toHaveLength(1);
+});
+
 test("opened with the server out of reach, the app signs in and syncs once the device is back online", async ({ page, context }) => {
   await mockServer(page, "signed-in");
   let reachable = false;
