@@ -60,7 +60,7 @@ PORT=47320 bun run e2e  # PORT moves preview and Playwright; DEV_PORT moves dev
 bun run e2e        # Playwright: workout flows against vite dev; production-header and no-fixture checks against the preview build
 ```
 
-`bun test` runs only `tests/` (see `bunfig.toml`). The Playwright specs in `e2e/` need a fresh `bun run build`. `PROOF=1 bun run e2e e2e/proof.spec.ts` also writes screenshots, a video and the INP measurement outside the repo, `e2e/proof-week.spec.ts` does the same for This Week and sign-in, `e2e/proof-sync.spec.ts` for trainer notes, RIR and sync, and `e2e/proof-progress.spec.ts` for Progress.
+`bun test` runs only `tests/` (see `bunfig.toml`). The Playwright specs in `e2e/` need a fresh `bun run build`. `PROOF=1 bun run e2e e2e/proof.spec.ts` also writes screenshots, a video and the INP measurement outside the repo, `e2e/proof-week.spec.ts` does the same for This Week and sign-in, `e2e/proof-sync.spec.ts` for trainer notes, RIR and sync, and `e2e/proof-progress.spec.ts` for Progress. `e2e/proof-progress-inp.spec.ts` measures the INP of the Progress tap on the production build.
 
 **This Week.** The app opens on This Week, unless a workout has sets logged today: that workout resumes, so a reload mid-set lands on the set. This Week shows the week, Sunday to Saturday, as slots: the sessions done this week first, then the rest of the A/B/C rotation. Start workout opens the next session. Before the first set, and on the finished screen, the back control returns to This Week. Once a set is logged, the way out is Finish early. Import keeps you on the screen you were on.
 
