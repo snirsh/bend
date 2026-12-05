@@ -63,6 +63,7 @@ for (const scheme of ["dark", "light"] as const) {
 }
 
 test("video: This Week, Progress, pick a lift, back", async ({ browser, baseURL }) => {
+  if (!baseURL) throw new Error("Playwright baseURL is missing");
   const context = await browser.newContext({
     baseURL,
     viewport: { width: 390, height: 844 },
