@@ -10,10 +10,13 @@ import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
+import { kg } from "./format.ts";
+import { Progress } from "./Progress.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { useAuth } from "./useAuth.ts";
-import { activePlan, useSession } from "./useSession.ts";
+import { useProgress } from "./useProgress.ts";
+import { nameOf, useSession } from "./useSession.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { useTrainerNotes } from "./useTrainerNotes.ts";
@@ -24,14 +27,10 @@ const cueFor = (id: ExerciseId, name: string): Cue => {
   return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: movementCues.get(id)?.points[0] ?? "", hint: "" };
 };
 
-const nameOf = (id: ExerciseId) => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
-
 const clock = (ms: number) => {
   const s = Math.ceil(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
-
-const kg = (n: number) => String(Math.round(n * 100) / 100);
 
 /**
  * A swapped screen takes the focused control with it. Unless the new screen placed focus itself (the weight
@@ -58,6 +57,8 @@ export const App = () => {
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
   const notes = useTrainerNotes(auth);
+  // Progress is a view of This Week, not a step of the workout, so it stays out of the session's phase.
+  const [progressOpen, setProgressOpen] = useState(false);
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
@@ -82,7 +83,9 @@ export const App = () => {
 
   const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
-  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind;
+  const progressShown = phase.kind === "week" && progressOpen;
+  const progress = useProgress(auth, progressShown);
+  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : progressShown ? "progress" : phase.kind;
   useHeadingFocus(screen);
 
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
@@ -96,7 +99,12 @@ export const App = () => {
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
       ) : (
         <>
-          {phase.kind === "week" && <Week history={phase.history} session={session} notes={notes} />}
+          {phase.kind === "week" &&
+            (progressOpen ? (
+              <Progress history={phase.history} session={session} auth={auth} progress={progress} onBack={() => setProgressOpen(false)} />
+            ) : (
+              <Week history={phase.history} session={session} notes={notes} onProgress={() => setProgressOpen(true)} />
+            ))}
           {phase.kind === "active" && (
             <Active
               workout={phase.workout}

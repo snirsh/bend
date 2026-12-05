@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nextSession } from "../../engine/prescribe.ts";
-import type { LoggedSession, LoggedSet, Plan } from "../../engine/types.ts";
+import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/types.ts";
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
@@ -12,6 +12,9 @@ import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress }
 const realSplitMissing = Object.values(realPlan.days).every((d) => d.blocks.length === 0);
 export const usingFixture = import.meta.env.DEV && realSplitMissing;
 export const activePlan: Plan = usingFixture ? devFixturePlan : realPlan;
+
+/** The catalog name, or the id for a move the plan does not hold. */
+export const nameOf = (id: ExerciseId): string => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
 
 /** History for the finished screen: current sessions, plus this one if it is not already there. */
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>

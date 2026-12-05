@@ -704,9 +704,6 @@ button:disabled {
 }
 
 /* This week: one card per slot, styled like the set ticker (solid done, accented next, dashed still to come) */
-.week h2 {
-  margin: 6px 0;
-}
 .slots {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -763,6 +760,274 @@ button:disabled {
 }
 .slot[data-state="missed"] {
   background: var(--bg);
+}
+
+/* The section label and the way to Progress share one row. The button sits out of the flow, so its 44 px hit area adds no height. */
+.section-head {
+  position: relative;
+  margin: 6px 0;
+}
+.section-head h2 {
+  margin: 0;
+}
+.text-btn {
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  translate: 0 -50%;
+  min-height: var(--touch);
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  touch-action: manipulation;
+}
+.text-btn svg {
+  width: 10px;
+  height: 10px;
+  color: var(--muted);
+}
+.text-btn:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .text-btn:hover {
+    background: var(--chip);
+  }
+}
+
+/* Progress */
+.prog h2 {
+  margin: 6px 0;
+}
+.prog + .prog {
+  margin-top: 8px;
+}
+.empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.lifts {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+/* The radio stretches over its row, so the whole row is the 44 px target and carries the focus ring. */
+.lift {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--touch);
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+}
+.lift-detail + .lift,
+.lift + .lift {
+  min-height: calc(var(--touch) + 1px);
+  border-top: 1px solid var(--line);
+}
+.lift input {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  cursor: pointer;
+}
+.lift:first-of-type input {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.lift:last-child input {
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.lift input:focus {
+  outline: none;
+}
+.lift input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.lift-dot {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.lift input:checked + .lift-dot {
+  border-color: var(--fg);
+  background: var(--fg);
+  box-shadow: inset 0 0 0 3px var(--surface);
+}
+@media (hover: hover) {
+  .lift:hover .lift-dot {
+    border-color: var(--fg);
+  }
+}
+/* A lift with no name shows its id, which can be one long word: it breaks inside the row, and the latest set keeps its width. */
+.lift-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lift input:checked ~ .lift-name {
+  font-weight: 600;
+}
+.lift .last {
+  flex: none;
+  font-size: 12px;
+}
+.lift-detail {
+  padding: 0 12px 12px 38px;
+}
+.figure {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.05em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.figure .unit {
+  margin-left: 2px;
+  font-family: var(--font);
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  color: var(--muted);
+}
+.figure-sub {
+  margin: 2px 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.spark {
+  display: block;
+  width: 100%;
+  height: 56px;
+  overflow: visible;
+  color: var(--muted);
+}
+.spark-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.spark-end {
+  stroke: var(--fg);
+  stroke-width: 8px;
+  stroke-linecap: round;
+}
+.lift-detail .last {
+  display: block;
+  margin-top: 10px;
+}
+/* Weeks: a column per week, the bar growing from a shared baseline, the minimum a dashed line behind the bars. */
+.weeks,
+.weeks-empty {
+  height: 102px;
+  margin: 0;
+}
+.weeks-empty {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.weeks {
+  --bar: 56px;
+  --labels: 28px;
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  background:
+    linear-gradient(var(--line), var(--line)) no-repeat left 0 bottom var(--labels) / 100% 1px,
+    repeating-linear-gradient(90deg, var(--muted) 0 3px, transparent 3px 7px) no-repeat left 0 bottom calc(var(--labels) + var(--min) / var(--scale) * var(--bar)) / 100%
+      1px;
+}
+.weeks li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+/* The surface behind the number breaks the minimum line where it crosses. */
+.wk-count {
+  padding: 0 2px;
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.wk-bar {
+  width: 100%;
+  max-width: 24px;
+  height: calc(var(--n) / var(--scale) * var(--bar));
+  border-radius: 4px 4px 0 0;
+  background: var(--fg);
+}
+.weeks li[data-current] .wk-bar {
+  background: none;
+  border: 1.5px dashed var(--fg);
+  border-bottom: 0;
+}
+.wk-day {
+  height: 24px;
+  display: grid;
+  justify-items: center;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.weeks li[data-current] .wk-day {
+  color: var(--fg);
+  font-weight: 600;
+}
+.weeks-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.plan-now {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.plan-now h3 {
+  margin: 0;
+}
+.plan-now p {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--fg);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 2px;
 }
 
 /* Sign-in and passkey setup */

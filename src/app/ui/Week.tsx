@@ -5,25 +5,15 @@ import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, 
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
+import { dayOfMonth, localDay, month } from "./format.ts";
 import { activePlan } from "./useSession.ts";
 
-// Fixed English names rather than the device locale, so dates read the same everywhere.
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const DAYS: Readonly<Record<Weekday, string>> = { 0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday" };
-
-const month = (date: CalendarDate): string => MONTHS[Number(date.slice(5, 7)) - 1]!;
-const dayOfMonth = (date: CalendarDate): number => Number(date.slice(8, 10));
 
 /** "Jan 4 – 10", or "Jan 28 – Feb 3" when the week crosses a month. */
 const weekRange = (date: CalendarDate): string => {
   const [start, end] = [weekStart(date), weekEnd(date)];
   return `${month(start)} ${dayOfMonth(start)} – ${month(end) === month(start) ? "" : `${month(end)} `}${dayOfMonth(end)}`;
-};
-
-/** "Jan 6": the local day a note was written. */
-const noteDay = (iso: string): string => {
-  const d = new Date(iso);
-  return `${MONTHS[d.getMonth()]!} ${d.getDate()}`;
 };
 
 /** The trainer's notes as plain text with their line breaks: React escapes the body, so markup shows as written. */
@@ -42,7 +32,7 @@ export const TrainerNotes = ({ notes }: { notes: readonly TrainerNote[] }) => {
             <li key={note.id}>
               <p>{note.body}</p>
               <time className="last" dateTime={note.createdAt}>
-                {noteDay(note.createdAt)}
+                {localDay(note.createdAt)}
               </time>
             </li>
           ))}
@@ -65,7 +55,7 @@ const msUntilMidnight = (now: Date): number => {
   return next.getTime() - now.getTime();
 };
 
-const useRefreshOnShow = () => {
+export const useRefreshOnShow = () => {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -110,7 +100,9 @@ const prescribable = (
   }
 };
 
-export const Week = ({ history, session, notes }: { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[] }) => {
+type Props = { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[]; onProgress: () => void };
+
+export const Week = ({ history, session, notes, onProgress }: Props) => {
   useRefreshOnShow();
   const id = useId();
   const now = today();
@@ -135,9 +127,17 @@ export const Week = ({ history, session, notes }: { history: readonly LoggedSess
           </p>
         )}
         <section className="week" aria-labelledby={`${id}-week`}>
-          <h2 className="big-lab" id={`${id}-week`}>
-            This week
-          </h2>
+          <div className="section-head">
+            <h2 className="big-lab" id={`${id}-week`}>
+              This week
+            </h2>
+            <button className="text-btn" type="button" onClick={onProgress}>
+              Progress
+              <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
           <ol className="slots">
             {slots.map((slot, i) => (
               <li className="slot" data-state={slot.status} key={i}>
