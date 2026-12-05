@@ -43,6 +43,6 @@ INP needs real interactions, so it is measured locally with Playwright on the pr
 
 ## Runtime rules that protect the budget
 
-- No WebGL, no animation library, no analytics, no third-party requests. The only network traffic is the app's own shell, which the service worker serves after the first load, and the background sign-in check against its own `/api`, which nothing waits on.
+- No WebGL, no animation library, no analytics, no third-party requests. The only network traffic is the app's own shell, which the service worker serves after the first load, and three background calls to its own `/api` that nothing waits on: the sign-in check, the session sync (only sessions the server has not acknowledged, 25 per request, each request limited to 15 s), and one read of the trainer feed each time the app signs in.
 - Timers recompute from absolute timestamps and wake only when the shown second changes (and when the page is shown again); no per-frame work.
 - IndexedDB reads happen once at startup, in parallel with the first render of the shell.
