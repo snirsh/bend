@@ -261,11 +261,12 @@ export const nudgeDue = (ctx: Context, clock: Clock, settings: WeekSettings, tim
 };
 
 const BANNED: readonly RegExp[] = [
-  /\b(?:mak(?:e|es|ing)|made)[\s-]*(?:(?:it|them|that|this|those|these|the|some|for|sets?|reps?|volume|sessions?|days?|work)\s+){0,3}ups?\b/i,
-  /\b(?:catch(?:es|ing)?|caught)[\s-]*up\b/i,
+  // Up to three words may sit inside, as in "make Monday up", unless the last is a verb of its own, as in "make sure you warm up".
+  /\b(?:mak(?:e|es|ing)|made)(?:[\s-]*|\s+(?:[\w']+\s+){1,3}(?<!\b(?:warm|ease|set|speed|build|step|pick|scale|sum|line|loosen|follow|wake|keep|end|start|mix|fill|add|show|open|look|use)\s))ups?\b/i,
+  /\b(?:catch(?:es|ing)?|caught)(?:[\s-]*|\s+(?:[\w']+\s+){1,2})up\b/i,
   /\bbehind\b/i,
   /\bmissed\b/i,
-  /\bextra[\s-]*(?:sets?|volume)\b/i,
+  /\bextra[\s-]*(?:(?:\d+|a|one|two|three|four|five|few|couple|of)\s+){0,3}(?:sets?|volume)\b/i,
   /\bdoubl(?:e|es|ed|ing)[\s-]*up\b/i,
   /\bpenal(?:ty|ties|i[sz]e[sd]?|i[sz]ing)\b/i,
 ];
