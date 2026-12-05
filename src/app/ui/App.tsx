@@ -50,10 +50,10 @@ const useHeadingFocus = (screen: string) => {
 export const App = () => {
   const timers = useTimers();
   const base = useSession();
-  const { auth, setAuth, signOut, signingOut, signingIn, defer, offerSignIn } = useAuth();
+  const { auth, setAuth, signOut, signingOut, signOutError, signingIn, defer, offerSignIn } = useAuth();
   const session: SessionApi = {
     ...base,
-    signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut } : null,
+    signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
     // Every way of finishing stops the rest and starts the cooldown.
     finish: async () => {

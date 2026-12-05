@@ -21,6 +21,26 @@ export class ServerError extends Error {
   }
 }
 
+/** Rejects when `signal` is already aborted, or when it aborts later. */
+const aborted = (signal: AbortSignal): Promise<never> =>
+  new Promise((_, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+const timeoutSignal = (ms: number): AbortSignal => {
+  try {
+    return AbortSignal.timeout(ms);
+  } catch {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  }
+};
+
 /** Every POST is same-origin JSON: the server refuses anything else (server/app.ts). */
 const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> => {
   const response = await fetch(path, {
@@ -30,7 +50,7 @@ const post = async <T>(path: string, body: unknown, headers: Record<string, stri
     credentials: "same-origin",
     ...(signal ? { signal } : {}),
   });
-  const json = await response.json();
+  const json = await (signal ? Promise.race([response.json(), aborted(signal)]) : response.json());
   if (!response.ok) throw new ServerError(response.status, typeof json?.error === "string" ? json.error : `The server answered ${response.status}`);
   return json as T;
 };
@@ -62,8 +82,11 @@ export const loginWithPasskey = async (signal: AbortSignal): Promise<SignedIn> =
   return signedInReply(await post<unknown>("/api/auth/login/verify", response, {}, signal));
 };
 
-export const logout = async (): Promise<void> => {
-  const reply = await post<unknown>("/api/auth/logout", {});
+// A cold function can take a few seconds. The deadline covers the headers and the body.
+export const LOGOUT_MS = 8_000;
+
+export const logout = async (limit?: AbortSignal): Promise<void> => {
+  const reply = await post<unknown>("/api/auth/logout", {}, {}, limit ?? timeoutSignal(LOGOUT_MS));
   if (!isObject(reply) || reply.ok !== true) throw unreadable();
 };
 

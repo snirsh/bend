@@ -36,6 +36,7 @@ export const useAuth = () => {
 
   // One logout at a time, whichever menu sent it: a late second logout would clear a sign-in made after the first.
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const outgoing = useRef(false);
 
   /** Resolves false when the server did not confirm, and the session stays signed in. */
@@ -43,14 +44,17 @@ export const useAuth = () => {
     if (outgoing.current) return false;
     outgoing.current = true;
     setSigningOut(true);
+    setSignOutError(null);
     try {
       await logout();
     } catch {
+      setSignOutError("Could not sign out. Check the connection and try again.");
       return false;
     } finally {
       outgoing.current = false;
       setSigningOut(false);
     }
+    setSignOutError(null);
     setDeferred(false);
     setAuth({ kind: "signed-out", registered: true });
     return true;
@@ -64,6 +68,7 @@ export const useAuth = () => {
     setAuth,
     signOut,
     signingOut,
+    signOutError,
     signingIn: auth.kind === "signed-out" && !deferred,
     defer,
     offerSignIn: auth.kind === "signed-out" && deferred ? offerSignIn : null,

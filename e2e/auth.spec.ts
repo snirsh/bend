@@ -103,7 +103,27 @@ test("a sign-out the server does not confirm keeps you signed in and says so", a
   await page.getByRole("button", { name: "Menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("alert")).toHaveText("Could not sign out. Check the connection and try again.");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+});
+
+test("a sign-out that fails after a screen change still shows the error in the new menu", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/auth/logout", async (route) => {
+    await answered;
+    await route.abort();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Close" }).click();
+  await openWorkout(page);
+  answer();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveText("Could not sign out. Check the connection and try again.");
 });
 
 test("signed out with a passkey: Sign in, and Continue on this device lasts for this page load", async ({ page }) => {

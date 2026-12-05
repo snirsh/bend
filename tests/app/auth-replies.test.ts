@@ -52,4 +52,33 @@ describe("auth replies the client cannot read are failures", () => {
       await expect(logout()).rejects.toBeInstanceOf(ServerError);
     });
   }
+
+  test("sign out that never answers fails when its deadline is up", async () => {
+    globalThis.fetch = (async (_input, init) => {
+      const signal = init?.signal;
+      return new Promise((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")));
+      });
+    }) as typeof fetch;
+    await expect(logout(AbortSignal.timeout(20))).rejects.toBeTruthy();
+  });
+
+  test("sign out whose body never arrives fails when its deadline is up", async () => {
+    globalThis.fetch = (async (_input, init) => {
+      const signal = init?.signal;
+      const stream = new ReadableStream({
+        start(controller) {
+          signal?.addEventListener("abort", () => {
+            try {
+              controller.error(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            } catch {
+              // Already errored or closed.
+            }
+          });
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    await expect(logout(AbortSignal.timeout(20))).rejects.toBeTruthy();
+  });
 });

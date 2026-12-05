@@ -34,6 +34,8 @@ export const Menu = ({ session }: Props) => {
     if (file.current) file.current.value = "";
   };
 
+  const notice = message ?? (signOut?.error ? { ok: false as const, text: signOut.error } : null);
+
   return (
     <>
       <button
@@ -82,12 +84,7 @@ export const Menu = ({ session }: Props) => {
             </button>
           )}
           {signOut && (
-            <button
-              className="tbtn"
-              type="button"
-              disabled={signOut.pending}
-              onClick={() => void signOut.run().then((ok) => ok || setMessage({ ok: false, text: "Could not sign out. Check the connection and try again." }))}
-            >
+            <button className="tbtn" type="button" disabled={signOut.pending} onClick={() => void signOut.run()}>
               {signOut.pending ? "Signing out…" : "Sign out"}
             </button>
           )}
@@ -105,9 +102,9 @@ export const Menu = ({ session }: Props) => {
             </button>
           )}
         </div>
-        {message && (
-          <p className="notice" data-tone={message.ok ? "ok" : "error"} role={message.ok ? "status" : "alert"} style={{ marginTop: 12 }}>
-            {message.text}
+        {notice && (
+          <p className="notice" data-tone={notice.ok ? "ok" : "error"} role={notice.ok ? "status" : "alert"} style={{ marginTop: 12 }}>
+            {notice.text}
           </p>
         )}
       </dialog>
