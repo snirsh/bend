@@ -22,7 +22,7 @@ alter table profile_facts add column status text not null default 'confirmed'
 -- SECURITY DEFINER audit trigger fills it, and the trainer cannot insert there. It lasts 336 hours, as a
 -- '14 days' interval would follow the session's time zone across a DST change.
 -- An active row must copy its proposal, so activating cannot slip in a plan Snir never saw. Only a pending proposal
--- activates: one no active row is based on and no newer than the current plan, so a retry cannot restore an older plan. Snir's latest answer
+-- activates: one no active row is based on and newer than the current plan, so a retry cannot restore an older plan. Snir's latest answer
 -- on a proposal decides it: 'accept' lets it through at any time, 'reject' blocks it for good, even after the
 -- window, and a later answer supersedes an earlier one. Activation must run at READ COMMITTED: there each query
 -- below sees the latest committed answer, while a REPEATABLE READ snapshot could predate a 'reject'.
@@ -45,13 +45,16 @@ begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'activation must run at READ COMMITTED, so it sees Snir''s latest answer';
   end if;
+  -- One trainer activation at a time, until its transaction ends: a second waits here, and at READ COMMITTED its
+  -- queries below then see the active row the first committed.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('bend_trainer_plan_gate'));
   select * into proposal from public.plan_revisions where id = new.based_on;
   if not found or proposal.status <> 'proposed' then
     raise exception 'an active revision by the trainer must be based on a proposed revision';
   end if;
   if exists (
     select 1 from public.plan_revisions
-    where status = 'active' and (based_on = proposal.id or created_at > proposal.created_at)
+    where status = 'active' and (based_on = proposal.id or created_at >= proposal.created_at)
   ) then
     raise exception 'superseded: proposal % was activated already or is older than the current plan; propose again instead', proposal.id;
   end if;

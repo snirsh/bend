@@ -16,7 +16,13 @@ type Copied = (typeof COPIED)[number];
 
 let counter = 0;
 
+/**
+ * A proposal must be newer than the current plan, and PGlite's clock ticks in milliseconds where Postgres's ticks in
+ * microseconds, so a proposal made in the millisecond of an earlier activation would tie with it. Waiting a tick keeps
+ * each case's proposal newer, as it would be in production.
+ */
 const propose = async (db: Db, fields: Row = {}): Promise<string> => {
+  await Bun.sleep(2);
   const row: Row = {
     author: "trainer",
     status: "proposed",
@@ -176,6 +182,35 @@ describe.each(ORDERS)("provisioned %s", (_, grantsAfter) => {
       await answer(app, await ask(trainer, old), "accept");
       await owner.query("insert into plan_revisions (author, status, reason, plan) values ('snir', 'active', 'Synthetic newer plan', '{}')");
       expect(await refusal(activate(trainer, old))).toEqual({ code: "P0001", message: expect.stringMatching(/^superseded: /) });
+    });
+
+    test("an accepted proposal dated the same instant as the current plan is refused", async () => {
+      const fresh = await migratedPglite(grantsAfter);
+      const [own, its, theApp] = [pgliteDb(fresh), pgliteDb(fresh, "bend_trainer"), pgliteDb(fresh, "bend_app")];
+      const tied = await propose(own, { created_at: "2026-02-01T00:00:00Z" });
+      await answer(theApp, await ask(its, tied), "accept");
+      await own.query("insert into plan_revisions (author, status, reason, plan, created_at) values ('snir', 'active', 'Synthetic tie', '{}', '2026-02-01T00:00:00Z')");
+      const refused = await refusal(activate(its, tied));
+      await fresh.close();
+      expect(refused).toEqual({ code: "P0001", message: expect.stringMatching(/^superseded: /) });
+    });
+
+    // PGlite has one connection, so two activations cannot overlap here. What serialises them is the lock each takes
+    // before its supersession check and keeps until its transaction ends; this checks it is still held at that point.
+    test("an activation holds the trainer's activation lock until its transaction ends", async () => {
+      const proposal = await answered(trainer, app, "accept");
+      const held = await pg.transaction(async (tx) => {
+        await tx.exec("set local session authorization bend_trainer");
+        await tx.query(
+          `insert into plan_revisions (author, status, reason, based_on, ${COPIED.join(", ")})
+           select 'trainer', 'active', 'Synthetic activation', p.id, ${COPIED.map((c) => `p.${c}`).join(", ")}
+           from plan_revisions p where p.id = $1`,
+          [proposal],
+        );
+        return (await tx.query<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted")).rows[0]!.n;
+      });
+      const after = (await pg.query<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()")).rows[0]!.n;
+      expect({ held, after }).toEqual({ held: 1, after: 0 });
     });
 
     test("a proposal the trainer backdated by 30 days is still refused", async () => {
