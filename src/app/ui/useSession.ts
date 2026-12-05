@@ -8,10 +8,10 @@ import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
 import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress } from "../workout.ts";
 
-/** The real split is still empty, so the dev fixture runs until it exists. */
+/** The real split is still empty, so the dev fixture runs in development until it exists. */
 const realSplitMissing = Object.values(realPlan.days).every((d) => d.blocks.length === 0);
-export const usingFixture = realSplitMissing;
-export const activePlan: Plan = realSplitMissing ? devFixturePlan : realPlan;
+export const usingFixture = import.meta.env.DEV && realSplitMissing;
+export const activePlan: Plan = usingFixture ? devFixturePlan : realPlan;
 
 export type Phase =
   | { readonly kind: "loading" }

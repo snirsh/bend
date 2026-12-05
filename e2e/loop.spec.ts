@@ -205,9 +205,9 @@ test("an invalid move file leaves the poster as the still", async ({ page }) => 
   const warnings: string[] = [];
   page.on("pageerror", (error) => errors.push(error));
   page.on("console", (message) => message.type() === "warning" && warnings.push(message.text()));
-  await page.route("**/assets/smith-squat-*.js", (route) =>
-    route.fulfill({ contentType: "text/javascript", body: 'export default { id: "smith-squat", keyframes: [] };' }),
-  );
+  const invalid = 'export default { id: "smith-squat", keyframes: [] };';
+  await page.route("**/assets/smith-squat-*.js", (route) => route.fulfill({ contentType: "text/javascript", body: invalid }));
+  await page.route("**/src/moves/smith-squat.json*", (route) => route.fulfill({ contentType: "text/javascript", body: invalid }));
   await page.goto("/");
   await openWorkout(page);
   await expect.poll(() => warnings.length).toBe(1);

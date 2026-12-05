@@ -14,7 +14,10 @@ import { activePlan, useSession } from "./useSession.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { Week } from "./Week.tsx";
 
-const cueFor = (id: ExerciseId, name: string): Cue => devFixtureCues[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+const cueFor = (id: ExerciseId, name: string): Cue => {
+  const cues = import.meta.env.DEV ? devFixtureCues : undefined;
+  return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+};
 
 const nameOf = (id: ExerciseId) => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
 

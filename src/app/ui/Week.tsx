@@ -96,11 +96,11 @@ export const Week = ({ history, session }: { history: readonly LoggedSession[]; 
             ))}
           </ol>
         </section>
-        {next.ok ? (
+        {next.ok && activePlan.days[next.letter].blocks.length > 0 ? (
           <button className={day === "training" ? "log-btn" : "tbtn block"} type="button" onClick={session.startNext}>
             {day === "training" ? "Start workout" : "Start workout anyway"} · {next.letter}
           </button>
-        ) : (
+        ) : next.ok ? null : (
           <p className="notice" data-tone="error" role="alert">
             {next.message}
           </p>

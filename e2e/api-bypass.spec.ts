@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { importBackup, logPrefilled, mockupHistory, openWorkout } from "./helpers.ts";
+import { importBackup, mockupHistory } from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -37,15 +37,12 @@ test("the app runs under the production headers with no CSP violations", async (
   });
   await controlled(page);
   await importBackup(page, mockupHistory());
-  await openWorkout(page);
-  // The first logged set brings in the lazy movement loop, its canvas and its posters.
-  await logPrefilled(page);
-  await expect(page.locator(".loop canvas")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Menu" }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export backup" }).click();
   expect((await download).suggestedFilename()).toMatch(/^bend-backup-\d{4}-\d{2}-\d{2}\.json$/);
   await page.reload();
-  await expect(page.getByRole("heading", { name: /set \d of \d/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
   expect(violations).toEqual([]);
 });

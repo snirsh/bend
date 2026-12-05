@@ -57,7 +57,7 @@ bun run build      # dist/, with dist/sw.js listing every built file
 bun run preview    # serves dist/ on http://localhost:47310
 bun run size       # fails when dist/ breaks docs/perf-budget.md
 PORT=47320 bun run e2e  # PORT moves preview and Playwright; DEV_PORT moves dev
-bun run e2e        # Playwright against the preview build
+bun run e2e        # Playwright: workout flows against vite dev; production-header and no-fixture checks against the preview build
 ```
 
 `bun test` runs only `tests/` (see `bunfig.toml`). The Playwright specs in `e2e/` need a fresh `bun run build`. `PROOF=1 bun run e2e e2e/proof.spec.ts` also writes screenshots, a video and the INP measurement outside the repo, and `e2e/proof-week.spec.ts` does the same for This Week and sign-in.
@@ -78,7 +78,7 @@ bun run e2e        # Playwright against the preview build
 
 **Export and import** live in the ⋯ menu. Export downloads every stored session as JSON (`app: "bend"`, `schemaVersion: 1`). Import checks the whole file with the engine's rules and rejects it with the reason if anything is wrong. A valid file is merged: sessions you already have are skipped, and nothing stored is removed or replaced.
 
-**Dev fixture.** The real A/B/C split in `src/plan/plan.ts` is still empty, so every day runs `src/app/dev-fixture.ts`: Smith squat + chest supported row, then bench press, with fixture cue texts. The app shows a "dev fixture" chip while it is in use. It is not the real split.
+**Dev fixture.** The real A/B/C split in `src/plan/plan.ts` is still empty. In development, every day runs `src/app/dev-fixture.ts`: Smith squat + chest supported row, then bench press, with fixture cue texts, and the app shows a "dev fixture" chip. Production builds drop the fixture (`import.meta.env.DEV`); the root route is This Week, and Start workout stays hidden until the real split exists. `bun run size` fails if a production bundle still contains fixture copy.
 
 ## Server (not provisioned yet)
 
