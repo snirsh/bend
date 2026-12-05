@@ -1,5 +1,5 @@
-import { useEffect, useId, useReducer } from "react";
-import type { CalendarDate, LoggedSession } from "../../engine/types.ts";
+import { useEffect, useId, useReducer, useRef } from "react";
+import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { todaysStart } from "../preview.ts";
 import { today } from "../today.ts";
@@ -88,11 +88,34 @@ export const useRefreshOnShow = () => {
   }, []);
 };
 
-type Props = { history: readonly LoggedSession[]; session: SessionApi; notes: readonly TrainerNote[]; onProgress: () => void };
+/**
+ * On mount, focuses the control this screen was left from and scrolls it into view, so the way back lands where the user
+ * was. Nothing happens when `find` returns none.
+ */
+export const useReturnFocus = (find: () => HTMLElement | null | undefined) => {
+  useEffect(() => {
+    const el = find();
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest" });
+  }, []);
+};
 
-export const Week = ({ history, session, notes, onProgress }: Props) => {
+type Props = {
+  history: readonly LoggedSession[];
+  session: SessionApi;
+  notes: readonly TrainerNote[];
+  /** The slot to focus, by index, when coming back from its preview. */
+  focus: number | undefined;
+  onPreview: (letter: SessionLetter, slot: number) => void;
+  onProgress: () => void;
+};
+
+export const Week = ({ history, session, notes, focus, onPreview, onProgress }: Props) => {
   useRefreshOnShow();
   const id = useId();
+  const list = useRef<HTMLOListElement>(null);
+  useReturnFocus(() => (focus === undefined ? null : list.current?.querySelectorAll("button")[focus]));
   const now = today();
   const slots = weekSlots(history, DEFAULT_WEEK, now);
   const done = slots.filter((s) => s.status === "done").length;
@@ -126,22 +149,26 @@ export const Week = ({ history, session, notes, onProgress }: Props) => {
               </svg>
             </button>
           </div>
-          <ol className="slots">
+          <ol className="slots" ref={list}>
             {slots.map((slot, i) => (
               <li className="slot" data-state={slot.status} key={i}>
-                <span className="slot-letter">
-                  <span className="sr">Session </span>
-                  {slot.letter}
-                  <span className="sr">, </span>
-                </span>
-                <span className="slot-status">
-                  {slot.status === "done" && (
-                    <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
-                      <path d="m2 5.3 2 2 4-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <button className="slot-btn" type="button" aria-label={`Session ${slot.letter}, ${statusOf(slot)}, preview`} onClick={() => onPreview(slot.letter, i)}>
+                  <span className="slot-top">
+                    <span className="slot-letter">{slot.letter}</span>
+                    <svg className="slot-chev" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                      <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
-                  )}
-                  <span>{statusOf(slot)}</span>
-                </span>
+                  </span>
+                  {/* The letter and the status are two words to anything that reads the text, such as voice control matching the label. */}{" "}
+                  <span className="slot-status">
+                    {slot.status === "done" && (
+                      <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                        <path d="m2 5.3 2 2 4-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
+                    <span>{statusOf(slot)}</span>
+                  </span>
+                </button>
               </li>
             ))}
           </ol>

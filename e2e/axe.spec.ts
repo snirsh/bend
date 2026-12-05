@@ -9,9 +9,12 @@ import {
   logPrefilled,
   mockServer,
   mockupHistory,
+  openPreview,
   openProgress,
   openWeek,
   openWorkout,
+  PREVIEW_DAY,
+  PREVIEW_SESSIONS,
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
@@ -104,6 +107,30 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator(".notes li")).toHaveCount(2);
     await openWorkout(page);
     await expect(page.locator(".notes li")).toHaveCount(2);
+  },
+  "preview-next": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    await expect(page.getByRole("button", { name: "Start this workout" })).toBeVisible();
+  },
+  "preview-cues-open-with-notes": async (page) => {
+    await mockServer(page, "signed-in", trainerFeed(trainerNote("b", "2026-01-06", "Pause the row at the ribs.", { letter: "B" })));
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    await page.getByRole("button", { name: "Cues" }).first().click();
+    await expect(page.getByRole("heading", { level: 3, name: "Common mistake" })).toBeVisible();
+    await expect(page.locator(".notes li")).toHaveCount(1);
+  },
+  "preview-not-next": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session C, Open");
+    await expect(page.getByText("Only the next session in the rotation can start.")).toBeVisible();
+  },
+  "preview-null-weight-anyway": async (page) => {
+    await openWeek(page, "2026-01-09");
+    await openPreview(page, "Session A, Missed");
+    await expect(page.getByText("Pick a starting weight").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start this workout anyway" })).toBeVisible();
   },
   "progress-empty": async (page) => {
     await openWeek(page, PROGRESS_DAY);

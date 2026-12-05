@@ -57,8 +57,12 @@ export const importBackup = async (page: Page, backup: unknown) => {
 };
 
 export type Letter = "A" | "B" | "C";
+type SetJson = { weight: number; reps: number; rir: number };
+/** A session as a backup file holds it. */
+export type SessionJson = { date: string; letter: Letter; tags: "rough-night"[]; exercises: { exerciseId: string; sets: SetJson[] }[] };
+
 /** A synthetic one-set session: enough for the week rule and valid for import. */
-export const sessionOn = (date: string, letter: Letter) => ({
+export const sessionOn = (date: string, letter: Letter): SessionJson => ({
   date,
   letter,
   tags: [],
@@ -66,7 +70,7 @@ export const sessionOn = (date: string, letter: Letter) => ({
 });
 
 /** Opens the app at `clock` with `sessions` imported. It lands on This Week. `clock` defaults to local noon on `date`. */
-export const openWeek = async (page: Page, date: string, sessions: readonly ReturnType<typeof sessionOn>[] = [], clock = new Date(`${date}T12:00:00`)) => {
+export const openWeek = async (page: Page, date: string, sessions: readonly SessionJson[] = [], clock = new Date(`${date}T12:00:00`)) => {
   await page.clock.setFixedTime(clock);
   await page.goto("/");
   if (sessions.length > 0) await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: clock.toISOString(), sessions });
@@ -198,6 +202,89 @@ export const CHECKINS = [
   { date: "2026-01-04", sleepHours: 7, bodyweightKg: 72.9 },
   { date: "2026-01-03", sleepHours: 6.5, bodyweightKg: 73.1 },
 ];
+
+/** Wednesday 2026-01-07, with session A logged on Monday: B is next, and the slots read A done, B next, C open. */
+export const PREVIEW_DAY = "2026-01-07";
+
+/** Session A on Monday 2026-01-05 with the mockup's numbers: each lift holds its weight, so B prescribes squat 80, row 60 and bench 60. */
+export const PREVIEW_SESSIONS: readonly SessionJson[] = [
+  {
+    date: "2026-01-05",
+    letter: "A",
+    tags: [],
+    exercises: [
+      { exerciseId: "smith-squat", sets: same(3, 80, 8, 2) },
+      {
+        exerciseId: "chest-supported-row",
+        sets: [
+          { weight: 60, reps: 10, rir: 2 },
+          { weight: 60, reps: 10, rir: 2 },
+          { weight: 60, reps: 9, rir: 1 },
+        ],
+      },
+      { exerciseId: "bench-press", sets: same(3, 60, 8, 2) },
+    ],
+  },
+];
+
+/**
+ * Three sessions for the history list, to PREVIEW_DAY. The two on Monday keep their order, so B, listed later, is the
+ * newest. Every set differs, so a detail shows each one.
+ */
+export const HISTORY_SESSIONS: readonly SessionJson[] = [
+  {
+    date: "2025-12-30",
+    letter: "C",
+    tags: [],
+    exercises: [
+      {
+        exerciseId: "bench-press",
+        sets: [
+          { weight: 57.5, reps: 9, rir: 2 },
+          { weight: 55, reps: 10, rir: 3 },
+        ],
+      },
+    ],
+  },
+  {
+    date: "2026-01-05",
+    letter: "A",
+    tags: [],
+    exercises: [
+      {
+        exerciseId: "smith-squat",
+        sets: [
+          { weight: 80, reps: 8, rir: 2 },
+          { weight: 82.5, reps: 6, rir: 1 },
+          { weight: 77.5, reps: 9, rir: 3 },
+        ],
+      },
+      {
+        exerciseId: "chest-supported-row",
+        sets: [
+          { weight: 60, reps: 10, rir: 2 },
+          { weight: 62.5, reps: 8, rir: 0 },
+          { weight: 60, reps: 9, rir: 1 },
+        ],
+      },
+      {
+        exerciseId: "bench-press",
+        sets: [
+          { weight: 60, reps: 8, rir: 2 },
+          { weight: 60, reps: 7, rir: 5 },
+        ],
+      },
+    ],
+  },
+  { date: "2026-01-05", letter: "B", tags: ["rough-night"], exercises: [{ exerciseId: "smith-squat", sets: [{ weight: 70, reps: 5, rir: 4 }] }] },
+];
+
+/** From This Week, opens the preview of the slot whose accessible name starts with `slot`, such as "Session B, Next". */
+export const openPreview = async (page: Page, slot: string) => {
+  const letter = slot.slice("Session ".length, "Session ".length + 1);
+  await page.getByRole("button", { name: new RegExp(`^${slot}`) }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `Session ${letter}` })).toBeVisible();
+};
 
 /** From This Week, opens Progress. */
 export const openProgress = async (page: Page) => {

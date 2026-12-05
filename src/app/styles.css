@@ -714,15 +714,42 @@ button:disabled {
 }
 .slot {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 72px;
-  padding: 8px 10px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--muted);
+}
+/* The whole card opens the slot's preview. */
+.slot-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  /* 72 px with the card's border, as the slot was before it held a button. */
+  min-height: 70px;
+  padding: 8px 10px 10px;
+  border-radius: calc(var(--radius) - 1px);
+  text-align: left;
+  touch-action: manipulation;
+}
+.slot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.slot-chev {
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
+  flex: none;
+  opacity: 0.7;
+}
+@media (hover: hover) {
+  .slot:not([data-state="next"]):hover {
+    border-color: var(--muted);
+  }
 }
 .slot-letter {
   font-size: 28px;
@@ -798,6 +825,61 @@ button:disabled {
   .text-btn:hover {
     background: var(--chip);
   }
+}
+
+/* Workout preview: one row per exercise, the plan on top, the target weight and the cues under it */
+.planned-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.planned {
+  padding: 10px 12px 8px;
+}
+.planned + .planned {
+  border-top: 1px solid var(--line);
+}
+.planned-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.planned-head h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.planned-head .last {
+  flex: none;
+  font-size: 12px;
+}
+.target {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.target[data-empty] {
+  font-family: var(--font);
+  font-weight: 450;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+}
+.planned .cues .cue-text {
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  border-bottom: 0;
 }
 
 /* Progress */

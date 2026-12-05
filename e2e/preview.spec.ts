@@ -1,0 +1,194 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  expectVisibleFocus,
+  finishEarly,
+  mockServer,
+  openPreview,
+  openWeek,
+  PREVIEW_DAY,
+  PREVIEW_SESSIONS,
+  savedHistory,
+  sessionOn,
+  trainerFeed,
+  trainerNote,
+} from "./helpers.ts";
+
+// PREVIEW_DAY is Wednesday 2026-01-07 with A done on Monday: the slots read A done, B next, C open.
+const SLOTS = ["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"] as const;
+const slot = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}, preview$`) });
+const back = (page: Page) => page.getByRole("button", { name: "This week", exact: true });
+const startHere = (page: Page) => page.getByRole("button", { name: /^Start this workout/ });
+const exercises = (page: Page) => page.locator(".planned");
+
+test("each slot opens its session's preview with focus on its heading, and the way back focuses that slot", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  for (const name of SLOTS) {
+    const letter = name.slice("Session ".length, "Session ".length + 1);
+    await slot(page, name).click();
+    await expect(page.getByRole("heading", { level: 1, name: `Session ${letter}` })).toBeFocused();
+    await expect(page.getByText(`session ${letter} preview`, { exact: true })).toBeVisible();
+    await back(page).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeVisible();
+    await expect(slot(page, name)).toBeFocused();
+  }
+});
+
+test("the preview lists the moves the workout will prescribe today: sets × rep range, the target weight and the cues", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  await expect(page.getByText("9 sets · 3 moves", { exact: true })).toBeVisible();
+  await expect(exercises(page).getByRole("heading", { level: 2 })).toHaveText(["Smith squat", "Chest supported row", "Bench press"]);
+  await expect(exercises(page).locator(".last [aria-hidden]")).toHaveText(["3 × 5–10", "3 × 8–10", "3 × 8–10"]);
+  await expect(exercises(page).locator(".last .sr")).toHaveText(["3 sets of 5 to 10 reps", "3 sets of 8 to 10 reps", "3 sets of 8 to 10 reps"]);
+  // Monday's sets were all in range, so each lift holds its weight.
+  await expect(exercises(page).locator(".target")).toHaveText(["80 kg", "60 kg", "60 kg"]);
+  const squat = exercises(page).first();
+  await squat.getByRole("button", { name: "Cues" }).click();
+  await expect(squat.getByRole("heading", { level: 3, name: "Common mistake" })).toBeVisible();
+});
+
+test("a lift never logged asks for a starting weight instead of a number", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY);
+  await openPreview(page, "Session A, Next");
+  await expect(exercises(page).locator(".target")).toHaveText(["Pick a starting weight", "Pick a starting weight", "Pick a starting weight"]);
+});
+
+test("a gap of 7 days previews the deload: one set fewer and 10% lighter, as the workout will prescribe it", async ({ page }) => {
+  await openWeek(page, "2026-01-14", [sessionOn("2026-01-05", "A")]);
+  await openPreview(page, "Session B, Next");
+  await expect(page.getByText("session B preview · deload", { exact: true })).toBeVisible();
+  await expect(exercises(page).locator(".last [aria-hidden]")).toHaveText(["2 × 5–10", "2 × 8–10", "2 × 8–10"]);
+  await expect(exercises(page).locator(".target").first()).toHaveText("70 kg");
+  await startHere(page).click();
+  await expect(page.getByText(/^session B · deload · /)).toBeVisible();
+  await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("70");
+});
+
+test("only the next session starts, and it opens that letter's workout; Finish and Back to this week land on This Week", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  for (const name of ["Session A, Done · Mon 5", "Session C, Open"]) {
+    await slot(page, name).click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(startHere(page)).toHaveCount(0);
+    await expect(page.getByText("Only the next session in the rotation can start.")).toBeVisible();
+    await back(page).click();
+  }
+  await openPreview(page, "Session B, Next");
+  await expect(page.getByText("Only the next session in the rotation can start.")).toHaveCount(0);
+  await expect(startHere(page)).toHaveText("Start this workout");
+  await expect(startHere(page)).toHaveClass(/\blog-btn\b/);
+  await startHere(page).click();
+  await expect(page.getByText(/^session B · /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
+  await finishEarly(page);
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  expect((await savedHistory(page)).map((s) => s.letter)).toEqual(["A", "B"]);
+});
+
+test("on a rest day, and once a session is logged today, the next session starts anyway", async ({ page }) => {
+  await openWeek(page, "2026-01-09", PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Missed");
+  await expect(startHere(page)).toHaveText("Start this workout anyway");
+  await expect(startHere(page)).toHaveClass(/\btbtn\b/);
+  await back(page).click();
+
+  await openWeek(page, "2026-01-05", PREVIEW_SESSIONS);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await openPreview(page, "Session B, Next");
+  await expect(startHere(page)).toHaveText("Start this workout anyway");
+});
+
+test("the trainer's notes for the previewed letter show on its preview, and no card shows without notes", async ({ page }) => {
+  await mockServer(page, "signed-in", trainerFeed(trainerNote("b", "2026-01-06", "Pause the row at the ribs.", { letter: "B" })));
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await expect(page.getByText("Pause the row at the ribs.")).toBeVisible();
+  await openPreview(page, "Session B, Next");
+  await expect(page.getByRole("region", { name: "Trainer notes" }).getByText("Pause the row at the ribs.")).toBeVisible();
+  await back(page).click();
+  await openPreview(page, "Session C, Open");
+  await expect(page.getByRole("heading", { name: "Trainer notes" })).toHaveCount(0);
+});
+
+test("a preview left open over midnight shows the new day when it comes back into view", async ({ page }) => {
+  await openWeek(page, "2026-01-08", PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  await expect(startHere(page)).toHaveText("Start this workout");
+  await page.clock.setFixedTime(new Date("2026-01-09T12:00:00"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(startHere(page)).toHaveText("Start this workout anyway");
+});
+
+test("offline, the preview opens from the history on this device", async ({ page, context }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await context.setOffline(true);
+  await openPreview(page, "Session B, Next");
+  await expect(exercises(page).locator(".target")).toHaveText(["80 kg", "60 kg", "60 kg"]);
+  await back(page).click();
+  await expect(slot(page, "Session B, Next")).toBeFocused();
+  await context.setOffline(false);
+});
+
+test("signed out, after Continue on this device, the preview opens and starts", async ({ page }) => {
+  await mockServer(page, "signed-out");
+  await page.clock.setFixedTime(new Date(`${PREVIEW_DAY}T12:00:00`));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await openPreview(page, "Session A, Next");
+  await startHere(page).click();
+  await expect(page.getByText(/^session A · /)).toBeVisible();
+});
+
+test("by keyboard: Tab to a slot, Enter opens its preview, back to the slot, each stop with a visible focus ring", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  const target = slot(page, "Session C, Open");
+  await page.locator("body").focus();
+  for (let i = 0; i < 8 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("Tab");
+    await expectVisibleFocus(page);
+  }
+  await expect(target).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeFocused();
+  for (let i = 0; i < 4 && !(await back(page).evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("Shift+Tab");
+    await expectVisibleFocus(page);
+  }
+  await expect(back(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(target).toBeFocused();
+  await expectVisibleFocus(page);
+});
+
+test("each slot is at least a 44 px target", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  for (const name of SLOTS) {
+    const box = (await slot(page, name).boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("at 320 px the preview, its cues open, fits the width", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await openPreview(page, "Session B, Next");
+  for (const cues of await page.getByRole("button", { name: "Cues" }).all()) await cues.click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("a preview opens at the top of the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  // A long week note shows on This Week and on every preview, so both pages scroll.
+  const note = trainerNote("w", "2026-01-06", "A long week note.\n".repeat(20), { kind: "week", letter: null, weekStart: "2026-01-04" });
+  await mockServer(page, "signed-in", trainerFeed(note));
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await expect(page.getByText(/^A long week note\./)).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 100));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(100);
+  await slot(page, "Session C, Open").click();
+  await expect(page.getByText(/^A long week note\./)).toBeAttached();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(600);
+  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
