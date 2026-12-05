@@ -10,6 +10,7 @@ const IN_PROGRESS = "inProgress";
 export type Store = {
   /** Every stored session, in the order it was added. */
   loadHistory(): Promise<LoggedSession[]>;
+  /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
@@ -64,9 +65,16 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
   return {
     loadHistory,
     addSessions: (sessions) =>
-      transact(db, [SESSIONS], "readwrite", (tx) => {
+      transact(db, [SESSIONS], "readwrite", async (tx) => {
         const store = tx.objectStore(SESSIONS);
-        for (const s of sessions) store.add(s);
+        const stored = await done(store.getAll() as IDBRequest<LoggedSession[]>);
+        const seen = new Set(stored.map(sessionKey));
+        for (const s of sessions) {
+          const key = sessionKey(s);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          await done(store.add(s));
+        }
       }),
     loadInProgress: () =>
       transact(db, [STATE], "readonly", async (tx) => {
