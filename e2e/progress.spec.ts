@@ -218,7 +218,7 @@ test("offline, lifts and weeks show from this device and the review could not lo
   await openProgress(page);
   await expect(section(page, "Lifts").getByRole("radio")).toHaveCount(3);
   await expect(section(page, "Sessions per week").getByRole("listitem")).toHaveCount(8);
-  await expect(section(page, "Trainer review").getByRole("status", { name: REVIEW_FAILED })).toBeVisible();
+  await expect(section(page, "Trainer review").getByRole("status")).toHaveText(REVIEW_FAILED);
   await context.setOffline(false);
   await expect(section(page, "Trainer review").getByRole("listitem")).toHaveCount(3);
 });
@@ -262,11 +262,11 @@ test("while the first read is out the review says it is loading, never that ther
   await openProgress(page);
   await asked;
   const review = section(page, "Trainer review");
-  await expect(review.getByRole("status", { name: REVIEW_LOADING })).toBeVisible();
+  await expect(review.getByRole("status")).toHaveText(REVIEW_LOADING);
   await expect(review.getByText(REVIEW_SIGNED_IN)).toHaveCount(0);
   const top = await review.locator(".done-card").boundingBox();
   answer(200, { revisions: [], weekNotes: [], checkins: [] });
-  await expect(review.getByRole("status", { name: REVIEW_SIGNED_IN })).toBeVisible();
+  await expect(review.getByRole("status")).toHaveText(REVIEW_SIGNED_IN);
   await expect(review.getByText(REVIEW_LOADING)).toHaveCount(0);
   expect((await review.locator(".done-card").boundingBox())!.y).toBe(top!.y);
 });
@@ -340,7 +340,7 @@ test("a server error says the review could not load, not that there is none, and
   await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
   await openProgress(page);
   expect((await answered).status()).toBe(500);
-  await expect(section(page, "Trainer review").getByRole("status", { name: REVIEW_FAILED })).toBeVisible();
+  await expect(section(page, "Trainer review").getByRole("status")).toHaveText(REVIEW_FAILED);
   await expect(section(page, "Trainer review").getByText(REVIEW_SIGNED_IN)).toHaveCount(0);
   await expect(section(page, "Lifts").getByRole("radio")).toHaveCount(3);
 });

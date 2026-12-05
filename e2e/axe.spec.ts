@@ -114,14 +114,14 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.route("**/api/progress", () => {});
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
-    await expect(page.getByRole("status", { name: "Loading your trainer’s review…" })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Loading your trainer’s review…");
   },
   "progress-failed": async (page) => {
     await mockServer(page, "signed-in", undefined, progressBody());
     await page.route("**/api/progress", (route) => route.fulfill({ status: 500, json: { error: "internal error" } }));
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
-    await expect(page.getByRole("status", { name: /^The review could not load\./ })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(/^The review could not load\./);
   },
   "progress-full": async (page) => {
     await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
