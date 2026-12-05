@@ -13,7 +13,7 @@ test.describe.configure({ mode: "serial" });
 // Wednesday 2026-01-07 after the mockup's A on Monday: session B is next, every set prefilled from last time.
 const WEDNESDAY = "2026-01-07";
 const FEED = trainerFeed(
-  trainerNote("b", "2026-01-06", "Squat: three seconds down, then drive.\nStop a set early if the bar path drifts."),
+  trainerNote("b", "2026-01-06", "Squat: three seconds down, then drive.\nStop a set early if the bar path drifts.", { letter: "B" }),
   trainerNote("week", "2026-01-04", "Two sessions this week is plenty. Sleep first.", { kind: "week", letter: null, weekStart: "2026-01-04" }),
 );
 
