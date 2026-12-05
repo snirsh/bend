@@ -228,6 +228,22 @@ describe("syncRunner", () => {
     expect(sync.sent).toEqual([[a]]);
   });
 
+  test("a trigger queued during a run that then fails in storage still runs", async () => {
+    const store = await storeWith([a]);
+    let failures = 1;
+    const flaky = { ...store, markSynced: (keys: readonly string[]) => (failures-- > 0 ? Promise.reject(new Error("disk")) : store.markSynced(keys)) };
+    const sync = runner(() => ({ store: flaky, auth: signedIn(), online: true }));
+    const run = sync.run();
+    while (sync.sent.length === 0) await Bun.sleep(1);
+    await store.finishSession(b);
+    void sync.run();
+    await sync.answer(200);
+    await sync.answer(200);
+    await run;
+    expect(sync.sent).toEqual([[a], [a, b]]);
+    expect(await store.loadSyncedKeys()).toEqual(keys([a, b]));
+  });
+
   test("a storage failure settles the run and the next trigger tries again", async () => {
     const store = await storeWith([a]);
     let broken = true;

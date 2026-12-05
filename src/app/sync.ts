@@ -81,20 +81,23 @@ export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
     try {
       do {
         again = false;
-        const { store, auth, online } = deps.now();
-        if (!store || auth.kind !== "signed-in" || !online) return;
-        const run = await syncPending(store, deps.send);
-        deps.learn(run.synced);
-        if (run.delivery === "signed-out") {
-          if (deps.now().auth === auth) {
-            deps.onSignedOut();
-            return;
+        try {
+          const { store, auth, online } = deps.now();
+          if (!store || auth.kind !== "signed-in" || !online) return;
+          const run = await syncPending(store, deps.send);
+          deps.learn(run.synced);
+          if (run.delivery === "signed-out") {
+            if (deps.now().auth === auth) {
+              deps.onSignedOut();
+              return;
+            }
+            again = true;
           }
-          again = true;
+        } catch {
+          // Storage failed and the sessions are still stored. A trigger that came during this run still runs; with none,
+          // the next trigger tries again.
         }
       } while (again);
-    } catch {
-      // Storage failed. The sessions are still stored, and the next trigger tries again.
     } finally {
       busy = false;
     }
