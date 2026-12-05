@@ -84,7 +84,11 @@ export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
         try {
           const { store, auth, online } = deps.now();
           if (!store || auth.kind !== "signed-in" || !online) return;
-          const run = await syncPending(store, deps.send);
+          const run = await syncPending(store, (batch) => {
+            const current = deps.now();
+            if (current.auth.kind !== "signed-in" || !current.online) return Promise.reject(new Error("sync stopped"));
+            return deps.send(batch);
+          });
           deps.learn(run.synced);
           if (run.delivery === "signed-out") {
             if (deps.now().auth === auth) {

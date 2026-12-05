@@ -228,6 +228,21 @@ describe("syncRunner", () => {
     expect(sync.sent).toEqual([[a]]);
   });
 
+  test("a sign-out while the first batch is in flight keeps it marked and does not send the rest", async () => {
+    const sessions = many(26);
+    const store = await storeWith(sessions);
+    let auth: Auth = signedIn();
+    const sync = runner(() => ({ store, auth, online: true }));
+    const run = sync.run();
+    while (sync.sent.length === 0) await Bun.sleep(1);
+    auth = { kind: "signed-out", registered: true };
+    await sync.answer(200);
+    await run;
+    expect(sync.signedOut()).toBe(0);
+    expect(sync.sent).toEqual([sessions.slice(0, 25)]);
+    expect(await store.loadSyncedKeys()).toEqual(keys(sessions.slice(0, 25)));
+  });
+
   test("a trigger queued during a run that then fails in storage still runs", async () => {
     const store = await storeWith([a]);
     let failures = 1;
