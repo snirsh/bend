@@ -3,6 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise } from "../../engine/types.ts";
 import { sessionKey } from "../backup.ts";
+import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
@@ -20,7 +21,7 @@ import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
   const cues = import.meta.env.DEV ? devFixtureCues : undefined;
-  return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: "", hint: "" };
+  return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: movementCues.get(id)?.points[0] ?? "", hint: "" };
 };
 
 const nameOf = (id: ExerciseId) => activePlan.catalog.find((e) => e.id === id)?.name ?? id;

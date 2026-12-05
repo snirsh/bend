@@ -3,7 +3,9 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { useId, useRef, useState } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
 import type { LoggedSet, Mode } from "../../engine/types.ts";
+import { movementCues } from "../cues.ts";
 import { MAX_LOGGED_RIR, type UpNext } from "../workout.ts";
+import { CueDetail, Cues } from "./Cues.tsx";
 import { activePlan } from "./useSession.ts";
 
 /** RIR choices 0 up to the top one, which reads "5+" and logs 5. */
@@ -32,6 +34,26 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
   const increment = exercise ? INCREMENTS_KG[exercise.equipment] : 2.5;
   const { last } = next;
   const missing = weight === null ? "a weight" : reps === null ? "reps" : rir === null ? "RIR" : null;
+  const cue = movementCues.get(next.exercise.exerciseId);
+  const detail = useRef<HTMLDialogElement>(null);
+  const lastLine = <div className="last">{last ? `last ${formatKg(last.weight)} × ${last.reps}` : "first time"}</div>;
+  const name = cue ? (
+    <button
+      className="ex-name"
+      type="button"
+      aria-haspopup="dialog"
+      disabled={saving}
+      onClick={(e) => {
+        // Safari leaves a tapped button unfocused. Focused before opening, the name is where the dialog returns focus on every close.
+        e.currentTarget.focus();
+        detail.current?.showModal();
+      }}
+    >
+      {label}
+    </button>
+  ) : (
+    label
+  );
 
   const submit = () => {
     if (weight === null || reps === null || rir === null) return;
@@ -51,10 +73,11 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
       </div>
       <div className="now-title">
         <h2 id={`${ids.weight}-title`}>
-          {label} · set {next.slot.setIndex + 1} of {next.exercise.targetSets}
+          {name} · set {next.slot.setIndex + 1} of {next.exercise.targetSets}
         </h2>
-        <div className="last">{last ? `last ${formatKg(last.weight)} × ${last.reps}` : "first time"}</div>
+        {!cue && lastLine}
       </div>
+      {cue && <Cues cue={cue}>{lastLine}</Cues>}
       <form
         className="stage"
         onSubmit={(e) => {
@@ -148,6 +171,7 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
           </p>
         )}
       </form>
+      {cue && <CueDetail cue={cue} name={next.exercise.name} equipment={exercise?.equipment} repRange={next.exercise.repRange} dialog={detail} />}
     </section>
   );
 };
