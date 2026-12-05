@@ -189,13 +189,43 @@ describe("syncRunner", () => {
 
   test("a 401 signs out once and stops the run", async () => {
     const store = await storeWith([a]);
-    const sync = runner(() => ({ store, auth: signedIn(), online: true }));
+    const auth = signedIn();
+    const sync = runner(() => ({ store, auth, online: true }));
     const run = sync.run();
     await sync.answer(401);
     await run;
     expect(sync.signedOut()).toBe(1);
     expect(sync.sent).toEqual([[a]]);
     expect(await store.loadSyncedKeys()).toEqual(new Set());
+  });
+
+  test("a 401 for a sign-in that has since been replaced leaves the new one signed in and sends its sessions", async () => {
+    const store = await storeWith([a]);
+    let auth = signedIn();
+    const sync = runner(() => ({ store, auth, online: true }));
+    const run = sync.run();
+    while (sync.sent.length === 0) await Bun.sleep(1);
+    // Signed out and in again while the old cookie's request was in flight: a new sign-in.
+    auth = signedIn();
+    await sync.answer(401);
+    await sync.answer(200);
+    await run;
+    expect(sync.signedOut()).toBe(0);
+    expect(sync.sent).toEqual([[a], [a]]);
+    expect(await store.loadSyncedKeys()).toEqual(keys([a]));
+  });
+
+  test("a 401 after the app signed out on its own signs out nothing and sends nothing more", async () => {
+    const store = await storeWith([a]);
+    let auth = signedIn();
+    const sync = runner(() => ({ store, auth, online: true }));
+    const run = sync.run();
+    while (sync.sent.length === 0) await Bun.sleep(1);
+    auth = { kind: "signed-out", registered: true };
+    await sync.answer(401);
+    await run;
+    expect(sync.signedOut()).toBe(0);
+    expect(sync.sent).toEqual([[a]]);
   });
 
   test("a storage failure settles the run and the next trigger tries again", async () => {

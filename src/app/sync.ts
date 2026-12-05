@@ -50,7 +50,12 @@ export const syncPending = async (store: SyncStore, send: (sessions: readonly Lo
 };
 
 /** What a run reads when it starts, from the app as it is now rather than when the trigger was set up. */
-export type SyncNow = { readonly store: SyncStore | null; readonly auth: Auth; readonly online: boolean };
+export type SyncNow = {
+  readonly store: SyncStore | null;
+  /** The app's auth state as it is held, the same value until it changes: a new value is a new sign-in or sign-out. */
+  readonly auth: Auth;
+  readonly online: boolean;
+};
 
 export type SyncDeps = {
   readonly now: () => SyncNow;
@@ -63,7 +68,9 @@ export type SyncDeps = {
 /**
  * One run at a time, only while signed in and online. A trigger during a run runs it again once it ends, so a session
  * finished mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects:
- * a storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut`.
+ * a storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
+ * run started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
+ * request was in flight leaves the new sign-in alone, and the run goes again for it.
  */
 export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
   // `busy` is cleared in the loop's finally, which runs before `loop()` returns when the run ends without awaiting.
@@ -79,8 +86,11 @@ export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
         const run = await syncPending(store, deps.send);
         deps.learn(run.synced);
         if (run.delivery === "signed-out") {
-          deps.onSignedOut();
-          return;
+          if (deps.now().auth === auth) {
+            deps.onSignedOut();
+            return;
+          }
+          again = true;
         }
       } while (again);
     } catch {
