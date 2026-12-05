@@ -84,7 +84,15 @@ export const Menu = ({ session }: Props) => {
             </button>
           )}
           {signOut && (
-            <button className="tbtn" type="button" disabled={signOut.pending} onClick={() => void signOut.run()}>
+            <button
+              className="tbtn"
+              type="button"
+              disabled={signOut.pending}
+              onClick={() => {
+                setMessage(null);
+                void signOut.run();
+              }}
+            >
               {signOut.pending ? "Signing out…" : "Sign out"}
             </button>
           )}

@@ -106,6 +106,21 @@ test("a sign-out the server does not confirm keeps you signed in and says so", a
   await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
 });
 
+test("a sign-out failure replaces a backup notice in the same menu", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await page.route("**/api/auth/logout", (route) => route.abort());
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export backup" }).click();
+  await download;
+  await expect(page.getByRole("status").filter({ hasText: "Backup downloaded." })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Could not sign out. Check the connection and try again.");
+  await expect(page.getByText("Backup downloaded.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+});
+
 test("a sign-out that fails after a screen change still shows the error in the new menu", async ({ page }) => {
   await mockServer(page, "signed-in");
   let answer: () => void = () => {};
