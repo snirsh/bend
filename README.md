@@ -14,6 +14,8 @@ bun run typecheck
 
 `nextSession(history, plan, today)` in `src/engine` is a pure function. It returns the prescription for the next session. `today` is a `CalendarDate` (`calendarDate("2026-11-24")`, years 1900–9999), and the engine never reads the clock.
 
+`prescribeDay(history, plan, today, letter)` prescribes any letter by the same rules, so session C gets the mode, sets and weights it would get as the next session. `nextSession` is `prescribeDay` with the next letter.
+
 **Logged history.** `nextSession` checks the history first and throws a `RangeError` naming the session date and exercise id when:
 
 - an exercise is logged with zero sets.
