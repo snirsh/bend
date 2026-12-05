@@ -102,6 +102,14 @@ const FACTS: Query = {
     from (select distinct on (key) * from profile_facts order by key, created_at desc, id desc) f`,
 };
 
+/** The latest 30 check-ins, newest first. */
+const CHECKINS: Query = {
+  text: `
+    select coalesce(json_agg(json_build_object('date', c.date, 'sleepHours', c.sleep_hours::float8, 'bodyweightKg', c.bodyweight_kg::float8)
+      order by c.date desc, c.created_at desc, c.id desc), '[]') as value
+    from (select * from checkins order by date desc, created_at desc, id desc limit 30) c`,
+};
+
 /** Runs the named queries in one snapshot and returns each one's `value` under its name. */
 export const snapshot = async <K extends string>(db: Db, queries: Readonly<Record<K, Query>>): Promise<Record<K, unknown>> => {
   const names = Object.keys(queries) as K[];
@@ -109,7 +117,7 @@ export const snapshot = async <K extends string>(db: Db, queries: Readonly<Recor
   return Object.fromEntries(names.map((name, i) => [name, results[i]![0]!.value])) as Record<K, unknown>;
 };
 
-/** What the trainer reads before it writes: sessions, notes and questions since `since`, and the current state. */
+/** What the trainer reads before it writes: sessions, notes and questions since `since`, the current state, and the latest check-ins. */
 export const trainerContext = (db: Db, since: Date) => {
   const at = since.toISOString();
   return snapshot(db, {
@@ -119,6 +127,7 @@ export const trainerContext = (db: Db, since: Date) => {
     questions: questions(at),
     facts: FACTS,
     notes: notesSince(at),
+    checkins: CHECKINS,
   });
 };
 

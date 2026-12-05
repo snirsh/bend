@@ -451,7 +451,7 @@ describe("context", () => {
     await fresh.close();
     expect(result.code).toBe(0);
     const output = result.output as Record<string, unknown>;
-    expect(Object.keys(output).sort()).toEqual(["activePlan", "facts", "notes", "pendingProposals", "questions", "sessions"]);
+    expect(Object.keys(output).sort()).toEqual(["activePlan", "checkins", "facts", "notes", "pendingProposals", "questions", "sessions"]);
     expect(output.activePlan).toMatchObject({ id: "00000000-0000-4000-8000-0000000000a1", status: "active" });
     expect(output.pendingProposals).toMatchObject([{ id: "00000000-0000-4000-8000-0000000000a2", status: "proposed", trainingDays: [0, 2, 4] }]);
     expect(output.sessions).toEqual([
@@ -545,6 +545,27 @@ describe("context", () => {
       { key: "injury", value: "left knee", status: "retracted", source: "snir", asOf: null, createdAt: "2026-11-02T00:00:00.000Z" },
       { key: "sleep", value: 6, status: "inferred", source: "trainer", asOf: "2026-11-01", createdAt: "2026-11-01T00:00:00.000Z" },
     ]);
+  });
+
+  test("holds the latest 30 check-ins, newest first, whatever --weeks says", async () => {
+    const fresh = await migratedPglite();
+    await fresh.exec(`
+      insert into checkins (date, sleep_hours, bodyweight_kg)
+        select date '2026-10-01' + n, case when n % 2 = 0 then 6.5 end, 70 + n / 10.0 from generate_series(0, 31) n;
+      insert into checkins (date, sleep_hours, created_at) values ('2026-11-02', 8, '2026-11-02T06:00:00Z');
+      insert into checkins (date, bodyweight_kg, created_at) values ('2026-11-02', 69.9, '2026-11-02T05:00:00Z');
+    `);
+    const result = await run(["context", "--weeks", "1"], io(), asTrainer(fresh));
+    await fresh.close();
+    const checkins = (result.output as { checkins: { date: string; sleepHours: number | null; bodyweightKg: number | null }[] }).checkins;
+    expect(checkins).toHaveLength(30);
+    expect(checkins.slice(0, 4)).toEqual([
+      { date: "2026-11-02", sleepHours: 8, bodyweightKg: null },
+      { date: "2026-11-02", sleepHours: null, bodyweightKg: 69.9 },
+      { date: "2026-11-01", sleepHours: null, bodyweightKg: 73.1 },
+      { date: "2026-10-31", sleepHours: 6.5, bodyweightKg: 73 },
+    ]);
+    expect(checkins.at(-1)).toEqual({ date: "2026-10-05", sleepHours: 6.5, bodyweightKg: 70.4 });
   });
 
   test("covers the last 4 weeks by default", async () => {
