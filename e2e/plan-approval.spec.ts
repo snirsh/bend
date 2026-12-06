@@ -142,3 +142,76 @@ test("at 320 px wide nothing on This Week with the plan change overflows sideway
   await expect(card(page)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
+
+/** A POST /api/trainer/answers reply held until `release` is called. */
+const heldReply = (answer: (posted: { questionId: string }) => Answer) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  return { release, reply: async (posted: { questionId: string }) => (await held, answer(posted)) };
+};
+
+test("an answer on its way stays on its way after leaving This Week: both buttons stay off and only one answer is sent", async ({ page }) => {
+  const { release, reply } = heldReply(stored);
+  const seen = await serve(page, reply);
+  await openWeek(page, SUNDAY);
+  await accept(page).click();
+  await expect(accept(page)).toBeDisabled();
+  await tab(page, "History").click();
+  await expect(weekHeading(page)).toHaveCount(0);
+  await tab(page, "Today").click();
+  await expect(card(page)).toBeVisible();
+  await expect(accept(page)).toBeDisabled();
+  await expect(reject(page)).toBeDisabled();
+  release();
+  await expect(card(page).getByRole("status")).toHaveText("Accepted. Your trainer can now switch to this plan.");
+  expect(seen.posted).toEqual([{ questionId: PLAN_QUESTION_ID, body: "accept" }]);
+});
+
+/** A passkey that always answers, so Sign in with passkey completes against the mocked ceremony. */
+const fakePasskey = async (page: Page) => {
+  await page.addInitScript(() => {
+    const bytes = new Uint8Array([1]).buffer;
+    navigator.credentials.get = async () =>
+      ({
+        id: "c3ludGhldGlj",
+        rawId: bytes,
+        type: "public-key",
+        authenticatorAttachment: null,
+        response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes, userHandle: null },
+        getClientExtensionResults: () => ({}),
+      }) as unknown as Credential;
+  });
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/auth/login/options", (route) =>
+    route.fulfill({ json: { challenge: "c3ludGhldGljLWNoYWxsZW5nZQ", rpId: "localhost", allowCredentials: [], userVerification: "required", timeout: 60000 } }),
+  );
+  await page.route("**/api/auth/login/verify", (route) => route.fulfill({ json: { credentialId: "synthetic" } }));
+};
+
+const signOutAndIn = async (page: Page) => {
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(weekHeading(page)).toBeVisible();
+};
+
+for (const status of [401, 200]) {
+  test(`a ${status} to an answer sent under an earlier sign-in leaves the new sign-in alone`, async ({ page }) => {
+    await fakePasskey(page);
+    const { release, reply } = heldReply((posted) => (status === 200 ? stored(posted) : { status, json: { error: "not signed in" } }));
+    const seen = await serve(page, reply);
+    await openWeek(page, SUNDAY);
+    await accept(page).click();
+    await signOutAndIn(page);
+    await expect(accept(page)).toBeEnabled();
+    const reads = seen.feedReads;
+    const replied = page.waitForResponse("**/api/trainer/answers");
+    release();
+    await replied;
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    // Still signed in, the question still open under the new sign-in, and the feed not read again for the old answer.
+    await expect(accept(page)).toBeEnabled();
+    await expect(card(page).getByRole("status")).toHaveCount(0);
+    expect(seen.feedReads).toBe(reads);
+  });
+}
