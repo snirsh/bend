@@ -23,15 +23,15 @@ Contrast is the WCAG ratio against `--bg`, then `--surface`, measured for these 
 
 Scheme-free tokens:
 
-| Token                                                           | Value                    | Use                                                                   |
-| --------------------------------------------------------------- | ------------------------ | --------------------------------------------------------------------- |
-| `--text-xs`, `--text-sm`, `--text-md`, `--text-lg`, `--text-xl` | 11, 13, 15, 28 and 34 px | Kickers, meta lines, rows and buttons, big letters, the screen title. |
-| `--radius-card`                                                 | 16 px                    | Cards, tiles, fields, notices and dialogs.                            |
-| `--radius-pill`                                                 | 999 px                   | Pill buttons and chips.                                               |
-| `--border`                                                      | 1 px                     | Card, tile, button and divider borders.                               |
-| `--touch`                                                       | 44 px                    | The smallest target for any control.                                  |
-| `--column`                                                      | 430 px                   | Width of the app column, which the tab bar lines up with.             |
-| `--tabbar`                                                      | 57 px                    | Height of the tab bar, kept free at the foot of the app column.       |
+| Token                                                           | Value                    | Use                                                                      |
+| --------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| `--text-xs`, `--text-sm`, `--text-md`, `--text-lg`, `--text-xl` | 11, 13, 15, 28 and 34 px | Kickers, meta lines, rows and buttons, big letters, the screen title.    |
+| `--radius-card`                                                 | 16 px                    | Cards, tiles, fields, dialogs, and notices under a title or in the menu. |
+| `--radius-pill`                                                 | 999 px                   | Pill buttons and chips.                                                  |
+| `--border`                                                      | 1 px                     | Card, tile, button and divider borders.                                  |
+| `--touch`                                                       | 44 px                    | The smallest target for any control.                                     |
+| `--column`                                                      | 430 px                   | Width of the app column, which the tab bar lines up with.                |
+| `--tabbar`                                                      | 57 px                    | Height of the tab bar, kept free at the foot of the app column.          |
 
 Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
 
@@ -92,7 +92,7 @@ Up next is the session Start opens. When the engine refuses the history, it is t
 
 **Finished.** `Finished` in `src/app/ui/App.tsx`: the title, with the set count and whether the session synced under it, then a Logged card, then the timer cards with the cooldown running. The Logged list uses the Today card's rows. A move's sets take at most 60 percent of the row and wrap beyond it, and its name wraps in the rest. Start next session is the primary button and Back to this week the secondary.
 
-**Notice.** `.notice` is a `--surface` box with a `--line` border and card corners. An error takes a `--rest` border. Under a screen title it keeps to the column's gap, as a card does.
+**Notice.** `.notice` is a `--surface` box with a `--line` border and 12 px corners. An error takes a `--rest` border. Under a screen title and in the menu it takes card corners, and under a title it keeps to the column's gap, as a card does. This Week and the workout keep the 12 px notice.
 
 **Progress.** `Progress` in `src/app/ui/Progress.tsx`. The `.title` block holds the h1 and the number of sessions on this device. Six cards follow, each named by its `.card-head` h2. In order they are Lifts, Sessions per week, Sessions, Trainer review, Bodyweight and Sleep. Bodyweight and Sleep show only when a check-in carries them. The Trainer review heading is in `--lime`, as on the note card. A section with nothing to show says so in `.card-empty` text.
 

@@ -1435,14 +1435,15 @@ html:has(.app[data-tabs]) {
 /* Messages, menu, footer */
 .notice {
   border: var(--border) solid var(--line);
-  border-radius: var(--radius-card);
+  border-radius: 12px;
   padding: 10px 12px;
   font-size: var(--text-sm);
   background: var(--surface);
 }
-/* Under a screen title, a notice keeps to the column's gap, as a card does. */
+/* Under a screen title, a notice keeps to the column's gap and corners, as a card does. */
 .title ~ .notice {
   margin: 0;
+  border-radius: var(--radius-card);
 }
 .notice[data-tone="error"] {
   border-color: var(--rest);
@@ -1515,6 +1516,7 @@ html:has(.app[data-tabs]) {
 }
 .menu .notice {
   margin: 12px 0 0;
+  border-radius: var(--radius-card);
 }
 .credit {
   min-height: 44px;
