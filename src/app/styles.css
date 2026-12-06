@@ -204,23 +204,6 @@ button:disabled {
   flex-direction: column;
   gap: 8px;
 }
-.block {
-  width: 100%;
-}
-
-/* Pair title */
-.pair h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 580;
-  letter-spacing: -0.045em;
-  line-height: 1.05;
-}
-.pair .sub {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
 
 .title h1 {
   margin: 0;
@@ -415,12 +398,6 @@ button:disabled {
 }
 
 /* Current set */
-.now {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px 12px;
-}
 .now-head {
   display: flex;
   justify-content: space-between;
@@ -556,22 +533,6 @@ button:disabled {
 }
 .set-card .btn {
   margin-top: 6px;
-}
-.log-btn {
-  margin-top: 8px;
-  width: 100%;
-  height: 48px;
-  border-radius: 12px;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  touch-action: manipulation;
-}
-.log-btn:disabled {
-  background: var(--chip);
-  color: var(--muted);
 }
 .log-hint {
   margin: 6px 4px 0;
@@ -1483,28 +1444,33 @@ html:has(.app[data-tabs]) {
   margin-bottom: 2px;
 }
 
-/* Sign-in and passkey setup */
+/* Sign-in and passkey setup: the setup token sits in a --bg well, like the set card's fields. */
 .field {
   width: 100%;
-  height: 48px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  height: 52px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
   background: var(--bg);
   font-family: var(--mono);
   font-size: 16px;
 }
 .field:focus {
-  border-color: var(--fg);
+  border-color: var(--accent);
 }
 
 /* Messages, menu, footer */
 .notice {
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   background: var(--surface);
+}
+/* Under a screen title, a notice keeps to the column's gap, as a card does. */
+.title ~ .notice {
+  margin: 0;
 }
 .notice[data-tone="error"] {
   border-color: var(--rest);
@@ -1585,7 +1551,6 @@ html:has(.app[data-tabs]) {
   .save-error {
     margin-inline: 12px;
   }
-  .now,
   .set-card {
     padding-inline: 8px;
   }
