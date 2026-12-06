@@ -3,11 +3,27 @@ import { sessionKey } from "../src/app/backup.ts";
 import { calendarDate } from "../src/engine/dates.ts";
 import { exerciseId, type LoggedSession, type SessionLetter } from "../src/engine/types.ts";
 
-/** A row of GET /api/sessions (server/history.ts): its seq and the session's client key as JSON, or null for a spreadsheet row. */
-export type ServerSession = { seq: number; source: string; key: unknown };
+/**
+ * A row of GET /api/sessions (server/history.ts): its seq and the session's client key as JSON, or null for a spreadsheet
+ * row, which carries its sheet instead.
+ */
+export type ServerSession = { seq: number; source: string; key: unknown; sheet?: unknown };
 
-/** A spreadsheet row: GET sends it with no key, so the app reads past it. */
-export const sheetSession = (seq: number): ServerSession => ({ seq, source: "import_xlsx", key: null });
+/**
+ * A spreadsheet row: GET sends it with no key and with its sheet, each move [exercise id or null, name, [[weight text, reps]]].
+ * The app shows it on Progress and never prescribes from it. With no moves, it is a row as a server before sheets sent it.
+ */
+export const sheetSession = (
+  seq: number,
+  date?: string,
+  letter: string | null = null,
+  ...moves: [id: string | null, name: string, sets: [string, number][]][]
+): ServerSession => ({
+  seq,
+  source: "import_xlsx",
+  key: null,
+  ...(date === undefined ? {} : { sheet: { date, letter, exercises: moves.map(([exerciseId, name, sets]) => ({ exerciseId, name, sets })) } }),
+});
 
 /** A session synced from the app, one set per [exercise id, weight, reps, rir], sent as its client key. */
 export const syncedSession = (seq: number, date: string, letter: string, ...lifts: [id: string, weight: number, reps: number, rir: number][]): ServerSession => {
