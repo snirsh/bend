@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { movementCues } from "../cues.ts";
 import { previewDay, todaysStart, type DayPreview } from "../preview.ts";
 import { today } from "../today.ts";
-import type { TrainerNote } from "../trainer-notes.ts";
+import type { PlanApproval, TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Dose } from "./Dose.tsx";
-import { dayOfMonth, localDay, month } from "./format.ts";
+import { dayOfMonth, localDay, month, shortDate } from "./format.ts";
+import type { ShownApproval, Verdict } from "./useTrainerFeed.ts";
 import { activePlan } from "./useSession.ts";
 
 const DAYS: Readonly<Record<Weekday, string>> = { 0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday" };
@@ -84,12 +85,14 @@ type Props = {
   history: readonly LoggedSession[];
   session: SessionApi;
   notes: readonly TrainerNote[];
+  approvals: readonly ShownApproval[];
+  onAnswer: (approval: PlanApproval, verdict: Verdict) => Promise<boolean>;
   returnSlot: number | undefined;
   onPreview: (letter: SessionLetter, slot: number) => void;
   onProgress: () => void;
 };
 
-export const Week = ({ history, session, notes, returnSlot, onPreview, onProgress }: Props) => {
+export const Week = ({ history, session, notes, approvals, onAnswer, returnSlot, onPreview, onProgress }: Props) => {
   const id = useId();
   const list = useRef<HTMLOListElement>(null);
   useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
@@ -147,6 +150,9 @@ export const Week = ({ history, session, notes, returnSlot, onPreview, onProgres
         ) : (
           <TodayCard day={day} next={next} onStart={session.startNext} />
         )}
+        {approvals.map(({ approval, verdict }) => (
+          <PlanChange key={approval.questionId} approval={approval} verdict={verdict} onAnswer={onAnswer} />
+        ))}
         <TrainerNotes notes={next.kind === "refused" ? [] : next.notes} />
       </main>
     </>
@@ -185,6 +191,85 @@ const TodayCard = ({ day, next, onStart }: { day: Today; next: Extract<DayPrevie
         <button className={start.anyway ? "btn btn-secondary" : "btn btn-primary"} type="button" onClick={onStart}>
           {start.anyway ? "Start workout anyway" : "Start workout"} · {letter}
         </button>
+      )}
+    </section>
+  );
+};
+
+const subscribeOnline = (change: () => void) => {
+  window.addEventListener("online", change);
+  window.addEventListener("offline", change);
+  return () => {
+    window.removeEventListener("online", change);
+    window.removeEventListener("offline", change);
+  };
+};
+
+const DONE: Readonly<Record<Verdict, string>> = { accept: "Accepted. Your trainer can now switch to this plan.", reject: "Rejected." };
+
+/**
+ * The trainer's proposed plan, with Accept and Reject. Offline the card stays, with both buttons off and a line saying why.
+ * The body and reason are plain text: React escapes them. The summary shows only what the proposal sets.
+ */
+const PlanChange = ({ approval, verdict, onAnswer }: { approval: PlanApproval; verdict: Verdict | null; onAnswer: Props["onAnswer"] }) => {
+  const id = useId();
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine);
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const done = useRef<HTMLParagraphElement>(null);
+  // The answered button is gone, so focus moves to the line that replaces it.
+  useEffect(() => {
+    if (verdict) done.current?.focus();
+  }, [verdict]);
+  const send = async (answer: Verdict) => {
+    setSending(true);
+    setFailed(false);
+    const ok = await onAnswer(approval, answer);
+    setSending(false);
+    setFailed(!ok);
+  };
+  return (
+    <section className="card note-card plan-card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
+        Plan change
+      </h2>
+      <p className="plan-body">{approval.body}</p>
+      {approval.reason && <p className="card-empty plan-body">{approval.reason}</p>}
+      <ul className="today-list">
+        {approval.effectiveWeek && (
+          <li>
+            <span>Starts</span>
+            <span>Week of {shortDate(approval.effectiveWeek)}</span>
+          </li>
+        )}
+        <li>
+          <span>Training days</span>
+          <span>{approval.trainingDays.map((d) => DAYS[d].slice(0, 3)).join(", ")}</span>
+        </li>
+        <li>
+          <span>Sessions a week</span>
+          <span>{approval.slotsPerWeek}</span>
+        </li>
+      </ul>
+      {verdict ? (
+        <p className="card-empty" role="status" tabIndex={-1} ref={done}>
+          {DONE[verdict]}
+        </p>
+      ) : (
+        <>
+          {failed && (
+            <p className="notice plan-error" data-tone="error" role="alert">
+              Your answer was not sent. Try again.
+            </p>
+          )}
+          {!online && <p className="card-empty">Connect to answer.</p>}
+          <button className="btn btn-primary" type="button" aria-label="Accept plan change" disabled={sending || !online} onClick={() => void send("accept")}>
+            Accept
+          </button>
+          <button className="btn btn-secondary" type="button" aria-label="Reject plan change" disabled={sending || !online} onClick={() => void send("reject")}>
+            Reject
+          </button>
+        </>
       )}
     </section>
   );

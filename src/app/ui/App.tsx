@@ -26,7 +26,7 @@ import { useProgress } from "./useProgress.ts";
 import { activePlan, nameOf, useSession } from "./useSession.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
-import { useTrainerNotes } from "./useTrainerNotes.ts";
+import { useTrainerFeed } from "./useTrainerFeed.ts";
 import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
@@ -169,7 +169,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
-  const notes = useTrainerNotes(auth);
+  const { notes, approvals, answer } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
@@ -235,6 +235,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               history={phase.history}
               session={session}
               notes={notes}
+              approvals={approvals}
+              onAnswer={answer}
               returnSlot={view.returnSlot}
               onPreview={(letter, slot) => setView({ kind: "preview", letter, slot })}
               onProgress={() => setView({ kind: "progress" })}
