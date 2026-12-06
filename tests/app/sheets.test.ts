@@ -291,6 +291,24 @@ describe("spreadsheet sessions, read apart from the app's history", () => {
     expect([...tried].sort((x, y) => x - y)).toEqual(unread);
   });
 
+  test("a row whose request keeps failing goes behind the others, so over runs every unread row is tried", async () => {
+    const store = await openStore(new IDBFactory());
+    const rows = Array.from({ length: 700 }, (_, i) => (i % 100 === 0 ? sheet(i + 1, { date: "no" }) : appRow(i + 1)));
+    await pullBoth(store, server(rows).fetchPage);
+    const unread = [...(await store.loadUnreadSheets()).keys()];
+    // The request at each of the first RETRY_PAGES unread rows always fails.
+    const failing = new Set(unread.slice(0, RETRY_PAGES).map((seq) => seq - 1));
+    const tried = new Set<number>();
+    for (let run = 0; run < 2; run++) {
+      const paged = onePerPage(rows);
+      await pullSheets(store, async (after) => {
+        if (unread.includes(after + 1)) tried.add(after + 1);
+        return failing.has(after) ? Promise.reject(new TypeError("Failed to fetch")) : paged.fetchPage(after);
+      });
+    }
+    expect([...tried].sort((x, y) => x - y)).toEqual(unread);
+  });
+
   test("a stale page that did not see an unread spreadsheet row cannot drop it, whatever order the pages land in", async () => {
     const store = await openStore(new IDBFactory());
     const page = (over: Partial<SheetPage>): SheetPage => ({ sheets: [], unread: [], cursor: 0, ...over });

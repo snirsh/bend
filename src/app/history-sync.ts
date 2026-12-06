@@ -260,6 +260,8 @@ export const pullSheets = async (store: SheetStore, fetchPage: Get): Promise<She
       if (page === "signed-out") return "signed-out";
       if (!page) {
         failed = true;
+        // A failed request counts as a try too, so a row whose request keeps failing goes behind the others.
+        await store.addSheets({ sheets: [], unread: [seq], cursor: 0 });
         continue;
       }
       await keep(page, 0);
