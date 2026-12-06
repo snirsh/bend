@@ -30,7 +30,7 @@ The size check (`bun run size`) reads `dist/`, gzips each JS and CSS file at lev
 | CLS               | 0 (≤ 0.02 hard limit) | 0.1               |
 | Speed Index       | ≤ 2.5 s               | 3.4 s             |
 
-LCP is the big weight number or the exercise title. Both are text, so LCP is bounded by HTML + JS + CSS + one font. `font-display: swap` with metric-compatible fallbacks keeps text visible while the font loads; the fields reserve their size so the swap moves nothing (CLS 0).
+LCP is the big weight number or the exercise title. Both are text, so LCP is bounded by HTML + JS + CSS + one font. `font-display: swap` keeps text visible while the font loads. Until Geist Mono arrives, the numbers use `Geist Mono Fallback`, a local monospace given Geist Mono's ascent, descent and line gap. The fields reserve their size, and the lines above them have fixed heights, so the swap moves no box and no number in a field or timer. `e2e/workout-layout.spec.ts` holds the fonts back on a reload into a workout and checks that every box on the logging screen keeps its exact place. Proportional text, such as the exercise heading, can still slide a few pixels along its line when the fonts arrive after the first paint (CLS 0.0002 with the fonts held back 1.5 s). With the preloads, both fonts are ready before the first paint (see the Fonts row), so a normal load has nothing to swap.
 
 ## INP (lab proxy)
 

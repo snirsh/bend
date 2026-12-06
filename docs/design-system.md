@@ -6,21 +6,20 @@ The app's look lives in one stylesheet, `src/app/styles.css`. Dark is the primar
 
 Contrast is the WCAG ratio against `--bg`, then `--surface`, measured for these exact values.
 
-| Token          | Dark      | Light     | Use                                                                                                                            |
-| -------------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `--bg`         | `#0b0b0b` | `#f5f5f2` | Page background, and the fill of a tile with no card.                                                                          |
-| `--surface`    | `#151515` | `#ffffff` | Card fill.                                                                                                                     |
-| `--line`       | `#2a2a28` | `#e2e2de` | Card borders and dividers.                                                                                                     |
-| `--chip`       | `#1f1f1e` | `#ebebe7` | Pressed and hovered fills, disabled buttons.                                                                                   |
-| `--fg`         | `#f5f5f2` | `#111111` | Text. 18.0 and 16.7 dark, 17.3 and 18.9 light.                                                                                 |
-| `--muted`      | `#9b9b96` | `#5c5c58` | Secondary text. 7.1 and 6.5 dark, 6.1 and 6.7 light.                                                                           |
-| `--dim`        | `#7c7c78` | `#6b6b67` | Dimmed text, such as a missed tile. 4.7 dark and 4.9 light on `--bg`. Dark gives 4.4 on `--surface`, so use it on `--bg` only. |
-| `--accent`     | `#22e33a` | `#166534` | The next session, the primary button fill, the current tab. 11.4 and 10.5 dark, 6.5 and 7.1 light.                             |
-| `--accent-ink` | `#0b0b0b` | `#ffffff` | Text on `--accent`. 11.4 dark, 7.1 light.                                                                                      |
-| `--lime`       | `#c8f031` | `#3f6212` | The `bend` wordmark and the trainer-note heading. 15.0 and 13.9 dark, 6.5 and 7.1 light.                                       |
-| `--rest`       | `#ff7a45` | `#c2410c` | Workout timers, errors and destructive actions.                                                                                |
-| `--rest-bg`    | `#1a100c` | `#fceee6` | Fill behind a running timer.                                                                                                   |
-| `--ring`       | `#f5f5f2` | `#111111` | Focus ring, 2 px solid.                                                                                                        |
+| Token          | Dark      | Light     | Use                                                                                                                                                                           |
+| -------------- | --------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--bg`         | `#0b0b0b` | `#f5f5f2` | Page background, and the fill of a tile with no card.                                                                                                                         |
+| `--surface`    | `#151515` | `#ffffff` | Card fill.                                                                                                                                                                    |
+| `--line`       | `#2a2a28` | `#e2e2de` | Card borders and dividers.                                                                                                                                                    |
+| `--chip`       | `#1f1f1e` | `#ebebe7` | Pressed and hovered fills, disabled buttons.                                                                                                                                  |
+| `--fg`         | `#f5f5f2` | `#111111` | Text. 18.0 and 16.7 dark, 17.3 and 18.9 light.                                                                                                                                |
+| `--muted`      | `#9b9b96` | `#5c5c58` | Secondary text. 7.1 and 6.5 dark, 6.1 and 6.7 light.                                                                                                                          |
+| `--dim`        | `#7c7c78` | `#6b6b67` | Dimmed text, such as a missed tile, the weight placeholder and a disabled stepper. 4.7 dark and 4.9 light on `--bg`. Dark gives 4.4 on `--surface`, so use it on `--bg` only. |
+| `--accent`     | `#22e33a` | `#166534` | The next session and the current set, the primary button fill, a checked choice, a running or finished timer, the current tab. 11.4 and 10.5 dark, 6.5 and 7.1 light.         |
+| `--accent-ink` | `#0b0b0b` | `#ffffff` | Text on `--accent`. 11.4 dark, 7.1 light.                                                                                                                                     |
+| `--lime`       | `#c8f031` | `#3f6212` | The `bend` wordmark, the trainer-note heading and the workout's mode badge. 15.0 and 13.9 dark, 6.5 and 7.1 light.                                                            |
+| `--rest`       | `#ff7a45` | `#c2410c` | Errors and destructive actions.                                                                                                                                               |
+| `--ring`       | `#f5f5f2` | `#111111` | Focus ring, 2 px solid.                                                                                                                                                       |
 
 Scheme-free tokens:
 
@@ -35,13 +34,13 @@ Scheme-free tokens:
 | `--column`                                                      | 430 px                   | Width of the app column, which the tab bar lines up with.             |
 | `--tabbar`                                                      | 57 px                    | Height of the tab bar, kept free at the foot of the app column.       |
 
-Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text on This Week uses `--dim`, never opacity, so it keeps its contrast. The workout screen still dims its placeholder and disabled controls with opacity, which its restyle will replace.
+Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
 
 The move posters in `public/moves` are drawn with `--fg`, `--muted`, `--line` and `--surface`. After a change to any of them, run `bun run posters`, or the loop's first frame stops matching its poster.
 
 ## Patterns
 
-This Week is the first screen built on these patterns. The other screens keep their own layouts and take only the tokens.
+This Week, the workout and the finished screen are built on these patterns. The other screens keep their own layouts and take only the tokens.
 
 **Title bar.** `AppBar` with a `title` puts the screen's h1 at `--text-xl`, weight 400, with the week range under it. The `bend` wordmark, the dev fixture chip and the menu sit at the end. Without a `title`, the wordmark sits above the meta line.
 
@@ -71,6 +70,25 @@ This Week is the first screen built on these patterns. The other screens keep th
 
 Up next is the session Start opens. When the engine refuses the history, it is the week's first tile still to do. With nothing to open, Up next is off. When the week has no tile for the session, Back from its preview returns to This Week without focusing a tile. A preview of another session has no current tab because none of the three screens is on view: Up next names one session, and Today names This Week. The current tab does nothing when pressed. Any other tab moves focus to the new screen's heading, as every screen change does.
 
-**Buttons.** `.btn` is a full-width pill, 52 px tall. `.btn-primary` fills with `--accent` and writes in `--accent-ink`. `.btn-secondary` is outlined in `--line`. A screen shows at most one primary button.
+**Buttons.** `.btn` is a full-width pill, 52 px tall. `.btn-primary` fills with `--accent` and writes in `--accent-ink`. Disabled, it fills with `--chip` and writes in `--muted`. `.btn-secondary` is outlined in `--line`. A button right after another sits 8 px below it. A screen shows at most one primary button.
 
-**Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles on This Week and the tab bar sit under `@media (hover: hover)`, and reduced motion turns off every transition. In forced colors the next dot and the current tab's underline draw in `CanvasText`, and the primary pill keeps a border.
+**Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles sit under `@media (hover: hover)`, and reduced motion turns off every transition. In forced colors the dots, the current tab's underline and the switch thumb draw in `CanvasText`, a checked RIR and the checked switch fill with `Highlight`, and the primary pill keeps a border.
+
+**Workout.** `Active` in `src/app/ui/App.tsx`, top to bottom: the title, the loop and cue, the set card, the ticker, Rough night, the timer cards, then the note card. The title, `.title`, is an h1 at `--text-lg`, or 24 px below 360 px so a two-line title leaves Log set on screen, weight 400, with `--muted` lines under it at `--text-sm`. The loop and the cue are two cards side by side. The cue's heading is a `.card-head` in `--muted`.
+
+**Set card.** `SetStage` (`src/app/ui/SetStage.tsx`) is a `.card.set-card`. Its head is Up next with an `--accent` dot, and, outside normal mode, the mode badge: a mono pill in `--lime`. The exercise is an h2 at 24 px, weight 500. Weight and reps are `--bg` wells with `--radius-card` corners, a centered Geist Mono number and round 44 px steppers in `--fg`. The field to fill first, and a focused field, take an `--accent` border. RIR is six 44 px pills, and the checked one fills with `--accent`. Log set is the primary button. Its labels and numbers sit in fixed line boxes, so the swap to Geist does not resize its rows. At 320 × 640 Log set stays on screen with the longest catalog name, and below 360 px the card's sides and the RIR gaps narrow so every pill keeps 44 px.
+
+**Ticker and Rough night.** The ticker is a row of pills, three in view. A done set has the card fill and `--muted` text, the current set an `--accent` border and `--fg` text, and a set still to come a dashed border and no fill. Rough night is a switch: a `--chip` track with a `--muted` thumb, and when on, an `--accent` track with an `--accent-ink` thumb.
+
+**All sets logged.** A card with the session as its `.card-head`, the h2 at the Today card's title size, a `--muted` line, and Finish session as the primary button.
+
+**Timer card.** Rest and Cooldown are two cards side by side, each a `.card` named by its h3, a `.card-head`. The status sits at the end of the heading row in mono `--muted`. The time is Geist Mono at `--text-xl` on a 40 px line. The buttons are outlined 44 px pills, two to a row. Below 360 px the cards take 12 px padding, so two buttons still fit in each card at 320 px.
+
+| `data-state` | Status        | Look                                                       | Buttons      |
+| ------------ | ------------- | ---------------------------------------------------------- | ------------ |
+| `idle`       | ready         | Card.                                                      | Start        |
+| `run`        | Its full time | `--accent` border, and an `--accent` dot before the label. | Pause, Skip  |
+| `paused`     | paused        | Card.                                                      | Resume, Skip |
+| `done`       | done          | `--accent` border, and the time in `--accent`.             | Again, Clear |
+
+**Finished.** `Finished` in `src/app/ui/App.tsx`: the title, with the set count and whether the session synced under it, then a Logged card, then the timer cards with the cooldown running. The Logged list uses the Today card's rows. A move's sets take at most 60 percent of the row and wrap beyond it, and its name wraps in the rest. Start next session is the primary button and Back to this week the secondary.

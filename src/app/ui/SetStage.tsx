@@ -61,9 +61,12 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
   };
 
   return (
-    <section className="now" aria-labelledby={`${ids.weight}-title`}>
+    <section className="card set-card" aria-labelledby={`${ids.weight}-title`}>
       <div className="now-head">
-        <span className="kicker">Up next</span>
+        <span className="card-head">
+          <span className="dot" aria-hidden="true" />
+          Up next
+        </span>
         {mode !== "normal" && (
           <span className="mode-badge">
             {mode}
@@ -156,7 +159,7 @@ export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
         </SegmentedControl>
 
         <button
-          className="log-btn"
+          className="btn btn-primary"
           type="submit"
           // The second click of a fast double tap lands on the next set's fresh button: ignore it.
           onClick={(e) => e.detail > 1 && e.preventDefault()}

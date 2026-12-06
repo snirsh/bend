@@ -358,7 +358,7 @@ const Active = ({
       <main className="main">
         {next && current ? (
           <>
-            <div className="pair">
+            <div className="title">
               <h1>{pairTitle}</h1>
               <div className="sub">{sub}</div>
             </div>
@@ -366,13 +366,13 @@ const Active = ({
             <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} label={current.label} mode={mode} onLog={onLog} saving={session.saving} />
           </>
         ) : (
-          <section className="now done-card" aria-labelledby="all-logged">
-            <span className="kicker">Session {letter}</span>
-            <div className="now-title">
-              <h2 id="all-logged">All sets logged</h2>
-            </div>
-            <p>Save the session, then cool down.</p>
-            <button className="log-btn" type="button" onClick={() => void session.finish()}>
+          <section className="card" aria-labelledby="all-logged">
+            <span className="card-head">Session {letter}</span>
+            <h2 className="today-title" id="all-logged">
+              All sets logged
+            </h2>
+            <p className="card-empty">Save the session, then cool down.</p>
+            <button className="btn btn-primary" type="button" onClick={() => void session.finish()}>
               Finish session
             </button>
           </section>
@@ -490,7 +490,7 @@ const LoopAndCue = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue 
     <LoopSlot key={exercise.exerciseId} id={exercise.exerciseId} label={cue.label} />
     <div className="cue">
       <div className="cue-head">
-        <span className="kicker">Cue · {cue.label.toLowerCase()}</span>
+        <span className="card-head">Cue · {cue.label.toLowerCase()}</span>
         {cue.hint && (
           <Tooltip toggleable delay={300}>
             <TooltipTrigger className="info-btn" aria-label={`More about the ${exercise.name.toLowerCase()} cue`}>
@@ -587,12 +587,13 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   const state = view.done ? "done" : STATE[view.kind];
   const status = view.done ? "done" : view.kind === "idle" ? "ready" : view.kind === "paused" ? "paused" : clock(total);
   return (
-    <section className="timer" data-state={state} aria-labelledby={id} data-timer={name.toLowerCase()}>
-      <div className="timer-kicker kicker">
-        <h3 className="kicker" id={id} style={{ margin: 0 }}>
+    <section className="card timer" data-state={state} aria-labelledby={id} data-timer={name.toLowerCase()}>
+      <div className="timer-head">
+        <h3 className="card-head" id={id}>
+          {state === "run" && <span className="dot" aria-hidden="true" />}
           {name}
         </h3>
-        <span>{status}</span>
+        <span className="last">{status}</span>
       </div>
       <div className="time">{clock(view.remainingMs)}</div>
       <div className="sr" role="status">
@@ -601,35 +602,35 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
       <div className="timer-actions">
         {view.kind === "running" && !view.done && (
           <>
-            <button className="tbtn" type="button" onClick={() => act(pause)}>
+            <button className="timer-btn" type="button" onClick={() => act(pause)}>
               Pause
             </button>
-            <button className="tbtn" type="button" onClick={() => act(skip)}>
+            <button className="timer-btn" type="button" onClick={() => act(skip)}>
               Skip
             </button>
           </>
         )}
         {view.kind === "paused" && (
           <>
-            <button className="tbtn" type="button" onClick={() => act(resume)}>
+            <button className="timer-btn" type="button" onClick={() => act(resume)}>
               Resume
             </button>
-            <button className="tbtn" type="button" onClick={() => act(skip)}>
+            <button className="timer-btn" type="button" onClick={() => act(skip)}>
               Skip
             </button>
           </>
         )}
         {view.kind === "idle" && (
-          <button className="tbtn" type="button" onClick={() => act(start)}>
+          <button className="timer-btn" type="button" onClick={() => act(start)}>
             Start
           </button>
         )}
         {view.done && (
           <>
-            <button className="tbtn" type="button" onClick={() => act(start)}>
+            <button className="timer-btn" type="button" onClick={() => act(start)}>
               Again
             </button>
-            <button className="tbtn" type="button" onClick={() => act(skip)}>
+            <button className="timer-btn" type="button" onClick={() => act(skip)}>
               Clear
             </button>
           </>
@@ -645,7 +646,7 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
     <>
       <AppBar meta={`session ${logged.letter} · finished`} session={session} back={session.home} />
       <main className="main">
-        <div className="pair">
+        <div className="title">
           <h1>Session {logged.letter} saved</h1>
           <div className="sub">
             {sets} set{sets === 1 ? "" : "s"} · {logged.exercises.length} move{logged.exercises.length === 1 ? "" : "s"}
@@ -655,8 +656,8 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
             {synced ? "Synced" : "Saved on this device"}
           </p>
         </div>
-        <section className="now done-card" aria-labelledby="saved-list">
-          <h2 className="kicker" id="saved-list" style={{ margin: 0 }}>
+        <section className="card" aria-labelledby="saved-list">
+          <h2 className="card-head" id="saved-list">
             Logged
           </h2>
           <ul className="saved">
@@ -667,10 +668,10 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
               </li>
             ))}
           </ul>
-          <button className="log-btn" type="button" onClick={session.startNext}>
+          <button className="btn btn-primary" type="button" onClick={session.startNext}>
             Start next session
           </button>
-          <button className="tbtn block" type="button" onClick={session.home}>
+          <button className="btn btn-secondary" type="button" onClick={session.home}>
             Back to this week
           </button>
         </section>

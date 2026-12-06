@@ -49,6 +49,20 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole("button", { name: /More about the .* cue/ }).click();
     await expect(page.getByRole("tooltip")).toBeVisible();
   },
+  "workout-resting": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    for (let i = 0; i < 3; i++) await logPrefilled(page);
+    await expect(page.locator('[data-timer="rest"]')).toHaveAttribute("data-state", "run");
+  },
+  "workout-all-logged": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    for (let i = 0; i < 9; i++) await logPrefilled(page);
+    await expect(page.getByRole("button", { name: "Finish session" })).toBeVisible();
+  },
   "loop-playing": async (page) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto("/");
@@ -216,18 +230,23 @@ const states: Record<string, (page: Page) => Promise<void>> = {
   },
 };
 
-// This Week, the preview, Progress and a past session are held to no violations at all. The rest block on serious or critical.
-const STRICT = /^(week|preview|progress|session-detail)(-|$)/;
+/** The states held only to no serious or critical violations, and why. Every other state is held to none at all. */
+const LENIENT: Readonly<Record<string, string>> = {
+  "sign-in": "not restyled yet",
+  "setup-error": "not restyled yet",
+  "workout-all-logged": "no h1, as on main, since an h1 there would move where focus lands",
+};
 
 for (const [state, reach] of Object.entries(states)) {
-  const strict = STRICT.test(state);
+  const lenient = LENIENT[state];
+  const strict = lenient === undefined;
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 1280, height: 800 },
   ]) {
     for (const colorScheme of ["dark", "light"] as const) {
       const name = `${state}-${viewport.width}x${viewport.height}-${colorScheme}`;
-      test(`axe: no ${strict ? "violations of any impact" : "serious or critical violations"}, ${name}`, async ({ page }) => {
+      test(`axe: no ${strict ? "violations of any impact" : `serious or critical violations (${lenient})`}, ${name}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await reach(page);
