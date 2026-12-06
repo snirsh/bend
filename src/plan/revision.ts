@@ -4,7 +4,7 @@ import { at, bad, date, integer, list, object, ParseError, readPlan, text } from
 import { weekStart, type TrainingDay } from "./week.ts";
 
 /** plan_revisions.slots_per_week and the plan's minSessionsPerWeek: 1 to 5. */
-type PerWeek = 1 | 2 | 3 | 4 | 5;
+export type PerWeek = 1 | 2 | 3 | 4 | 5;
 
 /** What plan_revisions.plan holds: the engine plan, and optionally a minimum number of sessions a week. */
 export type RevisionPlan = Plan & { readonly minSessionsPerWeek?: PerWeek };
@@ -23,12 +23,19 @@ export type Proposal = {
 
 export type ParsedProposal = { readonly ok: true; readonly proposal: Proposal } | { readonly ok: false; readonly error: string };
 
+/** plan_revisions.training_days: Sunday (0) to Thursday (4), at least one, none twice. */
+export const readTrainingDays = (v: unknown, path: string): [TrainingDay, ...TrainingDay[]] => {
+  const days = list(v, path).map((d, i) => integer(d, at(path, i), 0, 4) as TrainingDay);
+  const [first, ...rest] = days;
+  if (first === undefined) return bad(path, "must name at least one day");
+  if (new Set(days).size < days.length) bad(path, "must not repeat a day");
+  return [first, ...rest];
+};
+
 const readProposal = (v: unknown): Proposal => {
   const o = object(v, "", ["rationale", "plan", "trainingDays", "slotsPerWeek"], ["effectiveWeek"]);
   const { minSessionsPerWeek, ...engine } = object(o.plan, "plan", ["catalog", "days", "bridgeSwaps"], ["minSessionsPerWeek"]);
-  const trainingDays = list(o.trainingDays, "trainingDays").map((d, i) => integer(d, at("trainingDays", i), 0, 4) as TrainingDay);
-  if (trainingDays.length === 0) bad("trainingDays", "must name at least one day");
-  if (new Set(trainingDays).size < trainingDays.length) bad("trainingDays", "must not repeat a day");
+  const trainingDays = readTrainingDays(o.trainingDays, "trainingDays");
   const effectiveWeek = o.effectiveWeek === undefined ? undefined : date(o.effectiveWeek, "effectiveWeek");
   if (effectiveWeek && weekStart(effectiveWeek) !== effectiveWeek) bad("effectiveWeek", `must be a Sunday, got ${effectiveWeek}`);
   const plan = readPlan(engine, "plan");

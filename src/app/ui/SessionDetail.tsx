@@ -4,7 +4,6 @@ import { findSession, setCount } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, kg, plural } from "./format.ts";
-import { nameOf } from "./useSession.ts";
 
 type Props = {
   readonly history: readonly LoggedSession[];
@@ -21,7 +20,7 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
       <AppBar meta="session history" session={session} back={onBack} backLabel="Progress" />
       <main className="main">
         {logged ? (
-          <Logged session={logged} />
+          <Logged session={logged} nameOf={session.nameOf} />
         ) : (
           <>
             <div className="title">
@@ -38,7 +37,9 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
   );
 };
 
-const Logged = ({ session }: { session: LoggedSession }) => (
+type NameOf = SessionApi["nameOf"];
+
+const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf }) => (
   <>
     <div className="title">
       <h1>Session {session.letter}</h1>
@@ -49,13 +50,13 @@ const Logged = ({ session }: { session: LoggedSession }) => (
     </div>
     <div className="card">
       {session.exercises.map((exercise, i) => (
-        <ExerciseLog key={i} exercise={exercise} />
+        <ExerciseLog key={i} exercise={exercise} nameOf={nameOf} />
       ))}
     </div>
   </>
 );
 
-const ExerciseLog = ({ exercise }: { exercise: LoggedExercise }) => {
+const ExerciseLog = ({ exercise, nameOf }: { exercise: LoggedExercise; nameOf: NameOf }) => {
   const id = useId();
   return (
     <div className="logged-ex">

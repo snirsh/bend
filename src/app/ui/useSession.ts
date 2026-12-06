@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nextSession } from "../../engine/prescribe.ts";
 import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/types.ts";
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
@@ -6,15 +6,23 @@ import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
 import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
+import { weekOf, type ActivePlan } from "../trainer-plan.ts";
 import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress } from "../workout.ts";
 
-/** The real split is still empty, so the dev fixture runs in development until it exists. */
+/** The built-in split is empty, so until the trainer's plan arrives the dev fixture runs in development. */
 const realSplitMissing = Object.values(realPlan.days).every((d) => d.blocks.length === 0);
 export const usingFixture = import.meta.env.DEV && realSplitMissing;
-export const activePlan: Plan = usingFixture ? devFixturePlan : realPlan;
+/** What the app runs on with no trainer plan on the device. */
+const fallbackPlan: Plan = usingFixture ? devFixturePlan : realPlan;
 
-/** The catalog name, or the id for a move the plan does not hold. */
-export const nameOf = (id: ExerciseId): string => activePlan.catalog.find((e) => e.id === id)?.name ?? id;
+/**
+ * The name in the plan's catalog, then in an earlier trainer plan's, then in the built-in one, so a move logged under an
+ * older plan keeps its name. Else the id.
+ */
+const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId): string =>
+  plan.catalog.find((e) => e.id === id)?.name ?? earlier.get(id) ?? fallbackPlan.catalog.find((e) => e.id === id)?.name ?? id;
+
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
 /** History for the finished screen: current sessions, plus this one if it is not already there. */
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
@@ -25,7 +33,7 @@ export type Phase =
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "week"; readonly history: readonly LoggedSession[] }
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
-  | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession };
+  | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession; readonly plan?: Plan | undefined };
 
 /**
  * Stores the session, then reloads history. `guard` is set for the whole call.
@@ -49,21 +57,44 @@ export const finishLoggedSession = async (
   }
 };
 
-const fresh = (history: readonly LoggedSession[]): InProgress => startWorkout(nextSession(history, activePlan, today()), activePlan);
+const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
+
+/**
+ * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
+ * a plan a finished workout held back applies to it. When the engine refuses the history, This Week stays and shows why.
+ */
+export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
+  if (now.kind !== "week" && now.kind !== "finished") return now;
+  try {
+    return { kind: "active", history: now.history, workout: fresh(now.history, held?.plan ?? fallbackPlan) };
+  } catch {
+    return { kind: "week", history: now.history };
+  }
+};
 
 /**
  * Where the app is on load: a workout with sets logged today resumes, so a reload mid-set lands on the set; otherwise
  * this week. The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
  */
-const settle = (history: readonly LoggedSession[], saved: InProgress | null): Phase => {
+const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
   if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
-  nextSession(history, activePlan, today());
+  nextSession(history, plan, today());
   return { kind: "week", history };
 };
 
 export const useSession = () => {
   const [store, setStore] = useState<Store | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  /** The trainer's plan the app runs on, kept on the device. Null runs the built-in plan. */
+  const [active, setActive] = useState<ActivePlan | null>(null);
+  /** The last trainer plan the device knows: stored, then each feed read's answer. Shown between workouts. */
+  const [latest, setLatest] = useState<ActivePlan | null>(null);
+  const applied = active?.plan ?? fallbackPlan;
+  // A workout, and the finished screen after it, run on the plan the workout started from.
+  const plan = (phase.kind === "active" ? phase.workout.plan : phase.kind === "finished" ? phase.plan : undefined) ?? applied;
+  const week = useMemo(() => weekOf(active), [active]);
+  const [earlier, setEarlier] = useState(NO_NAMES);
+  const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const failed = (what: string) => (e: unknown) =>
     setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. Try again before closing the app.`);
@@ -72,14 +103,26 @@ export const useSession = () => {
     let live = true;
     (async () => {
       const s = await openStore();
-      const [stored, saved] = await Promise.all([s.loadHistory(), s.loadInProgress()]);
+      // A plan that cannot be read is no reason to keep the workout from opening: the built-in plan runs instead.
+      const [stored, found, cached, names] = await Promise.all([
+        s.loadHistory(),
+        s.loadInProgress(),
+        // Unreadable, the built-in plan runs until a feed read stores the trainer's answer over it.
+        s.loadPlan().catch(() => null),
+        s.loadPlanNames().catch(() => NO_NAMES),
+      ]);
+      // A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it.
+      const saved = found && !found.plan ? { ...found, plan: fallbackPlan } : found;
       // A workout left unfinished on an earlier day is that day's session: save it, then start today fresh.
       const leftover = saved && saved.prescription.date !== today() ? toLoggedSession(saved) : null;
       if (leftover) await s.finishSession(leftover);
       const history = leftover ? await s.loadHistory() : stored;
       if (!live) return;
       setStore(s);
-      setPhase(settle(history, saved));
+      setActive(cached);
+      setLatest(cached);
+      setEarlier(names);
+      setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
     })().catch((e: unknown) => {
       if (live) setPhase({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
     });
@@ -137,7 +180,7 @@ export const useSession = () => {
     setSaving(false);
     if (result.ok) {
       setSaveError(null);
-      setPhase({ kind: "finished", history: result.history, session });
+      setPhase({ kind: "finished", history: result.history, session, plan: phase.workout.plan });
       return true;
     }
     if (result.committed) {
@@ -146,7 +189,7 @@ export const useSession = () => {
       setSaveError(null);
       setPhase((now) => {
         const history = now.kind === "loading" || now.kind === "failed" ? [] : now.history;
-        return { kind: "finished", history: historyWithSession(history, session), session };
+        return { kind: "finished", history: historyWithSession(history, session), session, plan: phase.workout.plan };
       });
       return true;
     }
@@ -154,16 +197,31 @@ export const useSession = () => {
     return false;
   }, [store, phase, saving]);
 
+  const learn = useCallback((plan: ActivePlan | null) => {
+    setLatest((now) => (now?.id === plan?.id ? now : plan));
+    if (plan) setEarlier((now) => new Map([...now, ...plan.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
+  }, []);
+
+  /** Stores a successful feed read's answer, which shows between workouts. A failed write still uses it, and the next read writes again. */
+  const recordPlan = useCallback(
+    (answer: ActivePlan | null) => {
+      if (!store) return;
+      store.recordPlan(answer).catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e));
+      learn(answer);
+    },
+    [store, learn],
+  );
+
+  /** Shows the last answer. App calls it between workouts only. */
+  const showLatest = useCallback(() => setActive(latest), [latest]);
+
+  /** Starts the next session on the last answer, shown at the same time if a workout held it back. */
   const startNext = useCallback(() => {
     if (phase.kind !== "week" && phase.kind !== "finished") return;
     savingNow.current = false;
-    try {
-      setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history) });
-    } catch {
-      // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
-      setPhase({ kind: "week", history: phase.history });
-    }
-  }, [phase]);
+    setActive(latest);
+    setPhase((now) => startPhase(now, latest));
+  }, [phase.kind, latest]);
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {
@@ -198,7 +256,7 @@ export const useSession = () => {
           if (now.kind === "loading" || now.kind === "failed") return now;
           if (now.kind !== "active" || now.workout.logged.length > 0 || savingNow.current) return { ...now, history };
           try {
-            return { kind: "active", history, workout: fresh(history) };
+            return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
           } catch {
             // The engine refuses the history (the clock moved back past a session): This Week shows why.
             return { kind: "week", history };
@@ -213,5 +271,24 @@ export const useSession = () => {
     [store, phase],
   );
 
-  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile };
+  return {
+    store,
+    phase,
+    saving,
+    saveError,
+    log,
+    roughNight,
+    finish,
+    startNext,
+    home,
+    exportFile,
+    importFile,
+    active,
+    latest,
+    plan,
+    week,
+    nameOf,
+    recordPlan,
+    showLatest,
+  };
 };

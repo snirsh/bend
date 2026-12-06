@@ -35,7 +35,7 @@ export const AppBar = ({ meta, session, back, backLabel = "This week", title }: 
       </div>
       <div className="appbar-end">
         {title !== undefined && brand}
-        {usingFixture && <span className="chip">dev fixture</span>}
+        {usingFixture && session.active === null && <span className="chip">dev fixture</span>}
         <Menu session={session} />
       </div>
     </header>

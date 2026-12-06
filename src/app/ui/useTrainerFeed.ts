@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { land, shownFor, type Landed } from "../reads.ts";
 import { fetchFeed, sendAnswer, type Auth } from "../server.ts";
 import { parseFeedNotes, parsePlanApprovals, type PlanApproval, type TrainerNote } from "../trainer-notes.ts";
+import { parseFeedActivePlan, type ActivePlan } from "../trainer-plan.ts";
 
 export type Verdict = "accept" | "reject";
 
@@ -10,19 +11,20 @@ export type AnswerState = "open" | "sending" | "failed" | Verdict;
 
 export type ShownApproval = { readonly approval: PlanApproval; readonly state: AnswerState };
 
-type Feed = { readonly notes: readonly TrainerNote[]; readonly approvals: readonly PlanApproval[] };
+/** `activePlan` is undefined until a read says, as parseFeedActivePlan reads it. */
+type Feed = { readonly notes: readonly TrainerNote[]; readonly approvals: readonly PlanApproval[]; readonly activePlan: ActivePlan | null | undefined };
 
 /** This sign-in's answers, one per question: the latest attempt. */
 type Answers = { readonly auth: Auth; readonly byQuestion: Readonly<Record<string, ShownApproval>> };
 
-const NONE: Feed = { notes: [], approvals: [] };
+const NONE: Feed = { notes: [], approvals: [], activePlan: undefined };
 
-const parseFeed = (body: unknown): Feed => ({ notes: parseFeedNotes(body), approvals: parsePlanApprovals(body) });
+const parseFeed = (body: unknown): Feed => ({ notes: parseFeedNotes(body), approvals: parsePlanApprovals(body), activePlan: parseFeedActivePlan(body) });
 
 const isVerdict = (state: AnswerState): state is Verdict => state === "accept" || state === "reject";
 
 /**
- * The trainer's latest notes and open plan-approval questions, kept in memory only and shown only while signed in. They are
+ * The trainer's latest notes, open plan-approval questions and active plan, kept in memory only and shown only while signed in. They are
  * read when the app turns signed in while online, again each time the device comes back online, so a read lost to a dropped
  * connection is not the last word, and again after Snir answers. `land` decides which answer lands. Nothing waits on it.
  *
@@ -49,13 +51,17 @@ export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
       const mine = ++reads;
       void fetchFeed().then((body) => live && setState((now) => land(now, auth, mine, body, parseFeed)));
     };
+    // Each time the app is shown again too: a plan the trainer activated while it sat in the background reaches it.
+    const shown = () => document.visibilityState === "visible" && read();
     reread.current = read;
     read();
     window.addEventListener("online", read);
+    document.addEventListener("visibilitychange", shown);
     return () => {
       live = false;
       reread.current = () => {};
       window.removeEventListener("online", read);
+      document.removeEventListener("visibilitychange", shown);
     };
   }, [auth]);
 
@@ -79,5 +85,6 @@ export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
   const open = feed.approvals
     .filter((a) => !answered.some((d) => d.approval.questionId === a.questionId))
     .map((approval) => ({ approval, state: mine[approval.questionId]?.state ?? "open" }));
-  return { notes: feed.notes, approvals: [...answered, ...open], answer };
+  // `feed` is a new object on every read, so its plan can be acted on per read, the same answer read again included.
+  return { feed, notes: feed.notes, approvals: [...answered, ...open], answer };
 };
