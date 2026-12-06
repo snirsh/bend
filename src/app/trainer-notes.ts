@@ -1,5 +1,5 @@
 import type { CalendarDate, SessionLetter } from "../engine/types.ts";
-import { weekStart } from "../plan/week.ts";
+import { weekStart, type Weekday } from "../plan/week.ts";
 import { dateOrNull, isRecord } from "./reads.ts";
 
 /** A note from the trainer, as GET /api/trainer/feed lists it. */
@@ -48,4 +48,36 @@ export const notesFor = (notes: readonly TrainerNote[], letter: SessionLetter, t
     .filter((note) => (note.kind === "week" ? note.weekStart === sunday : note.letter === letter))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, limit);
+};
+
+/** An open question asking Snir to accept or reject the trainer's proposed plan, with what the proposal sets. */
+export type PlanApproval = {
+  readonly questionId: string;
+  /** Plain text, line breaks kept. */
+  readonly body: string;
+  readonly reason: string | null;
+  /** The Sunday the plan starts, or null when the proposal names none. */
+  readonly effectiveWeek: CalendarDate | null;
+  readonly trainingDays: readonly Weekday[];
+  readonly slotsPerWeek: number;
+};
+
+const isWeekday = (v: unknown): v is Weekday => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 6;
+
+const parseApproval = (raw: unknown): PlanApproval | null => {
+  if (!isRecord(raw) || raw.kind !== "plan-approval" || !isRecord(raw.proposal)) return null;
+  if (!Array.isArray(raw.answers) || raw.answers.length > 0) return null;
+  const { id, body } = raw;
+  const { reason, trainingDays, slotsPerWeek } = raw.proposal;
+  const effectiveWeek = dateOrNull(raw.proposal.effectiveWeek);
+  if (typeof id !== "string" || id === "" || typeof body !== "string" || body.trim() === "" || effectiveWeek === undefined) return null;
+  if (!Array.isArray(trainingDays) || trainingDays.length === 0 || !trainingDays.every(isWeekday)) return null;
+  if (typeof slotsPerWeek !== "number" || !Number.isInteger(slotsPerWeek) || slotsPerWeek < 1) return null;
+  return { questionId: id, body, reason: typeof reason === "string" && reason.trim() !== "" ? reason : null, effectiveWeek, trainingDays, slotsPerWeek };
+};
+
+/** The plan-approval questions in a feed body that have no answer yet. Anything malformed, and ordinary questions, are dropped. */
+export const parsePlanApprovals = (body: unknown): readonly PlanApproval[] => {
+  if (!isRecord(body) || !Array.isArray(body.openQuestions)) return [];
+  return body.openQuestions.flatMap((raw: unknown) => parseApproval(raw) ?? []);
 };

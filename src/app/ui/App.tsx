@@ -169,8 +169,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
-  const feed = useTrainerFeed(auth);
-  const { notes, activePlan: offered } = feed;
+  const { notes, approvals, answer, feed } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
+  const offered = feed.activePlan;
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
@@ -245,6 +245,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               history={phase.history}
               session={session}
               notes={notes}
+              approvals={approvals}
+              onAnswer={answer}
               returnSlot={view.returnSlot}
               onPreview={(letter, slot) => setView({ kind: "preview", letter, slot })}
               onProgress={() => setView({ kind: "progress" })}

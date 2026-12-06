@@ -986,6 +986,21 @@ button:disabled {
 .note-card .card-head {
   color: var(--lime);
 }
+.plan-card .btn-secondary:disabled {
+  color: var(--muted);
+}
+.plan-body {
+  margin: 8px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.plan-error {
+  margin-top: 12px;
+}
+/* Apart enough that a thumb meant for one never lands on the other. */
+.plan-card .btn + .btn {
+  margin-top: 16px;
+}
 
 /* Tab bar: fixed to the bottom of the 430 px app column. The column keeps room for it, so it covers nothing. */
 /* Focus and scrollIntoView stop short of the bar. */

@@ -92,6 +92,47 @@ export const trainerNote = (id: string, day: string, body: string, over: Record<
 
 export const trainerFeed = (...notes: unknown[]) => ({ activePlan: null, pendingProposals: [], notes, openQuestions: [] });
 
+export const PLAN_QUESTION_ID = "6f1c2a9e-0000-4000-8000-0000000000a1";
+
+/** A synthetic plan the trainer proposed for the week of 2026-01-11, as the feed's revision shape lists it. */
+const proposedPlan = {
+  id: "6f1c2a9e-0000-4000-8000-0000000000b1",
+  author: "trainer",
+  status: "proposed",
+  reason: "Three sessions held for four weeks.\nTime to add a day of rest between them.",
+  basedOn: null,
+  effectiveWeek: "2026-01-11",
+  trainingDays: [0, 2, 4],
+  slotsPerWeek: 3,
+  plan: { sessions: [] },
+  createdAt: "2026-01-03T12:00:00.000Z",
+};
+
+/**
+ * The feed with no active plan and one proposed plan. Unanswered, its plan-approval question is open. Answered, the question
+ * leaves openQuestions, and a rejected proposal leaves pendingProposals too, as server/trainer.ts lists them.
+ */
+export const planApprovalFeed = (verdict: "accept" | "reject" | null = null) => ({
+  ...trainerFeed(),
+  pendingProposals: verdict === "reject" ? [] : [{ ...proposedPlan, questionId: PLAN_QUESTION_ID, verdict }],
+  openQuestions:
+    verdict === null
+      ? [
+          {
+            id: PLAN_QUESTION_ID,
+            kind: "plan-approval",
+            proposalId: proposedPlan.id,
+            proposal: proposedPlan,
+            body: "Switch to the new plan from next week?",
+            options: ["accept", "reject"],
+            context: null,
+            createdAt: "2026-01-03T12:00:00.000Z",
+            answers: [],
+          },
+        ]
+      : [],
+});
+
 export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregistered";
 
 const NOT_SIGNED_IN = { status: 401, json: { error: "not signed in" } };

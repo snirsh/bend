@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { calendarDate } from "../../src/engine/dates.ts";
 import type { Auth } from "../../src/app/server.ts";
 import { land, shownFor, type Landed } from "../../src/app/reads.ts";
-import { notesFor, parseFeedNotes, type TrainerNote } from "../../src/app/trainer-notes.ts";
+import { notesFor, parseFeedNotes, parsePlanApprovals, type TrainerNote } from "../../src/app/trainer-notes.ts";
 
 /** A note as the feed lists it (server/trainer.ts on the trainer branch). */
 const raw = (over: Record<string, unknown> = {}) => ({
@@ -159,5 +159,84 @@ describe("which feed answer lands, and what shows", () => {
     const state = feedAnswer(feedAnswer(null, before, 3, bodies.first), after, 1, null);
     expect(shown(state, after)).toEqual([]);
     expect(shown(feedAnswer(state, after, 1, bodies.second), after)).toEqual(["Second."]);
+  });
+});
+
+/** An open question as the feed lists it (server/trainer.ts QUESTION): a plan-approval question with its proposal. */
+const question = (over: Record<string, unknown> = {}, proposal: Record<string, unknown> = {}) => ({
+  id: "6f1c2a9e-0000-4000-8000-0000000000a1",
+  kind: "plan-approval",
+  proposalId: "6f1c2a9e-0000-4000-8000-0000000000b1",
+  proposal: {
+    id: "6f1c2a9e-0000-4000-8000-0000000000b1",
+    author: "trainer",
+    status: "proposed",
+    reason: "Three sessions held for four weeks.",
+    basedOn: null,
+    effectiveWeek: "2026-01-11",
+    trainingDays: [0, 2, 4],
+    slotsPerWeek: 3,
+    plan: { sessions: [] },
+    createdAt: "2026-01-04T12:00:00.000Z",
+    ...proposal,
+  },
+  body: "Switch to the new plan from next week?",
+  options: ["accept", "reject"],
+  context: null,
+  createdAt: "2026-01-04T12:00:00.000Z",
+  answers: [],
+  ...over,
+});
+
+const withQuestions = (...openQuestions: unknown[]) => ({ activePlan: null, pendingProposals: [], notes: [], openQuestions });
+
+describe("parsePlanApprovals", () => {
+  test("keeps an unanswered plan-approval question with what its proposal sets", () => {
+    expect(parsePlanApprovals(withQuestions(question()))).toEqual([
+      {
+        questionId: "6f1c2a9e-0000-4000-8000-0000000000a1",
+        body: "Switch to the new plan from next week?",
+        reason: "Three sessions held for four weeks.",
+        effectiveWeek: calendarDate("2026-01-11"),
+        trainingDays: [0, 2, 4],
+        slotsPerWeek: 3,
+      },
+    ]);
+  });
+
+  test("a proposal with no effective week or reason keeps the question, with those left out", () => {
+    const [approval] = parsePlanApprovals(withQuestions(question({}, { effectiveWeek: null, reason: "" })));
+    expect(approval).toMatchObject({ effectiveWeek: null, reason: null });
+  });
+
+  test("an answered question is dropped", () => {
+    const answered = question({ answers: [{ id: "x", body: "accept", createdAt: "2026-01-04T13:00:00.000Z" }] });
+    expect(parsePlanApprovals(withQuestions(answered))).toEqual([]);
+  });
+
+  test("an ordinary question is dropped", () => {
+    expect(parsePlanApprovals(withQuestions(question({ kind: "question", proposalId: null, proposal: null })))).toEqual([]);
+  });
+
+  test("malformed entries are dropped and the rest kept", () => {
+    const malformed = [
+      null,
+      "question",
+      question({ id: "" }),
+      question({ body: "  " }),
+      question({ answers: undefined }),
+      question({ proposal: null }),
+      question({}, { effectiveWeek: "next week" }),
+      question({}, { trainingDays: [] }),
+      question({}, { trainingDays: [0, 7] }),
+      question({}, { slotsPerWeek: "3" }),
+      question({}, { slotsPerWeek: 0 }),
+    ];
+    expect(parsePlanApprovals(withQuestions(...malformed, question())).map((a) => a.questionId)).toEqual(["6f1c2a9e-0000-4000-8000-0000000000a1"]);
+  });
+
+  test("a feed without openQuestions has none", () => {
+    expect(parsePlanApprovals({ notes: [] })).toEqual([]);
+    expect(parsePlanApprovals(null)).toEqual([]);
   });
 });
