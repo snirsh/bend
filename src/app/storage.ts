@@ -1,6 +1,6 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
-import { historyOrder, isFromSheet, markSheet, type FetchedPage } from "./history-sync.ts";
+import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
@@ -20,12 +20,12 @@ export type Store = {
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   /** The seq of the last server session this device has read, 0 before the first. */
   loadHistoryCursor(): Promise<number>;
-  /** The seq of every server row this device has read, so a later read skips it, or null when it has no record yet. */
-  loadReadSeqs(): Promise<ReadonlySet<number> | null>;
+  /** The seq of every server row this device has read, so a later read skips it. */
+  loadReadSeqs(): Promise<ReadonlySet<number>>;
   /**
    * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
-   * the sessions not already stored, exactly as read, marks every one synced, marks spreadsheet ones (markSheet), records
-   * each one's seq and the rows read, keeps the history in historyOrder and moves the cursor forward to `cursor`.
+   * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
+   * the history in historyOrder and moves the cursor forward to `cursor`.
    */
   addFetched(page: FetchedPage): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
@@ -119,7 +119,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
     loadReadSeqs: () =>
       transact(db, [STATE], "readonly", async (tx) => {
         const read: unknown = await done(tx.objectStore(STATE).get(READ_SEQS));
-        return Array.isArray(read) ? new Set(read.filter((n): n is number => typeof n === "number")) : null;
+        return new Set(Array.isArray(read) ? read.filter((n): n is number => typeof n === "number") : []);
       }),
     addFetched: ({ fetched, read, cursor }) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
@@ -127,18 +127,12 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const state = tx.objectStore(STATE);
         const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
         const all = [...stored];
-        const at = new Map(stored.map((s, i) => [sessionKey(s), i]));
-        for (const { session, sheet } of fetched) {
+        const seen = new Set(stored.map(sessionKey));
+        for (const { session } of fetched) {
           const key = sessionKey(session);
-          const i = at.get(key);
-          const before = i === undefined ? undefined : all[i];
-          if (i === undefined) {
-            at.set(key, all.length);
-            all.push(sheet ? markSheet(session) : session);
-          } else if (sheet && before && !isFromSheet(before)) {
-            // A copy that came another way, such as in a backup file, is still spreadsheet data.
-            all[i] = markSheet(before);
-          }
+          if (seen.has(key)) continue;
+          seen.add(key);
+          all.push(session);
         }
         const synced = new Set([...strings(await done(state.get(SYNCED_KEYS))), ...fetched.map(({ session }) => sessionKey(session))]);
         state.put([...synced], SYNCED_KEYS);
@@ -153,7 +147,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         state.put(Object.fromEntries(seqs), SERVER_SEQS);
         const before: unknown = await done(state.get(READ_SEQS));
         state.put([...new Set([...(Array.isArray(before) ? before : []), ...read])], READ_SEQS);
-        // Rewritten only when a stored session moves or is marked; otherwise the new sessions go at the end.
+        // Rewritten only when a stored session moves; otherwise the new sessions go at the end.
         const ordered = historyOrder(all, seqs, synced);
         if (stored.some((s, i) => s !== ordered[i])) {
           await done(sessions.clear());

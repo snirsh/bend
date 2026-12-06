@@ -33,6 +33,7 @@ const SHEET_TOO_BIG = `s.source = 'import_xlsx' and (cardinality(s.tags) > ${MAX
  * A session's sets in their logged order, or null for a spreadsheet session past a size bound (SHEET_TOO_BIG), which is sent
  * with no tags either. Weights go as numeric text, so every value POST /api/sessions took reads back exactly, and no value
  * can fail a cast. A session is sent whole or not at all, never cut down, so a synced session never comes back different.
+ * The one case where a session POST took does not come back is one too big for a reply (MAX_SESSION_BYTES).
  */
 const SETS = `
   case when ${SHEET_TOO_BIG} then null else coalesce((

@@ -4,7 +4,6 @@ import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/ty
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
-import { forEngine, isFromSheet, withSheetMarks } from "../history-sync.ts";
 import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
 import { weekOf, type ActivePlan } from "../trainer-plan.ts";
@@ -36,12 +35,11 @@ export const historyWithSession = (history: readonly LoggedSession[], session: L
 export const mergePulled = (shown: readonly LoggedSession[], pulled: readonly LoggedSession[]): readonly LoggedSession[] => {
   const keys = new Set(pulled.map(sessionKey));
   const merged = [...pulled, ...shown.filter((s) => !keys.has(sessionKey(s)))];
-  // The same session can come back marked as spreadsheet data (isFromSheet), which changes what the engine reads.
   const same =
     merged.length === shown.length &&
     merged.every((s, i) => {
       const before = shown[i];
-      return before !== undefined && sessionKey(s) === sessionKey(before) && isFromSheet(s) === isFromSheet(before);
+      return before !== undefined && sessionKey(s) === sessionKey(before);
     });
   return same ? shown : merged;
 };
@@ -86,7 +84,7 @@ export const finishLoggedSession = async (
   }
 };
 
-const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(forEngine(history), plan, today()), plan);
+const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
 
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
@@ -107,7 +105,7 @@ export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
   if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
-  nextSession(forEngine(history), plan, today());
+  nextSession(history, plan, today());
   return { kind: "week", history };
 };
 
@@ -282,11 +280,10 @@ export const useSession = () => {
       if (importing.current) return { ok: false, message: "An import is already running." };
       importing.current = true;
       try {
-        const text = await file.text();
-        const parsed = parseBackup(text, today());
+        const parsed = parseBackup(await file.text(), today());
         if (!parsed.ok) return { ok: false, message: parsed.error };
         // Against what is stored now, not the history on screen, which may be older.
-        const { added, duplicates } = mergeHistory(await store.loadHistory(), withSheetMarks(text, parsed.backup.sessions));
+        const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
         await store.addSessions(added);
         const history = await store.loadHistory();
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with

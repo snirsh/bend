@@ -99,3 +99,18 @@ export const serverSessions = async (
 
 /** Wakes the app as coming back into view does, which runs a sync. */
 export const wake = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+
+/** The history cursor the app keeps in IndexedDB, 0 before its first read. Call it once the app has opened its storage. */
+export const savedCursor = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction("state").objectStore("state").get("historyCursor");
+          get.onsuccess = () => resolve(typeof get.result === "number" ? get.result : 0);
+          get.onerror = () => reject(get.error);
+        };
+      }),
+  );

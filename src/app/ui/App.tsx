@@ -7,7 +7,6 @@ import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
-import { forEngine } from "../history-sync.ts";
 import { nextPreview, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
@@ -350,8 +349,7 @@ const Active = ({
   notes: readonly TrainerNote[];
   onLog: (set: LoggedSet) => void;
 }) => {
-  // "Last time" and the prefilled reps and RIR come from what the engine reads, not spreadsheet sets of an app lift.
-  const next = upNext(workout, forEngine(history));
+  const next = upNext(workout, history);
   const slot = next?.slot;
   const { letter, mode, date } = workout.prescription;
   const forToday = notesFor(notes, letter, date);

@@ -1,28 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
-import { parseBackup, sessionKey, toBackup } from "../../src/app/backup.ts";
-import {
-  forEngine,
-  fromServer,
-  isFromSheet,
-  markSheet,
-  pullHistory,
-  REREAD,
-  UNKNOWN_RIR,
-  withSheetMarks,
-  type PageAnswer,
-  type Pull,
-} from "../../src/app/history-sync.ts";
+import { sessionKey, toBackup } from "../../src/app/backup.ts";
+import { fromServer, pullHistory, REREAD, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
 import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
 import { historyWithSession, mergePulled, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
 import { today } from "../../src/app/today.ts";
-import { startWorkout, upNext } from "../../src/app/workout.ts";
-import { previewDay, todaysStart } from "../../src/app/preview.ts";
+import { startWorkout } from "../../src/app/workout.ts";
+import { previewDay } from "../../src/app/preview.ts";
 import { nextSession, prescribeDay } from "../../src/engine/index.ts";
 import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
-import { plan } from "../../src/plan/plan.ts";
 import { DEFAULT_WEEK, plusDays } from "../../src/plan/week.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
@@ -31,7 +19,6 @@ import { softAuthenticator } from "../server/authenticator.ts";
 import { provisioned, register } from "../server/harness.ts";
 
 const TODAY = day(30);
-const DUMBBELL_ID = plan.catalog.find((e) => e.equipment === "dumbbell")!.id;
 const a = session(day(0), "A", [ex(ids.bench, same(3, 60, 8, 2)), ex(ids.row, same(3, 50, 12, 1))]);
 const b = rough(day(2), "B", [ex(ids.squat, same(3, 80, 8, 2))]);
 const c = session(day(4), "C", [ex(ids.rdl, same(2, 100, 6, 3))]);
@@ -79,6 +66,12 @@ const nothingSent = async (store: Store) => {
   return { run, sent };
 };
 
+/** `synced(seq, s)` with its first set changed by `over`. */
+const withFirstSet = (seq: number, s: LoggedSession, over: Record<string, unknown>) => {
+  const row = synced(seq, s);
+  return { ...row, sets: row.sets.map((set, i) => (i === 0 ? { ...set, ...over } : set)) };
+};
+
 describe("fromServer", () => {
   test("a synced session maps back to the session that was sent", () => {
     for (const s of [a, b, c]) {
@@ -88,113 +81,40 @@ describe("fromServer", () => {
     }
   });
 
-  test("sets not done, or with no weight or reps, are dropped, then exercises with no sets, then a session with none", () => {
-    const mapped = fromServer(
-      sheet(1, day(1), "A", [
-        sheetSet(1, "bench", 1, 60, 8),
-        sheetSet(1, "bench", 2, null, null, { done: false }),
-        sheetSet(1, "bench", 3, 60, 8, { done: false }),
-        sheetSet(2, "row", 1, null, 10),
-        sheetSet(2, "row", 2, 50, null),
-        sheetSet(3, "rdl", 1, 100, 6),
-      ]),
-      TODAY,
-    );
-    expect(mapped).toEqual(session(day(1), "A", [ex(ids.bench, [{ weight: 60, reps: 8, rir: UNKNOWN_RIR }]), ex(ids.rdl, [{ weight: 100, reps: 6, rir: UNKNOWN_RIR }])]));
-    expect(fromServer(sheet(1, day(1), "A", [sheetSet(1, "bench", 1, null, null, { done: false })]), TODAY)).toBeNull();
-    expect(fromServer(sheet(1, day(1), "A", []), TODAY)).toBeNull();
-  });
-
-  test("a set with no RIR keeps its weight and reps but never raises the weight", () => {
-    // Bench's range is 8-10: three sets of 10 at RIR 2 or less would add load.
-    const topOfRange = (rir: number | null) =>
-      sheet(
-        1,
-        day(0),
-        "A",
-        [1, 2, 3].map((n) => sheetSet(1, "bench", n, 60, 10, { rir })),
-      );
-    const unknown = fromServer(topOfRange(null), TODAY);
-    expect(unknown?.exercises[0]?.sets).toEqual(same(3, 60, 10, UNKNOWN_RIR));
-    expect(weightOf([unknown!], "A", ids.bench, day(2))).toBe(60);
-    // The same sets with a logged RIR of 2 do add load, so the rule is what holds it back.
-    expect(weightOf([fromServer(topOfRange(2), TODAY)!], "A", ids.bench, day(2))).toBe(62.5);
-  });
-
-  test("a session without a rotation letter is left out, so the rotation follows the lettered ones", () => {
-    const lettered = fromServer(sheet(1, day(0), "A", [sheetSet(1, "bench", 1, 60, 8)]), TODAY);
-    expect(fromServer(sheet(2, day(1), "Intro", [sheetSet(1, "bench", 1, 90, 8)]), TODAY)).toBeNull();
-    expect(fromServer({ ...synced(3, a), letter: "D" }, TODAY)).toBeNull();
-    expect(nextSession([lettered!], fixturePlan, TODAY).letter).toBe("B");
-  });
-
-  test("a set with no exercise id is dropped; an id the plan does not hold is kept and never prescribed from", () => {
-    const mapped = fromServer(sheet(1, day(0), "A", [sheetSet(1, null, 1, 500, 8), sheetSet(2, "goblet-squat", 1, 24, 10), sheetSet(3, "bench", 1, 60, 8)]), TODAY);
-    expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([exerciseId("goblet-squat"), ids.bench]);
-    const prescription = prescribeDay([mapped!], fixturePlan, day(2), "A");
-    expect(prescription.exercises.map((e) => e.exerciseId)).not.toContain("goblet-squat");
-    expect(weightOf([mapped!], "A", ids.row, day(2))).toBeNull();
-  });
-
-  test("from the spreadsheet, a dumbbell move's sets are dropped whatever their basis, and a set above 500 kg is dropped", () => {
-    const mapped = fromServer(
-      sheet(1, day(0), "A", [
-        sheetSet(1, DUMBBELL_ID, 1, 24, 12, { weightBasis: "combined" }),
-        sheetSet(1, DUMBBELL_ID, 2, 12, 12),
-        sheetSet(2, "bench", 1, 800, 8),
-        sheetSet(2, "bench", 2, 500, 8),
-        sheetSet(2, "bench", 3, 80, 8),
-      ]),
-      TODAY,
-    );
-    expect(mapped?.exercises).toEqual([
-      ex(
-        ids.bench,
-        [500, 80].map((weight) => ({ weight, reps: 8, rir: UNKNOWN_RIR })),
-      ),
-    ]);
-  });
-
-  test("a synced session keeps its dumbbell and heavy sets, as the app logged them", () => {
-    const logged = session(day(0), "A", [ex(exerciseId(DUMBBELL_ID), same(2, 12, 12, 2)), ex(ids.bench, same(1, 800, 8, 2))]);
-    expect(fromServer(synced(1, logged), TODAY)).toEqual(logged);
-  });
-
-  test("a set with a weight basis is dropped, as the app's weights have none", () => {
-    const mapped = fromServer(
-      sheet(1, day(0), "B", [
-        sheetSet(1, "raise", 1, 24, 15, { weightBasis: "combined" }),
-        sheetSet(1, "raise", 2, 12, 15, { weightBasis: "per_hand" }),
-        sheetSet(1, "raise", 3, 10, 15),
-        sheetSet(2, "squat", 1, 80, 8, { weightBasis: "combined" }),
-      ]),
-      TODAY,
-    );
-    expect(mapped?.exercises).toEqual([ex(ids.raise, [{ weight: 10, reps: 15, rir: UNKNOWN_RIR }])]);
+  test("a spreadsheet row is left out, whatever it holds", () => {
+    expect(fromServer(sheet(1, day(1), "A", [sheetSet(1, "bench", 1, 60, 8, { rir: 2 })]), TODAY)).toBeNull();
+    expect(fromServer({ ...synced(1, a), source: "import_xlsx" }, TODAY)).toBeNull();
   });
 
   test.each<[string, Record<string, unknown>]>([
-    ["a weight of 0", { weight: 0 }],
-    ["a negative weight", { weight: -20 }],
+    ["not done", { done: false }],
+    ["no weight", { weight: null }],
+    ["no reps", { reps: null }],
+    ["no RIR", { rir: null }],
+    ["no exercise id", { exerciseId: null }],
+    ["an empty exercise id", { exerciseId: "" }],
+    ["a weight basis", { weightBasis: "combined" }],
+    ["an unknown weight basis", { weightBasis: "per_side" }],
+    ["a weight of 0", { weight: "0" }],
+    ["a negative weight", { weight: "-20" }],
     ["a weight that is not a number", { weight: "sixty" }],
     ["negative reps", { reps: -1 }],
     ["fractional reps", { reps: 8.5 }],
     ["an RIR above 10", { rir: 11 }],
     ["a fractional RIR", { rir: 1.5 }],
     ["done that is not true", { done: "yes" }],
-    ["an empty exercise id", { exerciseId: "" }],
-    ["an unknown weight basis", { weightBasis: "per_side" }],
     ["no exercise order", { exerciseOrder: null }],
-  ])("a set with %s is dropped", (_, over) => {
-    const mapped = fromServer(sheet(1, day(0), "A", [{ ...sheetSet(1, "bench", 1, 60, 8), ...over }, sheetSet(2, "row", 1, 50, 10)]), TODAY);
-    expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([ids.row]);
+  ])("an app session with a set with %s is left out whole, never cut down", (_, over) => {
+    expect(fromServer(withFirstSet(1, a, over), TODAY)).toBeNull();
   });
 
   test.each<[string, unknown]>([
     ["dated after today", synced(1, { ...a, date: day(31) })],
     ["dated on no real day", { ...synced(1, a), date: "2026-02-30" }],
     ["dated infinity", { ...synced(1, a), date: "infinity" }],
-    ["sent without its sets", { ...synced(1, a), sets: null }],
+    ["sent without its sets", { ...synced(1, a), sets: null, tooLarge: true }],
+    ["with no sets", { ...synced(1, a), sets: [] }],
+    ["without a rotation letter", { ...synced(1, a), letter: "D" }],
     ["with no tags list", { ...synced(1, a), tags: null }],
     ["not an object", "session"],
     ["null", null],
@@ -202,12 +122,19 @@ describe("fromServer", () => {
     expect(fromServer(raw, TODAY)).toBeNull();
   });
 
+  test("an exercise id the plan does not hold is kept, and never prescribed from", () => {
+    const mapped = fromServer(synced(1, session(day(0), "A", [ex(exerciseId("goblet-squat"), same(1, 24, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))])), TODAY);
+    expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([exerciseId("goblet-squat"), ids.bench]);
+    expect(prescribeDay([mapped!], fixturePlan, day(2), "A").exercises.map((e) => e.exerciseId)).not.toContain("goblet-squat");
+  });
+
   test("a session dated today is kept, and tags other than rough-night are dropped", () => {
     expect(fromServer({ ...synced(1, { ...a, date: TODAY }), tags: ["rough-night", "late"] }, TODAY)).toEqual({ ...a, date: TODAY, tags: ["rough-night"] });
   });
 
   test("two exercises at one order with different ids stay two exercises", () => {
-    const mapped = fromServer(sheet(1, day(0), "A", [sheetSet(1, "bench", 1, 60, 8), sheetSet(1, "row", 2, 50, 10)]), TODAY);
+    const row = synced(1, a);
+    const mapped = fromServer({ ...row, sets: row.sets.map((set) => ({ ...set, exerciseOrder: 1 })) }, TODAY);
     expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([ids.bench, ids.row]);
   });
 });
@@ -251,14 +178,11 @@ describe("pullHistory", () => {
     expect(await pullHistory(store, server(late).fetchPage, TODAY)).toEqual(complete([a, b]));
   });
 
-  test("a row stored before is not mapped again, so a different reading of it later adds nothing", async () => {
+  test("a row read before is not mapped again, so a different reading of it later adds nothing", async () => {
     const store = await storeWith();
-    await pullHistory(store, server([sheet(101, day(1), "A", [sheetSet(1, "bench", 1, 60, 8)])]).fetchPage, TODAY);
+    await pullHistory(store, server([synced(101, a)]).fetchPage, TODAY);
     // The same seq read again maps to another session, as it would after a change to the rules.
-    const reread = server([sheet(101, day(1), "A", [sheetSet(1, "bench", 1, 62.5, 8)])]);
-    expect(await pullHistory(store, reread.fetchPage, TODAY)).toEqual(
-      complete([markSheet(session(day(1), "A", [ex(ids.bench, [{ weight: 60, reps: 8, rir: UNKNOWN_RIR }])]))]),
-    );
+    expect(await pullHistory(store, server([synced(101, b)]).fetchPage, TODAY)).toEqual(complete([a]));
   });
 
   test("a stored session that reads as ahead after the clock moves back does not hold the read", async () => {
@@ -287,10 +211,9 @@ describe("pullHistory", () => {
     expect((await nothingSent(store)).sent).toEqual([]);
   });
 
-  test("no session read from the server is ever sent back, a mapped spreadsheet session included", async () => {
+  test("no session read from the server is ever sent back", async () => {
     const store = await storeWith();
-    const sheetRows = [sheet(1, day(0), "A", [sheetSet(1, "bench", 1, 60, 8), sheetSet(1, "bench", 2, null, null, { done: false })]), synced(2, b)];
-    await pullHistory(store, server(sheetRows).fetchPage, TODAY);
+    await pullHistory(store, server([synced(1, a), synced(2, b)]).fetchPage, TODAY);
     expect(await store.loadHistory()).toHaveLength(2);
     const { run, sent } = await nothingSent(store);
     expect(sent).toEqual([]);
@@ -347,7 +270,7 @@ describe("pullHistory", () => {
   test("a rejected page records no read seq, and a valid retry imports its rows", async () => {
     const store = await storeWith();
     expect(await pullHistory(store, async () => ok({ sessions: [synced(101, a)], next: 7 }), TODAY)).toEqual({ kind: "failed" });
-    expect(await store.loadReadSeqs()).toBeNull();
+    expect(await store.loadReadSeqs()).toEqual(new Set());
     expect(await pullHistory(store, server([synced(101, a)]).fetchPage, TODAY)).toEqual(complete([a]));
     expect(await store.loadReadSeqs()).toEqual(new Set([101]));
   });
@@ -358,18 +281,6 @@ describe("pullHistory", () => {
     expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual(complete([c]));
     expect(await store.loadReadSeqs()).toEqual(new Set([102]));
     expect(await pullHistory(store, server(rows).fetchPage, day(40))).toEqual(complete([c, { ...a, date: day(40) }]));
-  });
-
-  test("a device with no record of what it read reads from the start once", async () => {
-    const real = await storeWith();
-    // As an earlier build left it: a cursor, but no record of the rows read.
-    const old = { ...real, loadHistoryCursor: async () => 200, loadReadSeqs: async () => null };
-    const first = server([synced(101, a)]);
-    await pullHistory(old, first.fetchPage, TODAY);
-    expect(first.asked).toEqual([0]);
-    const later = server([synced(101, a)]);
-    await pullHistory({ ...old, loadReadSeqs: real.loadReadSeqs }, later.fetchPage, TODAY);
-    expect(later.asked).toEqual([200 - REREAD]);
   });
 
   test("a session dated further ahead is left out and the cursor moves past it", async () => {
@@ -405,7 +316,8 @@ describe("a round trip through the server", () => {
       insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, weight_basis, reps, rir, done)
       select s.id, 1, 'curl', 'Curl', 1, 40, null, 12, null, true from s`);
 
-    const all = [a, b, c, odd, markSheet(session(day(6), "B", [ex(ids.curl, [{ weight: 40, reps: 12, rir: UNKNOWN_RIR }])]))];
+    // The spreadsheet row is read past and never stored.
+    const all = [a, b, c, odd];
     expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
     expect((await nothingSent(store)).sent).toEqual([]);
     expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
@@ -418,122 +330,40 @@ describe("weights and whole sessions", () => {
     expect(fromServer(row, TODAY)).toEqual(a);
   });
 
-  test("an app session with any set the rules refuse is left out whole; a spreadsheet one loses only that set", () => {
-    const broken = (source: string) => {
-      const row = synced(1, a);
-      return { ...row, source, sets: row.sets.map((set, i) => (i === 0 ? { ...set, weightBasis: "combined" } : set)) };
-    };
-    expect(fromServer(broken("sync"), TODAY)).toBeNull();
-    expect(fromServer(broken("app"), TODAY)).toBeNull();
-    expect(fromServer(broken("import_xlsx"), TODAY)?.exercises.flatMap((e) => e.sets)).toHaveLength(a.exercises.flatMap((e) => e.sets).length - 1);
+  test("every app source is read whole or left out whole", () => {
+    for (const source of ["app", "sync", "import"]) {
+      expect(fromServer({ ...synced(1, a), source }, TODAY)).toEqual(a);
+      expect(fromServer({ ...withFirstSet(1, a, { weightBasis: "combined" }), source }, TODAY)).toBeNull();
+    }
   });
 });
 
-describe("spreadsheet sets and app history", () => {
-  // Bench's range is 8-10. App history logs 60 kg; a later spreadsheet row says 100 kg.
+describe("spreadsheet rows", () => {
+  // Bench's range is 8-10. App history logs 60 kg; a later spreadsheet row says 100 kg and logs a squat.
   const app = session(day(25), "A", [ex(ids.bench, same(3, 60, 8, 2))]);
-  const sheetRow = (seq: number) => sheet(seq, day(27), "B", [sheetSet(1, "bench", 1, 100, 8), sheetSet(2, "squat", 1, 80, 8)]);
-  const asRead = markSheet(
-    session(day(27), "B", [ex(ids.bench, [{ weight: 100, reps: 8, rir: UNKNOWN_RIR }]), ex(ids.squat, [{ weight: 80, reps: 8, rir: UNKNOWN_RIR }])]),
-  );
-  const engineWeight = (history: readonly LoggedSession[], letter: "A" | "B", id: string) => weightOf(forEngine(history), letter, id);
+  // With RIR, as a later importer might store it, so only the source keeps it out.
+  const sheetRow = (seq: number) => sheet(seq, day(27), "B", [sheetSet(1, "bench", 1, 100, 8, { rir: 2 }), sheetSet(2, "squat", 1, 80, 8, { rir: 2 })]);
 
-  test.each<[string, (store: Store) => Promise<unknown>]>([
-    ["sheet read first", (store) => pullHistory(store, server([sheetRow(1), synced(2, app)]).fetchPage, TODAY)],
-    ["app read first", (store) => pullHistory(store, server([synced(1, app), sheetRow(2)]).fetchPage, TODAY)],
-    [
-      "sheet read in an earlier run",
-      async (store) => {
-        await pullHistory(store, server([sheetRow(1)]).fetchPage, TODAY);
-        await pullHistory(store, server([sheetRow(1), synced(2, app)]).fetchPage, TODAY);
-      },
-    ],
-  ])("a spreadsheet set never sets the weight of a lift with app history (%s): 60 kg stays 60, not 100", async (_, read) => {
+  test("a spreadsheet row is read past: the cursor moves, nothing is stored and nothing is sent", async () => {
     const store = await storeWith();
-    await read(store);
-    const history = await store.loadHistory();
-    // Stored exactly as read; only the engine's view leaves the bench out of the spreadsheet session.
-    expect(history).toEqual([app, asRead]);
-    expect(weightOf(history, "A", ids.bench)).toBe(100);
-    expect(engineWeight(history, "A", ids.bench)).toBe(60);
-    // The squat, with no app history, still seeds its first weight from the spreadsheet.
-    expect(engineWeight(history, "B", ids.squat)).toBe(80);
+    expect(await pullHistory(store, server([synced(1, app), sheetRow(2)]).fetchPage, TODAY)).toEqual(complete([app]));
+    expect(await snapshot(store)).toEqual({ history: [app], synced: new Set([sessionKey(app)]), cursor: 2, read: new Set([1, 2]) });
+    expect((await nothingSent(store)).sent).toEqual([]);
   });
 
-  test("This Week, Up next and Start, through previewDay and todaysStart, prescribe the app weight", async () => {
+  test("a spreadsheet row changes no prescription: the app's 60 kg stays, and a lift only the spreadsheet logs has no weight", async () => {
     const store = await storeWith();
     await pullHistory(store, server([synced(1, app), sheetRow(2)]).fetchPage, TODAY);
-    const history = await store.loadHistory();
-    const preview = previewDay(history, fixturePlan, DEFAULT_WEEK, TODAY, "A", [], new Map());
+    const preview = previewDay(await store.loadHistory(), fixturePlan, DEFAULT_WEEK, TODAY, "A", [], new Map());
     expect(preview.kind === "ready" && preview.exercises.find((e) => e.exerciseId === ids.bench)?.weight).toBe(60);
-    expect(todaysStart(history, fixturePlan, DEFAULT_WEEK, TODAY)).toMatchObject({ kind: "start", letter: "C" });
+    expect(weightOf(await store.loadHistory(), "B", ids.squat)).toBeNull();
   });
 
-  test("a workout's last-time values come from what the engine reads", async () => {
+  test("a spreadsheet row dated a day ahead does not hold the read", async () => {
     const store = await storeWith();
-    await pullHistory(store, server([synced(1, app), sheetRow(2)]).fetchPage, TODAY);
-    const history = await store.loadHistory();
-    const workout = startWorkout(prescribeDay(forEngine(history), fixturePlan, TODAY, "A"), fixturePlan);
-    expect(upNext(workout, forEngine(history))?.last).toEqual({ weight: 60, reps: 8, rir: 2 });
-  });
-
-  test("a pull that only marks a session shown on screen as spreadsheet data reaches the screen", () => {
-    const plain = fromServer(sheetRow(2), TODAY)!;
-    const phase: Phase = { kind: "week", history: [app, plain] };
-    const marked = withPulledHistory(phase, [app, markSheet(plain)]);
-    expect(marked).not.toBe(phase);
-    expect(marked.kind === "week" && marked.history.map(isFromSheet)).toEqual([false, true]);
-  });
-
-  test("a backup keeps its spreadsheet marks through export and import, before any read", async () => {
-    const first = await storeWith();
-    await pullHistory(first, server([synced(1, app), sheetRow(2)]).fetchPage, TODAY);
-    const text = JSON.stringify(toBackup(await first.loadHistory(), "2026-01-30T12:00:00.000Z"));
-    const parsed = parseBackup(text, TODAY);
-    if (!parsed.ok) throw new Error(parsed.error);
-    const restored = withSheetMarks(text, parsed.backup.sessions);
-    expect(restored.map(isFromSheet)).toEqual([false, true]);
-    expect(engineWeight(restored, "A", ids.bench)).toBe(60);
-  });
-
-  test("a lift logged here offline is kept from the spreadsheet at once, before any read", async () => {
-    const store = await storeWith();
-    await pullHistory(store, server([sheetRow(1)]).fetchPage, TODAY);
-    // Logged offline as a rough night, so it is not counted: before the view, the spreadsheet's 100 kg would set the weight.
-    await store.finishSession(rough(day(28), "A", [ex(ids.bench, same(3, 60, 8, 2))]));
-    expect(engineWeight(await store.loadHistory(), "A", ids.bench)).toBe(60);
-  });
-
-  test("the store never changes a spreadsheet session, so its key stays the one the server knows", async () => {
-    const store = await storeWith();
-    await pullHistory(store, server([sheetRow(1)]).fetchPage, TODAY);
-    await store.finishSession(session(day(28), "A", [ex(ids.bench, same(3, 60, 8, 2))]));
-    await pullHistory(store, server([sheetRow(1)]).fetchPage, TODAY);
-    const history = await store.loadHistory();
-    expect(history.filter(isFromSheet)).toEqual([asRead]);
-    expect(history.map(sessionKey)).toContain(sessionKey(fromServer(sheetRow(1), TODAY)!));
-  });
-
-  test("a backup restored on a new device sends no spreadsheet session, and the read marks the copy", async () => {
-    const first = await storeWith();
-    await pullHistory(first, server([sheetRow(1), synced(2, app)]).fetchPage, TODAY);
-    const backup = parseBackup(JSON.stringify(toBackup(await first.loadHistory(), "2026-01-30T12:00:00.000Z")), TODAY);
-    if (!backup.ok) throw new Error(backup.error);
-    const restored = await storeWith(backup.backup.sessions);
-    await pullHistory(restored, server([sheetRow(1), synced(2, app)]).fetchPage, TODAY);
-    expect((await nothingSent(restored)).sent).toEqual([]);
-    expect(engineWeight(await restored.loadHistory(), "A", ids.bench)).toBe(60);
-  });
-
-  test("a spreadsheet session left with no lift keeps its date and letter, so the rotation does not move", async () => {
-    const store = await storeWith();
-    await pullHistory(store, server([synced(1, app), sheet(2, day(27), "B", [sheetSet(1, "bench", 1, 100, 8)])]).fetchPage, TODAY);
-    const view = forEngine(await store.loadHistory());
-    expect(view.map((s) => [s.letter, s.exercises.length])).toEqual([
-      ["A", 1],
-      ["B", 0],
-    ]);
-    expect(nextSession(view, fixturePlan, TODAY).letter).toBe("C");
+    const ahead = sheet(1, day(31), "A", [sheetSet(1, "bench", 1, 100, 8, { rir: 2 })]);
+    expect(await pullHistory(store, server([ahead, synced(2, app)]).fetchPage, TODAY)).toEqual(complete([app]));
+    expect(await store.loadReadSeqs()).toEqual(new Set([1, 2]));
   });
 });
 
@@ -600,7 +430,7 @@ describe("same-date order", () => {
   test("when two server rows map to one session, the lowest seq places it, whatever order the pages arrive in", async () => {
     const inOrder = await storeWith();
     const page = (cursor: number, ...rows: [LoggedSession, number][]) => ({
-      fetched: rows.map(([session, seq]) => ({ session, seq, sheet: false })),
+      fetched: rows.map(([session, seq]) => ({ session, seq })),
       read: rows.map(([, seq]) => seq),
       cursor,
     });
@@ -627,8 +457,8 @@ describe("same-date order", () => {
 describe("addFetched", () => {
   test("never moves the cursor back", async () => {
     const store = await storeWith();
-    await store.addFetched({ fetched: [{ session: a, seq: 9, sheet: false }], read: [9], cursor: 9 });
-    await store.addFetched({ fetched: [{ session: b, seq: 4, sheet: false }], read: [4], cursor: 4 });
+    await store.addFetched({ fetched: [{ session: a, seq: 9 }], read: [9], cursor: 9 });
+    await store.addFetched({ fetched: [{ session: b, seq: 4 }], read: [4], cursor: 4 });
     expect(await snapshot(store)).toEqual({ history: [a, b], synced: new Set([a, b].map(sessionKey)), cursor: 9, read: new Set([9, 4]) });
   });
 });
@@ -675,20 +505,6 @@ describe("syncRunner with history", () => {
     expect(sync.events).toEqual(["fetch 0"]);
   });
 
-  test("a spreadsheet session that reached another device through a backup is not sent from there", async () => {
-    const rows = [sheet(1, day(0), "A", [sheetSet(1, "bench", 1, 60, 8)])];
-    const first = await storeWith();
-    await pullHistory(first, server(rows).fetchPage, TODAY);
-    const backup = parseBackup(JSON.stringify(toBackup(await first.loadHistory(), "2026-01-30T12:00:00.000Z")), TODAY);
-    if (!backup.ok) throw new Error(backup.error);
-    const second = await storeWith(backup.backup.sessions);
-    const sync = runner(second, signedIn, server(rows).fetchPage);
-    await sync.run();
-    expect(sync.events).toEqual(["fetch 0"]);
-    // The backup's copy has the key the server knows, so the read marks it as spreadsheet data and it is never sent.
-    expect(await second.loadHistory()).toEqual(backup.backup.sessions.map(markSheet));
-  });
-
   test("signed out, nothing is read", async () => {
     const store = await storeWith();
     const sync = runner(store, () => ({ kind: "signed-out", registered: true }), server([synced(1, a)]).fetchPage);
@@ -698,13 +514,12 @@ describe("syncRunner with history", () => {
   });
 
   test("a read held at a session ahead of today sends nothing, so a copy of a session after it is not sent", async () => {
-    // The runner reads the device's date. seq 1 is dated tomorrow; seq 2 is a spreadsheet session from yesterday that this
-    // device holds from a backup.
+    // The runner reads the device's date. seq 1 is dated tomorrow; seq 2 is yesterday's session, which the server stored but
+    // whose reply this device never got.
     const now = today();
-    const sheetRow = sheet(2, plusDays(now, -1), "A", [sheetSet(1, "bench", 1, 60, 8)]);
-    const copy = fromServer(sheetRow, now)!;
-    const store = await storeWith([copy]);
-    const sync = runner(store, signedIn, server([synced(1, { ...b, date: plusDays(now, 1) }), sheetRow]).fetchPage);
+    const yesterday = { ...a, date: plusDays(now, -1) };
+    const store = await storeWith([yesterday]);
+    const sync = runner(store, signedIn, server([synced(1, { ...b, date: plusDays(now, 1) }), synced(2, yesterday)]).fetchPage);
     await sync.run();
     expect(sync.events).toEqual(["fetch 0"]);
     expect(await store.loadHistoryCursor()).toBe(0);

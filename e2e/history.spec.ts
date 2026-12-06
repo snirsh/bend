@@ -2,15 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { sessionKey } from "../src/app/backup.ts";
 import type { LoggedSession } from "../src/engine/types.ts";
 import { finishEarly, mockServer, openWorkout, savedHistory, savedSyncedKeys, syncLine, tab, weightInput } from "./helpers.ts";
-import { serverSessions, sheetSession, syncedSession, wake } from "./server-history.ts";
+import { savedCursor, serverSessions, sheetSession, syncedSession, wake } from "./server-history.ts";
 
-// Wednesday. The spreadsheet's last session was Monday's A, so today is B.
+// Wednesday. The last session on the server was Monday's A, so today is B.
 const WEDNESDAY = new Date("2026-01-07T12:00:00");
 
-/** Spreadsheet history: an intro workout with no rotation letter, then Monday's A. */
-const SHEET = [
+/** Server history: a spreadsheet intro workout, which the app reads past, then Monday's A synced from another device. */
+const HISTORY = [
   sheetSession(1, "2026-01-02", "Intro", ["smith-squat", 200, 8]),
-  sheetSession(2, "2026-01-05", "A", ["smith-squat", 80, 8], ["chest-supported-row", 60, 10], ["bench-press", 60, 8]),
+  syncedSession(2, "2026-01-05", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
 ];
 
 test.beforeEach(async ({ page }) => {
@@ -33,7 +33,7 @@ const upNextTarget = (page: Page, move: string) =>
 
 test("history read from the server prescribes weights: Up next and the workout show them, not a starting weight to pick", async ({ page }) => {
   await mockServer(page, "signed-in");
-  await serverSessions(page, [...SHEET]);
+  await serverSessions(page, [...HISTORY]);
   await openWithHistory(page, 1);
 
   await tab(page, "Up next").click();
@@ -49,23 +49,38 @@ test("history read from the server prescribes weights: Up next and the workout s
   await expect(page.getByText("pick a starting weight")).toHaveCount(0);
 });
 
-test("a later spreadsheet weight never sets a lift the app has logged: Up next keeps the app's weight", async ({ page }) => {
+test("a later spreadsheet row changes nothing: Up next keeps the app's weight and rotation", async ({ page }) => {
   await mockServer(page, "signed-in");
   await serverSessions(page, [
     syncedSession(1, "2026-01-03", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
     // Two days later the spreadsheet says the bench went to 100 kg.
     sheetSession(2, "2026-01-05", "B", ["bench-press", 100, 8]),
   ]);
-  await openWithHistory(page, 2);
+  await openWithHistory(page, 1);
 
   await tab(page, "Up next").click();
-  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
   await expect(upNextTarget(page, "Bench press")).toHaveText("60 kg");
+});
+
+test("a lift whose only history is in the spreadsheet still asks for a starting weight", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  // Done sets with RIR, as a later importer might store them, so only the source keeps the row out.
+  const row = sheetSession(1, "2026-01-05", "A", ["smith-squat", 80, 8], ["bench-press", 60, 8]);
+  await serverSessions(page, [{ ...row, sets: row.sets.filter((set) => set.done).map((set) => ({ ...set, rir: 2 })) }]);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // The read has landed once the cursor has moved past the row.
+  await expect.poll(() => savedCursor(page)).toBe(1);
+  await tab(page, "Up next").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session A" })).toBeVisible();
+  await expect(upNextTarget(page, "Smith squat")).toHaveText("Pick a starting weight");
+  expect(await savedHistory(page)).toEqual([]);
 });
 
 test("with the server unreachable after one read, the app still prescribes from the history on the device", async ({ page }) => {
   await mockServer(page, "signed-in");
-  const server = await serverSessions(page, [...SHEET]);
+  const server = await serverSessions(page, [...HISTORY]);
   await openWithHistory(page, 1);
   expect(server.reads).toEqual([0]);
 
@@ -83,7 +98,7 @@ test("with the server unreachable after one read, the app still prescribes from 
 test("a session logged here comes back from the server once, and one whose sync reply was lost is not sent again", async ({ page }) => {
   await mockServer(page, "signed-in");
   // The server stores the first POST but its reply never arrives intact.
-  const server = await serverSessions(page, [SHEET[1]!], (nth) => (nth === 1 ? 500 : 200));
+  const server = await serverSessions(page, [HISTORY[1]!], (nth) => (nth === 1 ? 500 : 200));
   await openWithHistory(page, 1);
 
   await openWorkout(page);
@@ -98,7 +113,7 @@ test("a session logged here comes back from the server once, and one whose sync 
   expect(server.posts).toHaveLength(1);
   const history = await savedHistory(page);
   expect(history).toHaveLength(2);
-  // Every stored session is marked synced, the spreadsheet one under the key the server knows.
+  // Every stored session is marked synced.
   const synced = new Set(await savedSyncedKeys(page));
   expect(synced.size).toBe(2);
   for (const s of history) expect(synced.has(sessionKey(s as unknown as LoggedSession))).toBe(true);
@@ -109,7 +124,7 @@ test("history that lands during a workout leaves the workout as it started, and 
   await mockServer(page, "signed-in");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  await serverSessions(page, [...SHEET], () => 200, held);
+  await serverSessions(page, [...HISTORY], () => 200, held);
   await page.goto("/");
   await openWorkout(page);
   await expect(page.getByText(/^session A/)).toBeVisible();

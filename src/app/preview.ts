@@ -2,7 +2,6 @@ import { nextSession, prescribeDay } from "../engine/prescribe.ts";
 import type { CalendarDate, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "../engine/types.ts";
 import { isTrainingDay, weekSlots, type WeekSettings } from "../plan/week.ts";
 import type { MovementCue } from "./cues.ts";
-import { forEngine } from "./history-sync.ts";
 import { notesFor, type TrainerNote } from "./trainer-notes.ts";
 
 export type StartRule =
@@ -15,7 +14,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 export const todaysStart = (history: readonly LoggedSession[], plan: Plan, week: WeekSettings, today: CalendarDate): StartRule => {
   let letter: SessionLetter;
   try {
-    letter = nextSession(forEngine(history), plan, today).letter;
+    letter = nextSession(history, plan, today).letter;
   } catch (e) {
     return { kind: "refused", message: messageOf(e) };
   }
@@ -67,7 +66,7 @@ export const previewDay = (
 ): DayPreview => {
   let prescription: Prescription;
   try {
-    prescription = prescribeDay(forEngine(history), plan, today, letter);
+    prescription = prescribeDay(history, plan, today, letter);
   } catch (e) {
     return { kind: "refused", letter, message: messageOf(e) };
   }
