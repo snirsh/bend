@@ -35,6 +35,8 @@ const NOTES = trainerFeed(
   trainerNote("week", "2026-01-02", "Two sessions this week is plenty.", { kind: "week", letter: null, weekStart: "2026-01-04" }),
 );
 
+const menu = (page: Page) => page.getByRole("dialog", { name: "Menu" });
+
 const states: Record<string, (page: Page) => Promise<void>> = {
   fresh: async (page) => {
     await page.goto("/");
@@ -111,6 +113,77 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByLabel("Setup token").fill("synthetic-setup-token-0123");
     await page.getByRole("button", { name: "Set up passkey" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
+  },
+  setup: async (page) => {
+    await mockServer(page, "unregistered");
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1, name: "Set up your passkey" })).toBeVisible();
+  },
+  "sign-in-busy": async (page) => {
+    await mockServer(page, "signed-out");
+    await page.route("**/api/auth/login/options", () => {});
+    await page.goto("/");
+    await page.getByRole("button", { name: "Sign in with passkey" }).click();
+    await expect(page.getByRole("button", { name: "Waiting for passkey…" })).toBeDisabled();
+  },
+  "menu-local": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(menu(page).getByRole("button", { name: "Close" })).toBeVisible();
+  },
+  "menu-signed-in": async (page) => {
+    await mockServer(page, "signed-in");
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(menu(page).getByRole("button", { name: "Sign out" })).toBeVisible();
+  },
+  "menu-signed-out": async (page) => {
+    await mockServer(page, "signed-out");
+    await page.goto("/");
+    await page.getByRole("button", { name: "Continue on this device" }).click();
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(menu(page).getByRole("button", { name: "Sign in" })).toBeVisible();
+  },
+  "menu-finish-early-confirm": async (page) => {
+    await page.goto("/");
+    await openWorkout(page);
+    await logPrefilled(page);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await menu(page).getByRole("button", { name: "Finish early" }).click();
+    await expect(menu(page).getByRole("button", { name: "Tap again to save 1 set and finish" })).toBeVisible();
+  },
+  "menu-imported": async (page) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByTestId("import-file").setInputFiles({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mockupHistory())) });
+    await expect(menu(page).getByRole("status")).toHaveText(/^Imported/);
+  },
+  "preview-refused": async (page) => {
+    // Every tile done, then the clock moves back past a session: the engine refuses, and a tile's preview says why.
+    await openWeek(page, "2026-01-08", [sessionOn("2026-01-04", "A"), sessionOn("2026-01-05", "B"), sessionOn("2026-01-06", "C"), sessionOn("2026-01-08", "A")]);
+    await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await openPreview(page, "Session A, Done · Sun 4");
+    await expect(page.getByRole("alert")).toBeVisible();
+  },
+  "progress-signed-out": async (page) => {
+    await mockServer(page, "signed-out", undefined, progressBody());
+    await openWeek(page, PROGRESS_DAY);
+    await page.getByRole("button", { name: "Continue on this device" }).click();
+    await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T10:00:00.000Z", sessions: PROGRESS_SESSIONS });
+    await openProgress(page);
+    await expect(page.getByRole("status")).toHaveText("Sign in to see your trainer’s review.");
+  },
+  "progress-local": async (page) => {
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByRole("status")).toHaveText("Your trainer’s review shows here when you’re signed in and online.");
+  },
+  "progress-later-lift": async (page) => {
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await page.locator(".lift", { hasText: "Bench press" }).click();
+    await expect(page.getByText("Dec 29 · same as last time")).toBeVisible();
   },
   "week-with-notes": async (page) => {
     await mockServer(page, "signed-in", NOTES);
@@ -230,33 +303,21 @@ const states: Record<string, (page: Page) => Promise<void>> = {
   },
 };
 
-/** The states held only to no serious or critical violations, and why. Every other state is held to none at all. */
-const LENIENT: Readonly<Record<string, string>> = {
-  "sign-in": "not restyled yet",
-  "setup-error": "not restyled yet",
-  "workout-all-logged": "no h1, as on main, since an h1 there would move where focus lands",
-};
-
 for (const [state, reach] of Object.entries(states)) {
-  const lenient = LENIENT[state];
-  const strict = lenient === undefined;
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 1280, height: 800 },
   ]) {
     for (const colorScheme of ["dark", "light"] as const) {
       const name = `${state}-${viewport.width}x${viewport.height}-${colorScheme}`;
-      test(`axe: no ${strict ? "violations of any impact" : `serious or critical violations (${lenient})`}, ${name}`, async ({ page }) => {
+      test(`axe: no violations of any impact, ${name}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await reach(page);
         const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
         mkdirSync(OUT, { recursive: true });
         writeFileSync(join(OUT, `${name}.json`), JSON.stringify(results, null, 2));
-        const blocking = results.violations
-          .filter((v) => strict || v.impact === "serious" || v.impact === "critical")
-          .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
-        expect(blocking).toEqual([]);
+        expect(results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
       });
     }
   }
