@@ -8,10 +8,7 @@ import { savedCursor, serverSessions, sheetSession, syncedSession, wake } from "
 const WEDNESDAY = new Date("2026-01-07T12:00:00");
 
 /** Server history: a spreadsheet intro workout, which the app reads past, then Monday's A synced from another device. */
-const HISTORY = [
-  sheetSession(1, "2026-01-02", "Intro", ["smith-squat", 200, 8]),
-  syncedSession(2, "2026-01-05", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
-];
+const HISTORY = [sheetSession(1), syncedSession(2, "2026-01-05", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2])];
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(WEDNESDAY);
@@ -54,7 +51,7 @@ test("a later spreadsheet row changes nothing: Up next keeps the app's weight an
   await serverSessions(page, [
     syncedSession(1, "2026-01-03", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
     // Two days later the spreadsheet says the bench went to 100 kg.
-    sheetSession(2, "2026-01-05", "B", ["bench-press", 100, 8]),
+    sheetSession(2),
   ]);
   await openWithHistory(page, 1);
 
@@ -65,9 +62,7 @@ test("a later spreadsheet row changes nothing: Up next keeps the app's weight an
 
 test("a lift whose only history is in the spreadsheet still asks for a starting weight", async ({ page }) => {
   await mockServer(page, "signed-in");
-  // Done sets with RIR, as a later importer might store them, so only the source keeps the row out.
-  const row = sheetSession(1, "2026-01-05", "A", ["smith-squat", 80, 8], ["bench-press", 60, 8]);
-  await serverSessions(page, [{ ...row, sets: row.sets.filter((set) => set.done).map((set) => ({ ...set, rir: 2 })) }]);
+  await serverSessions(page, [sheetSession(1)]);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   // The read has landed once the cursor has moved past the row.

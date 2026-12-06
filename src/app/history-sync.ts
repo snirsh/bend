@@ -1,12 +1,8 @@
-import { daysBetween } from "../engine/dates.ts";
-import { exerciseId, type CalendarDate, type LoggedExercise, type LoggedSession, type LoggedSet, type SessionLetter, type SessionTag } from "../engine/types.ts";
-import { setProblem } from "../engine/validate.ts";
-import { sessionKey } from "./backup.ts";
-import { dateOrNull, isRecord } from "./reads.ts";
+import { calendarDate, daysBetween } from "../engine/dates.ts";
+import type { CalendarDate, LoggedSession } from "../engine/types.ts";
+import { parseBackup, sessionKey } from "./backup.ts";
+import { isRecord } from "./reads.ts";
 import type { Store } from "./storage.ts";
-
-const LETTERS: readonly SessionLetter[] = ["A", "B", "C"];
-const TAGS: readonly SessionTag[] = ["rough-night"];
 
 /**
  * A session dated after today, by at most this many days, comes from a device ahead of this one (the server takes dates up
@@ -14,81 +10,47 @@ const TAGS: readonly SessionTag[] = ["rough-night"];
  */
 const AHEAD_DAYS = 2;
 
-const isLetter = (v: unknown): v is SessionLetter => LETTERS.some((l) => l === v);
-const isTag = (v: unknown): v is SessionTag => TAGS.some((t) => t === v);
 const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
 
-/**
- * A spreadsheet row (source import_xlsx). Spreadsheet history is not used by the engine: the device never stores it, so it
- * cannot set a weight or move the rotation, and nothing of it can be sent back. Seeding lifts from the spreadsheet is a
- * possible follow-up.
- */
-const isSheetRow = (raw: unknown): boolean => isRecord(raw) && raw.source === "import_xlsx";
-
-/** A weight as GET /api/sessions sends it: numeric text, so it reads back exactly. A number is read as it is. */
-const weightOf = (v: unknown): number | null => (typeof v === "string" && v !== "" ? Number(v) : typeof v === "number" ? v : null);
-
-type Kept = { readonly order: number; readonly exerciseId: string; readonly set: LoggedSet };
-
-/** A set as the app logged it, with its exercise and logged order, or null when it is not one. */
-const keptSet = (raw: unknown): Kept | null => {
-  if (!isRecord(raw) || raw.done !== true || raw.weightBasis !== null || !isWhole(raw.exerciseOrder)) return null;
-  const { exerciseId: id, reps, rir } = raw;
-  const weight = weightOf(raw.weight);
-  if (typeof id !== "string" || id === "" || weight === null || typeof reps !== "number" || typeof rir !== "number") return null;
-  const set = { weight, reps, rir };
-  return setProblem(set) ? null : { order: raw.exerciseOrder, exerciseId: id, set };
-};
+/** parseBackup refuses a session after its `today`; the date rules are applied by pullHistory instead. */
+const ANY_DAY = calendarDate("9999-12-31");
 
 /**
- * One session of GET /api/sessions (server/history.ts) as engine history, or null when it is left out:
- *
- * - A spreadsheet row is left out (isSheetRow).
- * - An app session (source app, sync or import) is read whole or not at all. Every set must be done, name an exercise id,
- *   carry a weight, reps and RIR within the engine's bounds (setProblem) and no weight basis, as every set the app logs does.
- *   Otherwise the whole session is left out, never a cut-down copy with another sessionKey: the device that logged it keeps
- *   its copy, and the server dedupes a resend of it.
- * - A session the server sent without its sets (tooLarge, past what one reply can carry) is left out whole.
- * - A session dated after today on this device is left out: the engine refuses history that ends after today.
- *
- * A session that passes maps back to the session that was sent, with the same sessionKey, and merges with the copy already
- * on the device. Exercise ids the plan does not hold are kept: the engine finds history by the plan's ids.
+ * The session a client key holds (GET /api/sessions sends each app session as its sessionKey), checked with the backup's own
+ * rules (parseBackup), or null. The key must be exactly the sessionKey of the session it holds, so the session stored here
+ * merges with the copy on the device that sent it, and anything else, such as a row written by hand, is left out whole.
  */
-export const fromServer = (raw: unknown, today: CalendarDate): LoggedSession | null => {
-  if (!isRecord(raw) || isSheetRow(raw) || !isLetter(raw.letter) || !Array.isArray(raw.sets) || !Array.isArray(raw.tags)) return null;
-  const date = dateOrNull(raw.date);
-  if (!date || date > today || raw.sets.length === 0) return null;
-  const groups: { readonly order: number; readonly exerciseId: string; readonly sets: LoggedSet[] }[] = [];
-  for (const rawSet of raw.sets) {
-    const set = keptSet(rawSet);
-    if (!set) return null;
-    const last = groups.at(-1);
-    if (last && last.order === set.order && last.exerciseId === set.exerciseId) last.sets.push(set.set);
-    else groups.push({ order: set.order, exerciseId: set.exerciseId, sets: [set.set] });
+export const fromKey = (key: string): LoggedSession | null => {
+  // Never throws: a row written by hand, such as one nested too deep to stringify, is left out like any other bad key.
+  try {
+    return decode(key);
+  } catch {
+    return null;
   }
-  const exercises: LoggedExercise[] = groups.map((g) => ({ exerciseId: exerciseId(g.exerciseId), sets: g.sets }));
-  return { date, letter: raw.letter, exercises, tags: raw.tags.filter(isTag) };
 };
 
-/** True for a session dated after today. */
-const isAfter = (raw: unknown, today: CalendarDate): boolean => {
-  const date = isRecord(raw) ? dateOrNull(raw.date) : undefined;
-  return !!date && date > today;
+const decode = (key: string): LoggedSession | null => {
+  const raw: unknown = JSON.parse(key);
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  const [date, letter, exercises, tags]: readonly unknown[] = raw;
+  if (!Array.isArray(exercises)) return null;
+  const session = {
+    date,
+    letter,
+    tags,
+    exercises: exercises.map((e) =>
+      Array.isArray(e) && Array.isArray(e[1])
+        ? { exerciseId: e[0], sets: e[1].map((set: unknown) => (Array.isArray(set) ? { weight: set[0], reps: set[1], rir: set[2] } : null)) }
+        : null,
+    ),
+  };
+  const parsed = parseBackup(JSON.stringify({ app: "bend", schemaVersion: 1, exportedAt: "", sessions: [session] }), ANY_DAY);
+  const [read] = parsed.ok ? parsed.backup.sessions : [];
+  return read && sessionKey(read) === key ? read : null;
 };
 
-/**
- * True for an app session dated after today by at most AHEAD_DAYS: the cursor waits before it. One dated further ahead,
- * which only a device clock more than a day behind can see, is left out and the cursor moves past it. It is not recorded as
- * read, so a later read inside the REREAD window can still find it once its day comes. Spreadsheet rows never wait.
- */
-const isAhead = (raw: unknown, today: CalendarDate): boolean => {
-  const date = isRecord(raw) && !isSheetRow(raw) ? dateOrNull(raw.date) : undefined;
-  if (!date) return false;
-  const ahead = daysBetween(today, date);
-  return ahead > 0 && ahead <= AHEAD_DAYS;
-};
-
-type Row = { readonly raw: unknown; readonly seq: number };
+/** A row of GET /api/sessions: its seq and the session's client key as text, or null for a spreadsheet row, which the app reads past. */
+type Row = { readonly seq: number; readonly key: string | null };
 type Page = { readonly rows: readonly Row[]; readonly next: number | null };
 
 /** A reply whose seqs are not all above `after` and increasing, or whose `next` is not its last seq, is not read at all. */
@@ -98,7 +60,10 @@ const readPage = (body: unknown, after: number): Page | null => {
   for (const raw of body.sessions) {
     const seq = isRecord(raw) ? raw.seq : undefined;
     if (!isWhole(seq) || seq <= (rows.at(-1)?.seq ?? after)) return null;
-    rows.push({ raw, seq });
+    // Spreadsheet history is not used by the engine. Seeding lifts from the spreadsheet is a possible follow-up. The server
+    // sends the key as JSON, so it is written back to the text it was stored as.
+    const key = isRecord(raw) && raw.source !== "import_xlsx" && raw.key !== null && raw.key !== undefined ? JSON.stringify(raw.key) : null;
+    rows.push({ seq, key });
   }
   const last = rows.at(-1)?.seq;
   if (body.next === null) return { rows, next: null };
@@ -108,7 +73,7 @@ const readPage = (body: unknown, after: number): Page | null => {
 /** A session read from the server, with its seq there. */
 type Fetched = { readonly session: LoggedSession; readonly seq: number };
 
-/** What one page leaves stored: its sessions, the seq of every row it read, mapped or not, and the new cursor. */
+/** What one page leaves stored: its sessions, the seq of every row it read, decoded or not, and the new cursor. */
 export type FetchedPage = { readonly fetched: readonly Fetched[]; readonly read: readonly number[]; readonly cursor: number };
 
 /**
@@ -121,7 +86,7 @@ const MAX_PAGES = 50;
  * Each read starts this many seqs before the cursor. Seqs are given out at insert but can commit out of order, so a session
  * can become visible after one with a higher seq was read. One POST /api/sessions statement takes up to 25 seqs, so this
  * covers two syncs from different devices committing out of order. Rows this device already read are skipped, so they are
- * never mapped again.
+ * never decoded again.
  */
 export const REREAD = 50;
 
@@ -143,9 +108,10 @@ export type Pull =
 /**
  * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its
  * cursor in one transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page, and the
- * next run goes on from there. The read is complete
- * at the last page. A session a little ahead of today (isAhead), which the cursor waits before, a failure after a stored
- * page, or the page cap leaves it partial, and a failure before any page is failed. `fetchPage` rejects or resolves null when
+ * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row, or a key that does not
+ * decode, is read past. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before
+ * it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
+ * a failure before any page is failed. `fetchPage` rejects or resolves null when
  * there is no answer.
  */
 export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
@@ -159,20 +125,19 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped();
     read = true;
-    // A row stored before is not mapped or dated again, so a later change to the rules or the clock cannot add it twice.
-    const fresh = page.rows.filter(({ seq }) => !known.has(seq));
-    const waiting = fresh.find(({ raw }) => isAhead(raw, today))?.seq;
+    // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
+    const fresh = page.rows.filter(({ seq }) => !known.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
+    const daysAhead = (session: LoggedSession | null) => (session ? daysBetween(today, session.date) : 0);
+    const ahead = (session: LoggedSession | null) => daysAhead(session) > 0;
+    const waiting = fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq;
     const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
     const ready = fresh.filter(before);
     const cursor = page.rows.filter(before).at(-1)?.seq;
     if (cursor !== undefined) {
       await store.addFetched({
-        fetched: ready.flatMap(({ raw, seq }): Fetched[] => {
-          const session = fromServer(raw, today);
-          return session ? [{ session, seq }] : [];
-        }),
-        // An app row dated after today maps to nothing yet, so it is not recorded as read: a later read can still find it.
-        read: ready.filter(({ raw }) => isSheetRow(raw) || !isAfter(raw, today)).map(({ seq }) => seq),
+        fetched: ready.flatMap(({ session, seq }): Fetched[] => (session && !ahead(session) ? [{ session, seq }] : [])),
+        // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
+        read: ready.filter(({ session }) => !ahead(session)).map(({ seq }) => seq),
         cursor,
       });
     }

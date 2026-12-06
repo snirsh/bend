@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { sessionKey, toBackup } from "../../src/app/backup.ts";
-import { fromServer, pullHistory, REREAD, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
+import { fromKey, pullHistory, REREAD, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
 import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
@@ -14,7 +14,7 @@ import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
 import { DEFAULT_WEEK, plusDays } from "../../src/plan/week.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
-import { reply, sheet, sheetSet, synced } from "../fixtures/server-history.ts";
+import { reply, sheet, synced } from "../fixtures/server-history.ts";
 import { softAuthenticator } from "../server/authenticator.ts";
 import { provisioned, register } from "../server/harness.ts";
 
@@ -66,82 +66,67 @@ const nothingSent = async (store: Store) => {
   return { run, sent };
 };
 
-/** `synced(seq, s)` with its first set changed by `over`. */
-const withFirstSet = (seq: number, s: LoggedSession, over: Record<string, unknown>) => {
-  const row = synced(seq, s);
-  return { ...row, sets: row.sets.map((set, i) => (i === 0 ? { ...set, ...over } : set)) };
-};
+/** A key as sessionKey() writes it, from its parts, so a test can put a wrong value in one. */
+const keyOf = (date: unknown, letter: unknown, exercises: unknown, tags: unknown = []) => JSON.stringify([date, letter, exercises, tags]);
 
-describe("fromServer", () => {
-  test("a synced session maps back to the session that was sent", () => {
-    for (const s of [a, b, c]) {
-      const back = fromServer(synced(1, s), TODAY);
+describe("fromKey", () => {
+  test("a client key decodes to the session it was made from", () => {
+    for (const s of [
+      a,
+      b,
+      c,
+      {
+        ...a,
+        exercises: [
+          ex(ids.bench, [
+            { weight: 1e-301, reps: 8, rir: 2 },
+            { weight: 0.1 + 0.2, reps: 9, rir: 10 },
+          ]),
+        ],
+      },
+    ]) {
+      const back = fromKey(sessionKey(s));
       expect(back).toEqual(s);
       expect(back && sessionKey(back)).toBe(sessionKey(s));
     }
   });
 
-  test("a spreadsheet row is left out, whatever it holds", () => {
-    expect(fromServer(sheet(1, day(1), "A", [sheetSet(1, "bench", 1, 60, 8, { rir: 2 })]), TODAY)).toBeNull();
-    expect(fromServer({ ...synced(1, a), source: "import_xlsx" }, TODAY)).toBeNull();
-  });
-
-  test.each<[string, Record<string, unknown>]>([
-    ["not done", { done: false }],
-    ["no weight", { weight: null }],
-    ["no reps", { reps: null }],
-    ["no RIR", { rir: null }],
-    ["no exercise id", { exerciseId: null }],
-    ["an empty exercise id", { exerciseId: "" }],
-    ["a weight basis", { weightBasis: "combined" }],
-    ["an unknown weight basis", { weightBasis: "per_side" }],
-    ["a weight of 0", { weight: "0" }],
-    ["a negative weight", { weight: "-20" }],
-    ["a weight that is not a number", { weight: "sixty" }],
-    ["negative reps", { reps: -1 }],
-    ["fractional reps", { reps: 8.5 }],
-    ["an RIR above 10", { rir: 11 }],
-    ["a fractional RIR", { rir: 1.5 }],
-    ["done that is not true", { done: "yes" }],
-    ["no exercise order", { exerciseOrder: null }],
-  ])("an app session with a set with %s is left out whole, never cut down", (_, over) => {
-    expect(fromServer(withFirstSet(1, a, over), TODAY)).toBeNull();
-  });
-
-  test.each<[string, unknown]>([
-    ["dated after today", synced(1, { ...a, date: day(31) })],
-    ["dated on no real day", { ...synced(1, a), date: "2026-02-30" }],
-    ["dated infinity", { ...synced(1, a), date: "infinity" }],
-    ["sent without its sets", { ...synced(1, a), sets: null, tooLarge: true }],
-    ["with no sets", { ...synced(1, a), sets: [] }],
-    ["without a rotation letter", { ...synced(1, a), letter: "D" }],
-    ["with no tags list", { ...synced(1, a), tags: null }],
-    ["not an object", "session"],
-    ["null", null],
-  ])("a session %s is left out", (_, raw) => {
-    expect(fromServer(raw, TODAY)).toBeNull();
-  });
-
   test("an exercise id the plan does not hold is kept, and never prescribed from", () => {
-    const mapped = fromServer(synced(1, session(day(0), "A", [ex(exerciseId("goblet-squat"), same(1, 24, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))])), TODAY);
-    expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([exerciseId("goblet-squat"), ids.bench]);
-    expect(prescribeDay([mapped!], fixturePlan, day(2), "A").exercises.map((e) => e.exerciseId)).not.toContain("goblet-squat");
+    const back = fromKey(sessionKey(session(day(0), "A", [ex(exerciseId("goblet-squat"), same(1, 24, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))])));
+    expect(back?.exercises.map((e) => e.exerciseId)).toEqual([exerciseId("goblet-squat"), ids.bench]);
+    expect(prescribeDay([back!], fixturePlan, day(2), "A").exercises.map((e) => e.exerciseId)).not.toContain("goblet-squat");
   });
 
-  test("a session dated today is kept, and tags other than rough-night are dropped", () => {
-    expect(fromServer({ ...synced(1, { ...a, date: TODAY }), tags: ["rough-night", "late"] }, TODAY)).toEqual({ ...a, date: TODAY, tags: ["rough-night"] });
+  test.each<[string, string]>([
+    ["not JSON", "not json"],
+    ["not a list", JSON.stringify({ date: day(0) })],
+    ["the wrong length", JSON.stringify([day(0), "A", []])],
+    ["no real date", keyOf("2026-02-30", "A", [["bench", [[60, 8, 2]]]])],
+    ["no rotation letter", keyOf(day(0), "D", [["bench", [[60, 8, 2]]]])],
+    ["no exercises", keyOf(day(0), "A", [])],
+    ["an exercise with no sets", keyOf(day(0), "A", [["bench", []]])],
+    ["an empty exercise id", keyOf(day(0), "A", [["", [[60, 8, 2]]]])],
+    ["a weight of 0", keyOf(day(0), "A", [["bench", [[0, 8, 2]]]])],
+    ["a weight that is not a number", keyOf(day(0), "A", [["bench", [["60", 8, 2]]]])],
+    ["negative reps", keyOf(day(0), "A", [["bench", [[60, -1, 2]]]])],
+    ["fractional reps", keyOf(day(0), "A", [["bench", [[60, 8.5, 2]]]])],
+    ["no RIR", keyOf(day(0), "A", [["bench", [[60, 8]]]])],
+    ["an RIR above 10", keyOf(day(0), "A", [["bench", [[60, 8, 11]]]])],
+    ["an unknown tag", keyOf(day(0), "A", [["bench", [[60, 8, 2]]]], ["late"])],
+    ["a form sessionKey would not write", ` ${keyOf(day(0), "A", [["bench", [[60, 8, 2]]]])}`],
+  ])("a key with %s is left out whole", (_, key) => {
+    expect(fromKey(key)).toBeNull();
   });
 
-  test("two exercises at one order with different ids stay two exercises", () => {
-    const row = synced(1, a);
-    const mapped = fromServer({ ...row, sets: row.sets.map((set) => ({ ...set, exerciseOrder: 1 })) }, TODAY);
-    expect(mapped?.exercises.map((e) => e.exerciseId)).toEqual([ids.bench, ids.row]);
+  test("a key nested too deep to write back is left out, never thrown", () => {
+    const deep = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
+    expect(fromKey(keyOf(day(0), "A", [["bench", [[60, 8, 2]]]]).replace("60", deep))).toBeNull();
   });
 });
 
 describe("pullHistory", () => {
   // Seqs well above REREAD, so each read's starting point shows.
-  const rows = [synced(101, a), sheet(102, day(1), "Intro", [sheetSet(1, "bench", 1, 70, 8)]), synced(103, b), synced(104, c)];
+  const rows = [synced(101, a), sheet(102), synced(103, b), synced(104, c)];
 
   test("reads every page, stores what maps, and keeps the cursor at the last seq", async () => {
     const store = await storeWith();
@@ -260,11 +245,10 @@ describe("pullHistory", () => {
     expect(later.asked).toEqual([101 - REREAD]);
   });
 
-  test("a session too big to send whole is skipped and the read moves past it", async () => {
+  test("an app row with no key is read past, and the read moves on", async () => {
     const store = await storeWith();
-    const marker = { seq: 101, date: day(1), label: "A", letter: "A", source: "sync", tags: [], sets: null, tooLarge: true };
-    expect(await pullHistory(store, server([marker, synced(102, b)]).fetchPage, TODAY)).toEqual(complete([b]));
-    expect(await store.loadHistoryCursor()).toBe(102);
+    expect(await pullHistory(store, server([{ seq: 101, source: "sync", key: null }, synced(102, b)]).fetchPage, TODAY)).toEqual(complete([b]));
+    expect(await snapshot(store)).toEqual({ history: [b], synced: new Set([sessionKey(b)]), cursor: 102, read: new Set([101, 102]) });
   });
 
   test("a rejected page records no read seq, and a valid retry imports its rows", async () => {
@@ -291,7 +275,7 @@ describe("pullHistory", () => {
 
   test("a page where nothing maps still moves the cursor", async () => {
     const store = await storeWith();
-    expect(await pullHistory(store, server([sheet(1, day(0), "Intro", [])]).fetchPage, TODAY)).toEqual(complete([]));
+    expect(await pullHistory(store, server([sheet(1)]).fetchPage, TODAY)).toEqual(complete([]));
     expect(await store.loadHistoryCursor()).toBe(1);
   });
 });
@@ -324,25 +308,27 @@ describe("a round trip through the server", () => {
   });
 });
 
-describe("weights and whole sessions", () => {
-  test("a weight sent as numeric text reads back as the same number", () => {
-    const row = { ...synced(1, a), sets: synced(1, a).sets.map((set) => ({ ...set, weight: String(set.weight) })) };
-    expect(fromServer(row, TODAY)).toEqual(a);
-  });
-
-  test("every app source is read whole or left out whole", () => {
-    for (const source of ["app", "sync", "import"]) {
-      expect(fromServer({ ...synced(1, a), source }, TODAY)).toEqual(a);
-      expect(fromServer({ ...withFirstSet(1, a, { weightBasis: "combined" }), source }, TODAY)).toBeNull();
-    }
+describe("app sources", () => {
+  test("a row from any app source is read by its key; one with a key that does not decode is read past", async () => {
+    const store = await storeWith();
+    const rows = [
+      { ...synced(1, a), source: "app" },
+      { ...synced(2, b), source: "import" },
+      { seq: 3, source: "sync", key: JSON.parse(keyOf(day(4), "C", [["rdl", [[100, 6, 11]]]])) },
+    ];
+    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual(complete([a, b]));
+    expect(await store.loadReadSeqs()).toEqual(new Set([1, 2, 3]));
   });
 });
 
 describe("spreadsheet rows", () => {
   // Bench's range is 8-10. App history logs 60 kg; a later spreadsheet row says 100 kg and logs a squat.
   const app = session(day(25), "A", [ex(ids.bench, same(3, 60, 8, 2))]);
-  // With RIR, as a later importer might store it, so only the source keeps it out.
-  const sheetRow = (seq: number) => sheet(seq, day(27), "B", [sheetSet(1, "bench", 1, 100, 8, { rir: 2 }), sheetSet(2, "squat", 1, 80, 8, { rir: 2 })]);
+  // A spreadsheet row that even carries a valid key, so only its source keeps it out.
+  const sheetRow = (seq: number) => ({
+    ...synced(seq, session(day(27), "B", [ex(ids.bench, same(1, 100, 8, 2)), ex(ids.squat, same(1, 80, 8, 2))])),
+    source: "import_xlsx",
+  });
 
   test("a spreadsheet row is read past: the cursor moves, nothing is stored and nothing is sent", async () => {
     const store = await storeWith();
@@ -361,13 +347,13 @@ describe("spreadsheet rows", () => {
 
   test("a spreadsheet row dated a day ahead does not hold the read", async () => {
     const store = await storeWith();
-    const ahead = sheet(1, day(31), "A", [sheetSet(1, "bench", 1, 100, 8, { rir: 2 })]);
+    const ahead = { ...synced(1, session(day(31), "A", [ex(ids.bench, same(1, 100, 8, 2))])), source: "import_xlsx" };
     expect(await pullHistory(store, server([ahead, synced(2, app)]).fetchPage, TODAY)).toEqual(complete([app]));
     expect(await store.loadReadSeqs()).toEqual(new Set([1, 2]));
   });
 });
 
-describe("app sessions past the spreadsheet bounds", () => {
+describe("unusual app sessions", () => {
   test("a synced session with a very long id, 201 sets or a 1e-301 or 1e301 kg weight reads back onto a new device unchanged", async () => {
     const server = await provisioned();
     const tab = server.browser();

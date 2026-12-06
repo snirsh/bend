@@ -1,57 +1,21 @@
 import type { Page, Request } from "@playwright/test";
+import { sessionKey } from "../src/app/backup.ts";
+import { calendarDate } from "../src/engine/dates.ts";
+import { exerciseId, type LoggedSession, type SessionLetter } from "../src/engine/types.ts";
 
-/** A set as GET /api/sessions sends it (server/history.ts). */
-export type ServerSet = {
-  exerciseOrder: number;
-  exerciseId: string | null;
-  exerciseName: string;
-  setNo: number;
-  /** Numeric text, as server/history.ts sends it; a number reads the same. */
-  weight: string | number | null;
-  weightBasis: "per_hand" | "combined" | null;
-  reps: number | null;
-  rir: number | null;
-  done: boolean;
+/** A row of GET /api/sessions (server/history.ts): its seq and the session's client key as JSON, or null for a spreadsheet row. */
+export type ServerSession = { seq: number; source: string; key: unknown };
+
+/** A spreadsheet row: GET sends it with no key, so the app reads past it. */
+export const sheetSession = (seq: number): ServerSession => ({ seq, source: "import_xlsx", key: null });
+
+/** A session synced from the app, one set per [exercise id, weight, reps, rir], sent as its client key. */
+export const syncedSession = (seq: number, date: string, letter: string, ...lifts: [id: string, weight: number, reps: number, rir: number][]): ServerSession => {
+  const exercises = lifts.map(([id, weight, reps, rir]) => ({ exerciseId: exerciseId(id), sets: [{ weight, reps, rir }] }));
+  return { seq, source: "sync", key: JSON.parse(sessionKey({ date: calendarDate(date), letter: letterOf(letter), exercises, tags: [] })) };
 };
 
-export type ServerSession = { seq: number; date: string; label: string; letter: string | null; source: string; tags: string[]; sets: ServerSet[] };
-
-type PostedSession = { date: string; letter: string; tags: string[]; exercises: { exerciseId: string; sets: { weight: number; reps: number; rir: number }[] }[] };
-
-/** A spreadsheet session: no RIR and no weight basis, one done set per [exercise id, weight, reps], plus one set not done. */
-export const sheetSession = (seq: number, date: string, label: string, ...lifts: [id: string, weight: number, reps: number][]): ServerSession => ({
-  seq,
-  date,
-  label,
-  letter: ["A", "B", "C"].includes(label) ? label : null,
-  source: "import_xlsx",
-  tags: [],
-  sets: lifts.flatMap(([id, weight, reps], i) => [
-    { exerciseOrder: i + 1, exerciseId: id, exerciseName: id, setNo: 1, weight, weightBasis: null, reps, rir: null, done: true },
-    { exerciseOrder: i + 1, exerciseId: id, exerciseName: id, setNo: 2, weight: null, weightBasis: null, reps: null, rir: null, done: false },
-  ]),
-});
-
-/** A session synced from the app: one done set per [exercise id, weight, reps, rir], weights as numeric text. */
-export const syncedSession = (seq: number, date: string, letter: string, ...lifts: [id: string, weight: number, reps: number, rir: number][]): ServerSession => ({
-  seq,
-  date,
-  label: letter,
-  letter,
-  source: "sync",
-  tags: [],
-  sets: lifts.map(([id, weight, reps, rir], i) => ({
-    exerciseOrder: i + 1,
-    exerciseId: id,
-    exerciseName: id,
-    setNo: 1,
-    weight: String(weight),
-    weightBasis: null,
-    reps,
-    rir,
-    done: true,
-  })),
-});
+const letterOf = (letter: string): SessionLetter => (letter === "B" || letter === "C" ? letter : "A");
 
 const isHistoryRead = (request: Request) => {
   const url = new URL(request.url());
@@ -70,7 +34,7 @@ export const serverSessions = async (
   readsWait: Promise<void> = Promise.resolve(),
 ) => {
   const reads: number[] = [];
-  const posts: PostedSession[][] = [];
+  const posts: LoggedSession[][] = [];
   await page.route(
     (url) => url.pathname === "/api/sessions",
     async (route) => {
@@ -81,14 +45,13 @@ export const serverSessions = async (
         reads.push(after);
         return route.fulfill({ json: { sessions: rows.filter((r) => r.seq > after), next: null } });
       }
-      const { sessions } = request.postDataJSON() as { sessions: PostedSession[] };
+      const { sessions } = request.postDataJSON() as { sessions: LoggedSession[] };
       posts.push(sessions);
       for (const s of sessions) {
-        const sets = s.exercises.flatMap((e, i) =>
-          e.sets.map((set, j) => ({ exerciseOrder: i + 1, exerciseId: e.exerciseId, exerciseName: e.exerciseId, setNo: j + 1, weightBasis: null, done: true, ...set })),
-        );
-        if (rows.some((r) => r.source === "sync" && JSON.stringify(r.sets) === JSON.stringify(sets) && r.date === s.date)) continue;
-        rows.push({ seq: Math.max(0, ...rows.map((r) => r.seq)) + 1, date: s.date, label: s.letter, letter: s.letter, source: "sync", tags: s.tags, sets });
+        // As server/sync.ts stores it: the client key, deduped on itself, and read back as JSON.
+        const key = sessionKey(s);
+        if (rows.some((r) => JSON.stringify(r.key) === key)) continue;
+        rows.push({ seq: Math.max(0, ...rows.map((r) => r.seq)) + 1, source: "sync", key: JSON.parse(key) });
       }
       const status = answerPost(posts.length);
       return route.fulfill(status === 200 ? { json: { inserted: sessions.length, duplicates: 0 } } : { status, json: { error: "internal error" } });
