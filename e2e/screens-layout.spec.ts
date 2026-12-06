@@ -1,5 +1,5 @@
-// At 320 × 640, on every screen restyle C covers: nothing scrolls sideways, every visible control is a 44 × 44 px
-// target, and nothing shifts once the screen is on view.
+// At 320 × 640, on Progress, a past session, the preview, sign-in, setup, the menu and the all-sets-logged workout:
+// nothing scrolls sideways, every visible control is a 44 × 44 px target, and nothing shifts once the screen is on view.
 import { expect, test, type Page } from "@playwright/test";
 import {
   CHECKINS,
