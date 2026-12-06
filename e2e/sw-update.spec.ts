@@ -7,7 +7,7 @@ import { nextSession } from "../src/engine/prescribe.ts";
 import { CHECK_EVERY_MS } from "../src/app/auto-update.ts";
 import { devFixturePlan } from "../src/app/dev-fixture.ts";
 import { today } from "../src/app/today.ts";
-import { logSet, startWorkout } from "../src/app/workout.ts";
+import { logSet, startWorkout, type InProgress } from "../src/app/workout.ts";
 import { localDate, logPrefilled, savedHistory } from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
@@ -116,6 +116,26 @@ const showAgain = async (page: Page, at: Date) => {
 };
 
 const NOON = new Date(`${localDate(0)}T12:00:00`);
+const SET = { weight: 40, reps: 8, rir: 2 };
+const fresh = () => startWorkout(nextSession([], devFixturePlan, today(NOON)), devFixturePlan);
+
+/** Saves `workout` as the one in progress and reloads, so the app resumes it. */
+const resume = async (page: Page, workout: InProgress) => {
+  await page.evaluate(
+    (saved) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("state", "readwrite");
+          tx.objectStore("state").put(saved, "inProgress");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    workout,
+  );
+  await page.reload();
+};
 
 let site: Deploy;
 test.beforeEach(async () => {
@@ -152,21 +172,7 @@ test("a new build mid-workout waits until This Week to reload, and the workout s
   await page.goto(site.origin);
   await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await controlled(page);
-  const workout = logSet(startWorkout(nextSession([], devFixturePlan, today(NOON)), devFixturePlan), { weight: 40, reps: 8, rir: 2 });
-  await page.evaluate(
-    (saved) =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open("bend");
-        open.onsuccess = () => {
-          const tx = open.result.transaction("state", "readwrite");
-          tx.objectStore("state").put(saved, "inProgress");
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-        };
-      }),
-    workout,
-  );
-  await page.reload();
+  await resume(page, logSet(fresh(), SET));
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   await mark(page);
 
@@ -194,6 +200,39 @@ test("a new build mid-workout waits until This Week to reload, and the workout s
   expect(await marked(page)).toBe(false);
   const history = await savedHistory(page);
   expect(history.map((s) => s.exercises.reduce((n, e) => n + e.sets.length, 0))).toEqual([2]);
+});
+
+test("a new build once every set is logged waits until This Week to reload", async ({ page }) => {
+  await page.clock.setFixedTime(NOON);
+  await page.goto(site.origin);
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  await controlled(page);
+  const started = fresh();
+  await resume(
+    page,
+    started.order.reduce((w) => logSet(w, SET), started),
+  );
+  const allLogged = page.getByRole("heading", { level: 1, name: "All sets logged" });
+  await expect(allLogged).toBeVisible();
+  await mark(page);
+
+  const changed = page.evaluate(() => new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true })));
+  site.ship();
+  await showAgain(page, NOON);
+  await changed;
+  await page.waitForTimeout(1_000);
+  expect(await marked(page), "no reload with every set logged").toBe(true);
+  await expect(allLogged).toBeVisible();
+
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Session [ABC] saved$/ })).toBeVisible();
+  expect(await marked(page), "no reload on the finished screen").toBe(true);
+
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await reloaded;
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  expect(await build(page)).toBe("b");
 });
 
 test("a new worker that takes over as the app leaves This Week waits for This Week", async ({ page }) => {
