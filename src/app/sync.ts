@@ -63,14 +63,15 @@ export type SyncNow = {
 
 /**
  * Where reading the server's history stands, for the screen to say so. "idle" before a run read anything; "loading" while a
- * run reads and none has finished since the last failure; "ok" once a read finished, with every session the server has
- * stored here; "signed-out" when the server answered 401; "failed" when no answer came or it could
- * not be stored; "offline" when a run could not start for want of a network.
+ * run reads and none has finished since the last failure; "ok" once a read finished with every spreadsheet session stored,
+ * `complete` unless it stopped to wait for a session dated ahead or at the page cap; "signed-out" when the server answered
+ * 401; "failed" when no answer came, it could not be stored, or a spreadsheet session is still not on this device;
+ * "offline" when a run could not start for want of a network.
  */
 export type SyncStatus =
   | { readonly kind: "idle" }
   | { readonly kind: "loading" }
-  | { readonly kind: "ok" }
+  | { readonly kind: "ok"; readonly complete: boolean }
   | { readonly kind: "signed-out" }
   | { readonly kind: "failed" }
   | { readonly kind: "offline" };
@@ -116,9 +117,11 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
   let again = false;
   let status: SyncStatus = { kind: "idle" };
   let quietUntil = Number.NEGATIVE_INFINITY;
+  // A wake during a run, which runs once more only if that run was not clean.
+  let woke = false;
   // Only a change is reported, so a run that ends as the last did renders nothing.
   const report = (next: SyncStatus) => {
-    if (next.kind === status.kind) return;
+    if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     deps.status(next);
   };
@@ -143,12 +146,13 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
-          if (!signedOut) report(pull.kind === "complete" || (pull.kind === "partial" && !pull.failed) ? { kind: "ok" } : { kind: "failed" });
+          const read = pull.kind === "complete" || (pull.kind === "partial" && !pull.failed);
+          if (!signedOut) report(read && !pull.sheetsPending ? { kind: "ok", complete: pull.kind === "complete" } : { kind: "failed" });
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
-            if (run.delivery === "stored" || run.delivery === "nothing") quietUntil = deps.clock() + WAKE_EVERY_MS;
+            if (!pull.sheetsPending && (run.delivery === "stored" || run.delivery === "nothing")) quietUntil = deps.clock() + WAKE_EVERY_MS;
           }
           if (signedOut) {
             if (deps.now().auth === auth) {
@@ -163,16 +167,22 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           // the next trigger tries again.
           report({ kind: "failed" });
         }
+        if (woke) {
+          woke = false;
+          if (quietUntil === Number.NEGATIVE_INFINITY) again = true;
+        }
       } while (again);
     } finally {
       busy = false;
+      woke = false;
     }
   };
   return (trigger = "now") => {
     if (trigger === "wake" && deps.clock() < quietUntil) return current;
     if (busy) {
-      // A wake adds nothing to send, and the run under way reads what it would have.
-      if (trigger !== "wake") again = true;
+      // A wake adds nothing to send: the run under way reads what it would have, and only a run that was not clean goes again.
+      if (trigger === "wake") woke = true;
+      else again = true;
       return current;
     }
     busy = true;

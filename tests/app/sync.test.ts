@@ -327,14 +327,14 @@ describe("syncRunner status", () => {
   test("loading, then ok with when it finished", async () => {
     const sync = await watched();
     await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: true }]);
   });
 
   test("a read after an ok one keeps saying ok, and reports nothing new", async () => {
     const sync = await watched();
     await sync.run();
     await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: true }]);
     expect(sync.reads()).toBe(2);
   });
 
@@ -347,7 +347,51 @@ describe("syncRunner status", () => {
     expect(broken.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
     const waiting = await watched([page([first, ahead], null)]);
     await waiting.run();
-    expect(waiting.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+    // Held for the session dated ahead: what is here is ok, but the read did not reach the end.
+    expect(waiting.statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: false }]);
+  });
+
+  test("a read that leaves a spreadsheet session unread is failed, still sends, and a wake reads again", async () => {
+    const store = await storeWith([c]);
+    const statuses: SyncStatus[] = [];
+    let reads = 0;
+    const sent: (readonly LoggedSession[])[] = [];
+    const run = syncRunner({
+      now: () => ({ store, auth: signedIn, online: true }),
+      send: async (batch) => {
+        sent.push(batch);
+        return 200;
+      },
+      fetchPage: async () => {
+        reads++;
+        return { status: 200, body: { sessions: [{ seq: 1, source: "import_xlsx", key: null }], next: null } };
+      },
+      learn: () => undefined,
+      pulled: () => undefined,
+      onSignedOut: () => undefined,
+      status: (s) => void statuses.push(s),
+      clock: () => 0,
+    });
+    await run();
+    expect(statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
+    expect(sent).toEqual([[c]]);
+    await run("wake");
+    expect(reads).toBe(2);
+  });
+
+  test("a wake during a run that fails reads once more; during a clean run it reads nothing more", async () => {
+    const failing = await watched(["network error", "network error"]);
+    const first = failing.run();
+    void failing.run("wake");
+    void failing.run("wake");
+    await first;
+    expect(failing.reads()).toBe(2);
+
+    const clean = await watched();
+    const cleanRun = clean.run();
+    void clean.run("wake");
+    await cleanRun;
+    expect(clean.reads()).toBe(1);
   });
 
   test("a wake during a run adds no second read", async () => {
@@ -374,7 +418,7 @@ describe("syncRunner status", () => {
     await sync.run();
     expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
     await sync.run();
-    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, { kind: "ok", complete: true }]);
   });
 
   test("offline, no read starts and the status says so", async () => {
@@ -439,7 +483,7 @@ describe("syncRunner status", () => {
     await sync.run();
     await sync.run("wake");
     expect(sync.reads()).toBe(2);
-    expect(sync.statuses.at(-1)).toEqual({ kind: "ok" });
+    expect(sync.statuses.at(-1)).toEqual({ kind: "ok", complete: true });
   });
 
   test("a wake before any read reads", async () => {

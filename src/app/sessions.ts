@@ -25,6 +25,9 @@ export const liftOf = (exercise: SheetSession["exercises"][number]): ExerciseId 
 /** A spreadsheet session as the lift trends read it. */
 export const sheetLifts = (sheet: SheetSession): LiftSession => ({ date: sheet.date, exercises: sheet.exercises.map((e) => ({ exerciseId: liftOf(e), sets: e.sets })) });
 
+/** What the lift trends read, oldest first: on one date the spreadsheet's sessions before the app's, as sessionRows lists them. */
+export const liftSessions = (history: readonly LoggedSession[], sheets: readonly SheetSession[]): readonly LiftSession[] => [...sheets.map(sheetLifts), ...history];
+
 /** Newest first: the sessions on this device and the spreadsheet sessions. On one date, app sessions come first. */
 export const sessionRows = (history: readonly LoggedSession[], sheets: readonly SheetSession[] = []): readonly SessionRow[] =>
   byDate<SessionRow>([

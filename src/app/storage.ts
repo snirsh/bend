@@ -24,12 +24,15 @@ export type Store = {
   loadReadSeqs(): Promise<ReadonlySet<number>>;
   /** The spreadsheet sessions read from the server, in seq order. They are kept apart from the sessions loadHistory gives. */
   loadSheets(): Promise<readonly SheetSession[]>;
-  /** The seq of the last server row read since spreadsheet sessions were stored, 0 before the first such read. */
+  /** The seq the spreadsheet backfill has read up to, 0 before the first read that stored spreadsheet sessions. */
   loadSheetCursor(): Promise<number>;
+  /** The spreadsheet rows whose sheet did not read and is not stored yet. */
+  loadUnreadSheets(): Promise<ReadonlySet<number>>;
   /**
    * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
    * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
-   * the history in historyOrder, adds the spreadsheet sessions not already stored, and moves each cursor forward to its own.
+   * the history in historyOrder, adds the spreadsheet sessions not already stored, keeps every unread spreadsheet row until
+   * its sheet is stored, whatever order pages land in, and moves each cursor forward to its own.
    */
   addFetched(page: FetchedPage): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
@@ -87,6 +90,7 @@ const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
 const SHEETS = "sheetSessions";
 const SHEET_CURSOR = "sheetCursor";
+const SHEET_UNREAD = "sheetUnread";
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
 
@@ -134,7 +138,12 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       }),
     loadSheets: () => transact(db, [STATE], "readonly", (tx) => sheetsIn(tx.objectStore(STATE))),
     loadSheetCursor: () => loadNumber(SHEET_CURSOR),
-    addFetched: ({ fetched, sheets, read, cursor, sheetCursor }) =>
+    loadUnreadSheets: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(SHEET_UNREAD));
+        return new Set(Array.isArray(stored) ? stored.filter((n): n is number => typeof n === "number") : []);
+      }),
+    addFetched: ({ fetched, sheets, read, cursor, sheetCursor, unread }) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
         const sessions = tx.objectStore(SESSIONS);
         const state = tx.objectStore(STATE);
@@ -173,6 +182,13 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         state.put(
           [...sheetsBefore, ...sheets.filter(({ seq }) => !kept.has(seq))].sort((x, y) => x.seq - y.seq),
           SHEETS,
+        );
+        // A row leaves the unread set only once its sheet is stored, so a stale page that missed it cannot drop it.
+        for (const { seq } of sheets) kept.add(seq);
+        const unreadBefore: unknown = await done(state.get(SHEET_UNREAD));
+        state.put(
+          [...new Set([...(Array.isArray(unreadBefore) ? unreadBefore : []), ...unread])].filter((seq) => !kept.has(seq)),
+          SHEET_UNREAD,
         );
         for (const [key, to] of [
           [HISTORY_CURSOR, cursor],

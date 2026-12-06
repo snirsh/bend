@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { sessionKey, toBackup } from "../../src/app/backup.ts";
-import { pullHistory, readSheet, REREAD, type PageAnswer } from "../../src/app/history-sync.ts";
+import { pullHistory, readSheet, REREAD, type FetchedPage, type PageAnswer } from "../../src/app/history-sync.ts";
 import { liftTrends, weekCounts } from "../../src/app/progress.ts";
-import { findSheet, sessionRows, sheetKey, sheetLifts } from "../../src/app/sessions.ts";
+import { findSheet, liftSessions, sessionRows, sheetKey, sheetLifts } from "../../src/app/sessions.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending } from "../../src/app/sync.ts";
 import { nextSession, prescribeDay } from "../../src/engine/index.ts";
@@ -141,7 +141,7 @@ describe("pullHistory with spreadsheet rows", () => {
 
   test("stores spreadsheet sessions apart from the app's, which alone are history, synced and sent", async () => {
     const store = await openStore(new IDBFactory());
-    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b] });
+    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheetsPending: false });
     expect((await store.loadSheets()).map((s) => [s.seq, s.date, s.letter])).toEqual([
       [101, day(1), "A"],
       [102, day(3), null],
@@ -176,14 +176,16 @@ describe("pullHistory with spreadsheet rows", () => {
     await put(idb, "readSeqs", [101, 102, 103, 104, 105]);
     await forget(idb, "sheetCursor");
     await forget(idb, "sheetSessions");
+    await forget(idb, "sheetUnread");
     const store = await openStore(idb);
     expect(await store.loadReadSeqs()).toEqual(new Set([101, 102, 103, 104, 105]));
     expect(await store.loadHistoryCursor()).toBe(105);
     expect(await store.loadSheets()).toEqual([]);
 
     const after = server(rows);
-    expect(await pullHistory(store, after.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b] });
-    expect(after.asked).toEqual([0]);
+    expect(await pullHistory(store, after.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheetsPending: false });
+    // The backfill reads from the start for spreadsheet rows only, then the read goes on from the cursor as before.
+    expect(after.asked).toEqual([0, 105 - REREAD]);
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104]);
     expect(await store.loadHistoryCursor()).toBe(105);
     expect(await store.loadSheetCursor()).toBe(105);
@@ -203,33 +205,63 @@ describe("pullHistory with spreadsheet rows", () => {
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104, 106]);
   });
 
-  test("a spreadsheet row whose sheet does not read is not recorded as read, and a later run that reads it stores it", async () => {
+  test("a spreadsheet row whose sheet does not read is kept to read again, and a later run that reads it stores it", async () => {
     const store = await openStore(new IDBFactory());
     const later = [sheet(101, rowDay), sheet(102, { date: "no" }), synced(103, a), sheet(104, benchDay)];
-    await pullHistory(store, server(later).fetchPage, TODAY);
+    expect(await pullHistory(store, server(later).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheetsPending: true });
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 104]);
-    expect(await store.loadHistory()).toEqual([a]);
+    expect(await store.loadUnreadSheets()).toEqual(new Set([102]));
     expect(await store.loadReadSeqs()).toEqual(new Set([101, 103, 104]));
-    expect(await store.loadSheetCursor()).toBe(101);
-    expect(await store.loadHistoryCursor()).toBe(104);
 
-    // A server that sends no sheet at all, as one rolled back to before sheets would, leaves every spreadsheet row to read later.
     const fixed = server([sheet(101, rowDay), sheet(102, gobletDay), synced(103, a), sheet(104, benchDay)]);
-    await pullHistory(store, fixed.fetchPage, TODAY);
+    expect(await pullHistory(store, fixed.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheetsPending: false });
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104]);
-    expect(await store.loadHistory()).toEqual([a]);
-    expect(await store.loadSheetCursor()).toBe(104);
+    expect(await store.loadUnreadSheets()).toEqual(new Set());
   });
 
-  test("a spreadsheet row with no sheet holds the spreadsheet cursor and is read from it on every run until it reads", async () => {
+  test("an unread spreadsheet row far behind the cursor is read again with one page from it, not a read from the start", async () => {
     const store = await openStore(new IDBFactory());
-    const rows = Array.from({ length: 80 }, (_, i) => (i === 9 ? bareSheet(i + 1) : synced(i + 1, session(day(i % 28), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))]))));
-    await pullHistory(store, server(rows).fetchPage, TODAY);
-    expect(await store.loadSheetCursor()).toBe(9);
-    const again = server(rows);
-    await pullHistory(store, again.fetchPage, TODAY);
-    expect(again.asked).toEqual([0]);
-    expect(await store.loadHistory()).toHaveLength(79);
+    const appRows = Array.from({ length: 120 }, (_, i) => synced(i + 2, session(day(i % 28), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))])));
+    await pullHistory(store, server([sheet(1, { date: "no" }), ...appRows]).fetchPage, TODAY);
+    expect(await store.loadUnreadSheets()).toEqual(new Set([1]));
+    const retry = server([sheet(1, rowDay), ...appRows]);
+    expect((await pullHistory(store, retry.fetchPage, TODAY)).kind).toBe("complete");
+    expect(retry.asked).toEqual([0, 121 - REREAD]);
+    expect((await store.loadSheets()).map((s) => s.seq)).toEqual([1]);
+    expect(await store.loadUnreadSheets()).toEqual(new Set());
+  });
+
+  test("an unread spreadsheet row never holds the read back: the cursor moves on run by run past the page cap", async () => {
+    const store = await openStore(new IDBFactory());
+    const rows = Array.from({ length: 300 }, (_, i) => (i === 1 ? bareSheet(2) : synced(i + 1, session(day(i % 28), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))]))));
+    // One row a page, so one run reads at most 100 rows.
+    const onePerPage = async (after: number): Promise<PageAnswer> => {
+      const next = rows.filter((r) => r.seq > after);
+      return { status: 200, body: reply(next.slice(0, 1), next.length > 1) };
+    };
+    const runs: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const pull = await pullHistory(store, onePerPage, TODAY);
+      runs.push(pull.kind);
+      if (pull.kind === "complete") break;
+    }
+    expect(runs.at(-1)).toBe("complete");
+    expect(await store.loadHistoryCursor()).toBe(300);
+    expect(await store.loadUnreadSheets()).toEqual(new Set([2]));
+  });
+
+  test("a stale page that did not see an unread spreadsheet row cannot drop it, whatever order the pages land in", async () => {
+    const store = await openStore(new IDBFactory());
+    const page = (over: Partial<FetchedPage>): FetchedPage => ({ fetched: [], sheets: [], read: [], cursor: 0, sheetCursor: 0, unread: [], ...over });
+    await store.addFetched(page({ unread: [5], cursor: 10, sheetCursor: 10 }));
+    // Another tab's page from before row 5 was visible, further along, lands after.
+    await store.addFetched(page({ cursor: 20, sheetCursor: 20 }));
+    expect(await store.loadUnreadSheets()).toEqual(new Set([5]));
+    // Once its sheet is stored, a stale page that still saw it unread does not bring it back.
+    await store.addFetched(page({ sheets: [readSheet(5, rowDay)!] }));
+    await store.addFetched(page({ unread: [5] }));
+    expect(await store.loadUnreadSheets()).toEqual(new Set());
+    expect((await store.loadSheets()).map((s) => s.seq)).toEqual([5]);
   });
 
   test("spreadsheet sessions last across reopening the store", async () => {
@@ -251,6 +283,13 @@ describe("spreadsheet sessions in Progress", () => {
     ]);
     expect(trends.find((t) => t.exerciseId === exerciseId("Push-up"))?.latest).toEqual({ date: day(1), weight: 1, reps: 15 });
     expect(trends.find((t) => t.exerciseId === exerciseId("goblet-squat"))?.best).toEqual({ date: day(1), weight: 18.5, reps: 8 });
+  });
+
+  test("on one date the app's session is the latest in the lift trends, as the session list puts it first", () => {
+    const sameDay = readSheet(200, sheetBody(day(10), "B", [ids.bench, "Bench press", [["40", 10]]]))!;
+    const [bench] = liftTrends(liftSessions([a], [sameDay]));
+    expect(bench!.latest).toEqual({ date: day(10), weight: 60, reps: 8 });
+    expect(sessionRows([a], [sameDay])[0]!.sheet).toBe(false);
   });
 
   test("count toward sessions per week", () => {

@@ -16,7 +16,8 @@ import {
   type TopSet,
 } from "../progress.ts";
 import type { Auth } from "../server.ts";
-import { sessionRows, sheetLifts, type SessionRow } from "../sessions.ts";
+import { historyLine } from "../history-line.ts";
+import { liftSessions, sessionRows, type SessionRow } from "../sessions.ts";
 import type { SyncStatus } from "../sync.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
@@ -64,7 +65,7 @@ export const Progress = ({ history, sheets, session, auth, status, onRetry, prog
           <h1>Progress</h1>
           <HistoryLine auth={auth} status={status} total={dated.length} sheets={sheets.length} signIn={session.signIn} onRetry={onRetry} />
         </div>
-        <Lifts trends={liftTrends([...history, ...sheets.map(sheetLifts)])} nameOf={nameOf} />
+        <Lifts trends={liftTrends(liftSessions(history, sheets))} nameOf={nameOf} />
         <Weeks dated={dated} week={session.week} />
         <Sessions rows={sessionRows(history, sheets)} returnSession={returnSession} onOpen={onSession} />
         <Review auth={auth} view={progress} />
@@ -73,36 +74,6 @@ export const Progress = ({ history, sheets, session, auth, status, onRetry, prog
       </main>
     </>
   );
-};
-
-type Line = { readonly text: string; readonly action?: { readonly label: string; readonly run: () => void } | undefined };
-
-const LOADING: Line = { text: "Loading your history…" };
-
-/** What the history line says: never a bare count of 0 without why. */
-const historyLine = (auth: Auth, status: SyncStatus, total: number, sheets: number, signIn: (() => void) | null, onRetry: () => void): Line => {
-  switch (auth.kind) {
-    case "checking":
-      return LOADING;
-    case "local":
-      return { text: `${plural(total, "session")} on this device` };
-    case "signed-out":
-      return { text: "Signed out. Sign in to load your history.", action: signIn ? { label: "Sign in", run: signIn } : undefined };
-  }
-  switch (status.kind) {
-    case "ok":
-      return {
-        text: total === 0 ? "No sessions yet. Your history is up to date." : `${plural(total, "session")}${sheets > 0 ? ` · ${sheets} from your spreadsheet` : ""}`,
-      };
-    case "failed":
-      return { text: "Couldn’t load your history.", action: { label: "Retry", run: onRetry } };
-    case "offline":
-      return { text: "Offline. Showing what’s on this device." };
-    case "idle":
-    case "loading":
-    case "signed-out":
-      return LOADING;
-  }
 };
 
 /** One line that keeps its height, a button's, whatever it says, so nothing below moves when the history lands. */
@@ -121,24 +92,25 @@ const HistoryLine = ({
   signIn: (() => void) | null;
   onRetry: () => void;
 }) => {
-  const { text, action } = historyLine(auth, status, total, sheets, signIn, onRetry);
+  const { text, action } = historyLine(auth, status, total, sheets);
+  const run = action === "retry" ? onRetry : action === "sign-in" ? signIn : null;
   const line = useRef<HTMLParagraphElement>(null);
   return (
     <div className="history-line">
       <p role="status" tabIndex={-1} ref={line}>
         {text}
       </p>
-      {action && (
+      {run && (
         <button
           className="text-btn"
           type="button"
           onClick={() => {
             // The button leaves once the action starts, so focus waits on the line that says how it went.
             line.current?.focus();
-            action.run();
+            run();
           }}
         >
-          {action.label}
+          {action === "retry" ? "Retry" : "Sign in"}
         </button>
       )}
     </div>
