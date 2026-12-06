@@ -15,6 +15,7 @@ import {
   openWeek,
   openWorkout,
   PREVIEW_DAY,
+  planApprovalFeed,
   PREVIEW_SESSIONS,
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
@@ -189,6 +190,29 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await mockServer(page, "signed-in", NOTES);
     await openWeek(page, "2026-01-04");
     await expect(page.locator(".notes li")).toHaveCount(2);
+  },
+  "week-plan-change": async (page) => {
+    await mockServer(page, "signed-in", planApprovalFeed());
+    await openWeek(page, "2026-01-04");
+    await expect(page.getByRole("button", { name: "Reject plan change" })).toBeVisible();
+  },
+  "week-plan-change-failed": async (page) => {
+    await mockServer(page, "signed-in", planApprovalFeed());
+    await page.route("**/api/trainer/answers", (route) => route.fulfill({ status: 500, json: { error: "synthetic" } }));
+    await openWeek(page, "2026-01-04");
+    await page.getByRole("button", { name: "Accept plan change" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+  },
+  "week-plan-change-accepted": async (page) => {
+    await mockServer(page, "signed-in", planApprovalFeed());
+    await page.route("**/api/trainer/answers", (route) =>
+      route.fulfill({
+        json: { id: "6f1c2a9e-0000-4000-8000-0000000000c1", questionId: route.request().postDataJSON().questionId, createdAt: "2026-01-04T12:00:01.000Z" },
+      }),
+    );
+    await openWeek(page, "2026-01-04");
+    await page.getByRole("button", { name: "Accept plan change" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Accepted." })).toBeVisible();
   },
   "workout-with-notes": async (page) => {
     await mockServer(page, "signed-in", NOTES);
