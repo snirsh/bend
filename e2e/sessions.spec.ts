@@ -247,6 +247,8 @@ test("a triple tap on Back in a session returns to Progress, not past it", async
 });
 
 test("a tap the browser counts as a new one acts at once, even on the spot of the tap that swapped the screen", async ({ page }) => {
+  // Tall enough that the row Progress returns to is in view, so the way back does not scroll the back control away.
+  await page.setViewportSize({ width: 390, height: 1100 });
   await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
   await openProgress(page);
   await row(page, "Jan 5, Session A, 8 sets").click();

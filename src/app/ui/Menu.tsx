@@ -62,21 +62,21 @@ export const Menu = ({ session }: Props) => {
           removes any.
         </p>
         <div className="menu-actions">
-          <button className="tbtn" type="button" onClick={exportNow}>
+          <button className="menu-item" type="button" onClick={exportNow}>
             Export backup
           </button>
-          <button className="tbtn" type="button" onClick={() => file.current?.click()}>
+          <button className="menu-item" type="button" onClick={() => file.current?.click()}>
             Import backup
           </button>
           <input ref={file} type="file" accept="application/json,.json" hidden data-testid="import-file" onChange={(e) => void importNow(e.target.files?.[0])} />
           {permission === "default" && (
-            <button className="tbtn" type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
+            <button className="menu-item" type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
               Notify me when rest ends
             </button>
           )}
           {signIn && phase.kind === "week" && (
             <button
-              className="tbtn"
+              className="menu-item"
               type="button"
               onClick={() => {
                 dialog.current?.close();
@@ -88,7 +88,7 @@ export const Menu = ({ session }: Props) => {
           )}
           {signOut && (
             <button
-              className="tbtn"
+              className="menu-item"
               type="button"
               disabled={signOut.pending}
               onClick={() => {
@@ -99,12 +99,12 @@ export const Menu = ({ session }: Props) => {
               {signOut.pending ? "Signing out…" : "Sign out"}
             </button>
           )}
-          <button className="tbtn" type="button" onClick={() => dialog.current?.close()}>
+          <button className="btn btn-secondary" type="button" onClick={() => dialog.current?.close()}>
             Close
           </button>
           {phase.kind === "active" && (
             <button
-              className="tbtn danger"
+              className="btn btn-danger"
               type="button"
               disabled={logged === 0 || session.saving}
               onClick={() => (confirming ? void session.finish().then((ok) => ok && dialog.current?.close()) : setConfirming(true))}
@@ -114,7 +114,7 @@ export const Menu = ({ session }: Props) => {
           )}
         </div>
         {notice && (
-          <p className="notice" data-tone={notice.ok ? "ok" : "error"} role={notice.ok ? "status" : "alert"} style={{ marginTop: 12 }}>
+          <p className="notice" data-tone={notice.ok ? "ok" : "error"} role={notice.ok ? "status" : "alert"}>
             {notice.text}
           </p>
         )}

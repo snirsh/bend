@@ -68,17 +68,17 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
         </div>
       </header>
       <main className="main">
-        <div className="pair">
+        <div className="title">
           <h1>{registered ? "Sign in" : "Set up your passkey"}</h1>
           <div className="sub">{registered ? "Use your passkey to sync sessions with your trainer." : "Enter the setup token once to create this app’s passkey."}</div>
         </div>
         {registered ? (
-          <button className="log-btn" type="button" disabled={busy} onClick={() => void run((signal) => loginWithPasskey(signal))}>
+          <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void run((signal) => loginWithPasskey(signal))}>
             {busy ? waiting : "Sign in with passkey"}
           </button>
         ) : (
           <form
-            className="now stage"
+            className="card"
             onSubmit={(e) => {
               e.preventDefault();
               const given = token.trim();
@@ -86,7 +86,7 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
               void run((signal) => registerPasskey(given, signal));
             }}
           >
-            <label className="big-lab" htmlFor={`${id}-token`}>
+            <label className="card-head" htmlFor={`${id}-token`}>
               Setup token
             </label>
             <input
@@ -99,7 +99,7 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
               value={token}
               onChange={(e) => setToken(e.currentTarget.value)}
             />
-            <button className="log-btn" type="submit" disabled={busy || token.trim() === ""}>
+            <button className="btn btn-primary" type="submit" disabled={busy || token.trim() === ""}>
               {busy ? waiting : "Set up passkey"}
             </button>
           </form>
@@ -110,7 +110,7 @@ export const SignIn = ({ registered, onAuth, onContinue }: Props) => {
           </p>
         )}
         <button
-          className="tbtn block"
+          className="btn btn-secondary"
           type="button"
           onClick={() => {
             cancel();

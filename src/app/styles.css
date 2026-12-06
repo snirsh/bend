@@ -24,7 +24,6 @@
   --column: 430px;
   --touch: 44px;
   --tabbar: 57px;
-  --radius: 14px;
   --radius-card: 16px;
   --radius-pill: 999px;
   --border: 1px;
@@ -203,23 +202,6 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.block {
-  width: 100%;
-}
-
-/* Pair title */
-.pair h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 580;
-  letter-spacing: -0.045em;
-  line-height: 1.05;
-}
-.pair .sub {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 .title h1 {
@@ -415,12 +397,6 @@ button:disabled {
 }
 
 /* Current set */
-.now {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px 12px;
-}
 .now-head {
   display: flex;
   justify-content: space-between;
@@ -557,30 +533,9 @@ button:disabled {
 .set-card .btn {
   margin-top: 6px;
 }
-.log-btn {
-  margin-top: 8px;
-  width: 100%;
-  height: 48px;
-  border-radius: 12px;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  touch-action: manipulation;
-}
-.log-btn:disabled {
-  background: var(--chip);
-  color: var(--muted);
-}
 .log-hint {
   margin: 6px 4px 0;
   font-size: 12px;
-  color: var(--muted);
-}
-.done-card p {
-  margin: 4px 0 0;
-  font-size: 13px;
   color: var(--muted);
 }
 .notes {
@@ -741,18 +696,6 @@ button:disabled {
   .timer-btn:hover {
     border-color: var(--muted);
   }
-}
-.tbtn {
-  min-width: var(--touch);
-  height: var(--touch);
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 550;
-  letter-spacing: -0.02em;
-  background: var(--bg);
-  touch-action: manipulation;
 }
 
 /* This Week (docs/design-system.md): the title bar, a tile per slot, the Today card and the note card. */
@@ -1024,6 +967,10 @@ button:disabled {
 .btn + .btn {
   margin-top: 8px;
 }
+/* The column's own 8 px gap already parts them. */
+.main > .btn + .btn {
+  margin-top: 0;
+}
 @media (hover: hover) {
   .btn-primary:hover {
     background: color-mix(in srgb, var(--accent) 88%, var(--fg));
@@ -1097,64 +1044,48 @@ html:has(.app[data-tabs]) {
     color: var(--fg);
   }
 }
-/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb and the checked RIR and switch. */
-@media (forced-colors: active) {
-  .dot,
-  .tab[aria-current]::after,
-  .switch-thumb {
-    forced-color-adjust: none;
-    background: CanvasText;
-  }
-  .rir-seg [data-checked],
-  .switch[data-checked]::before {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
-    color: HighlightText;
-  }
-  .switch-thumb[data-checked] {
-    background: HighlightText;
-  }
-}
-
+/* Preview: the session's moves as rows of one card, then Start by This Week's rule. */
 .planned-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
 .planned {
-  padding: 10px 12px 8px;
+  padding: 12px 0;
+}
+.planned:first-child {
+  padding-top: 0;
+}
+.planned:last-child {
+  padding-bottom: 0;
 }
 .planned + .planned {
-  border-top: 1px solid var(--line);
+  border-top: var(--border) solid var(--line);
 }
 .planned-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 .planned-head h2 {
   min-width: 0;
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .planned-head .last {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .target {
   display: flex;
   align-items: center;
   min-height: 24px;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -1165,6 +1096,9 @@ html:has(.app[data-tabs]) {
   color: var(--muted);
   letter-spacing: -0.01em;
 }
+.card-empty:first-child {
+  margin-top: 0;
+}
 .planned .cues-toggle {
   margin-top: 0;
 }
@@ -1174,55 +1108,32 @@ html:has(.app[data-tabs]) {
   border-bottom: 0;
 }
 
-/* Progress */
-.prog h2 {
-  margin: 6px 0;
-}
-.prog + .prog {
-  margin-top: 8px;
-}
-.empty {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-}
+/* Progress: a card per section, its rows in the Today card's language. */
 .lifts {
-  margin: 0;
-  padding: 0;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
 }
-/* The radio stretches over its row, so the whole row is the 44 px target and carries the focus ring. */
+/* The radio stretches over its row and 8 px past each end, so the whole row is the 44 px target and its focus ring clears the text. */
 .lift {
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: var(--touch);
-  padding: 0 12px;
-  font-size: 14px;
-  letter-spacing: -0.015em;
+  min-height: calc(var(--touch) + var(--border));
+  border-top: var(--border) solid var(--line);
+  font-size: var(--text-md);
+  letter-spacing: -0.02em;
   cursor: pointer;
-}
-.lift-detail + .lift,
-.lift + .lift {
-  min-height: calc(var(--touch) + 1px);
-  border-top: 1px solid var(--line);
 }
 .lift input {
   position: absolute;
-  inset: 0;
+  inset: 0 -8px;
   z-index: -1;
+  border-radius: 10px;
   cursor: pointer;
-}
-.lift:first-of-type input {
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-.lift:last-child input {
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 .lift input:focus {
   outline: none;
@@ -1239,8 +1150,8 @@ html:has(.app[data-tabs]) {
   border-radius: 50%;
 }
 .lift input:checked + .lift-dot {
-  border-color: var(--fg);
-  background: var(--fg);
+  border-color: var(--accent);
+  background: var(--accent);
   box-shadow: inset 0 0 0 3px var(--surface);
 }
 @media (hover: hover) {
@@ -1257,12 +1168,13 @@ html:has(.app[data-tabs]) {
 .lift input:checked ~ .lift-name {
   font-weight: 600;
 }
-.lift .last {
+.lift .last,
+.history-row .last {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .lift-detail {
-  padding: 0 12px 12px 38px;
+  padding: 0 0 16px 26px;
 }
 .figure {
   margin: 0;
@@ -1273,16 +1185,19 @@ html:has(.app[data-tabs]) {
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
+.card-head + .figure {
+  margin-top: 12px;
+}
 .figure .unit {
   margin-left: 2px;
   font-family: var(--font);
-  font-size: 15px;
+  font-size: var(--text-md);
   letter-spacing: -0.02em;
   color: var(--muted);
 }
 .figure-sub {
   margin: 2px 0 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .spark {
@@ -1300,7 +1215,7 @@ html:has(.app[data-tabs]) {
   stroke-linecap: round;
 }
 .spark-end {
-  stroke: var(--fg);
+  stroke: var(--accent);
   stroke-width: 8px;
   stroke-linecap: round;
 }
@@ -1312,12 +1227,12 @@ html:has(.app[data-tabs]) {
 .weeks,
 .weeks-empty {
   height: 102px;
-  margin: 0;
+  margin: 12px 0 0;
 }
 .weeks-empty {
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .weeks {
@@ -1341,7 +1256,7 @@ html:has(.app[data-tabs]) {
   gap: 4px;
   min-width: 0;
 }
-/* The surface behind the number breaks the minimum line where it crosses. */
+/* The card fill behind the number breaks the minimum line where it crosses. */
 .wk-count {
   padding: 0 2px;
   background: var(--surface);
@@ -1360,7 +1275,7 @@ html:has(.app[data-tabs]) {
 }
 .weeks li[data-current] .wk-bar {
   background: none;
-  border: 1.5px dashed var(--fg);
+  border: 1.5px dashed var(--accent);
   border-bottom: 0;
 }
 .wk-day {
@@ -1384,91 +1299,72 @@ html:has(.app[data-tabs]) {
 }
 .history {
   list-style: none;
-  margin: 0;
+  margin: 12px 0 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
-.history li + li {
-  border-top: 1px solid var(--line);
+.history li {
+  border-top: var(--border) solid var(--line);
 }
+/* The row reaches 8 px past the dividers, so its hover fill and focus ring clear the text. */
 .history-row {
-  width: 100%;
+  width: calc(100% + 16px);
   min-height: var(--touch);
+  margin: 0 -8px;
+  padding: 0 8px;
   display: grid;
   grid-template-columns: 7.25em minmax(0, 1fr) auto 10px;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
-  font-size: 14px;
-  letter-spacing: -0.015em;
+  border-radius: 10px;
+  font-size: var(--text-md);
+  letter-spacing: -0.02em;
   text-align: left;
   touch-action: manipulation;
-}
-.history li:first-child .history-row {
-  border-top-left-radius: calc(var(--radius) - 1px);
-  border-top-right-radius: calc(var(--radius) - 1px);
-}
-.history li:last-child .history-row {
-  border-bottom-left-radius: calc(var(--radius) - 1px);
-  border-bottom-right-radius: calc(var(--radius) - 1px);
 }
 .history-row:focus-visible {
   outline-offset: -2px;
 }
 @media (hover: hover) {
   .history-row:hover {
-    background: color-mix(in srgb, var(--chip) 60%, var(--surface));
+    background: var(--chip);
   }
 }
 .history-date {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.history-row .last {
-  font-size: 12px;
-}
 .history-row svg {
   width: 10px;
   height: 10px;
   color: var(--muted);
 }
-.more-btn {
-  margin-top: 8px;
-}
 
-.logged {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.logged-ex {
-  padding: 10px 12px 8px;
-}
+/* Session detail: one card, an exercise per block, its sets in a table. */
 .logged-ex + .logged-ex {
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: var(--border) solid var(--line);
 }
 .logged-ex h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .set-table {
   width: 100%;
-  margin-top: 4px;
+  margin-top: 8px;
   table-layout: fixed;
   border-collapse: collapse;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 .set-table th,
 .set-table td {
-  height: 26px;
+  height: 32px;
   padding: 0;
   text-align: right;
 }
@@ -1477,9 +1373,9 @@ html:has(.app[data-tabs]) {
   text-align: left;
 }
 .set-table thead th {
-  height: 22px;
+  height: 24px;
   font-family: var(--font);
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1489,13 +1385,14 @@ html:has(.app[data-tabs]) {
   font-weight: 500;
   color: var(--muted);
 }
-.set-table tbody tr + tr {
-  border-top: 1px solid var(--line);
+.set-table tbody tr {
+  border-top: var(--border) solid var(--line);
 }
 
 .plan-now {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  margin-top: 12px;
+  padding-bottom: 12px;
+  border-bottom: var(--border) solid var(--line);
 }
 .plan-now h3 {
   margin: 0;
@@ -1507,6 +1404,9 @@ html:has(.app[data-tabs]) {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.plan-now + .notes {
+  margin-top: 12px;
+}
 .review-head {
   display: flex;
   justify-content: space-between;
@@ -1515,68 +1415,108 @@ html:has(.app[data-tabs]) {
   margin-bottom: 2px;
 }
 
-/* Sign-in and passkey setup */
+/* Sign-in and passkey setup: the setup token sits in a --bg well, like the set card's fields. */
+/* --dim, not --line: the edge is all that marks an empty field, so it keeps 3:1 against both fills. */
 .field {
   width: 100%;
-  height: 48px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  height: 52px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border: var(--border) solid var(--dim);
+  border-radius: var(--radius-card);
   background: var(--bg);
   font-family: var(--mono);
   font-size: 16px;
 }
 .field:focus {
-  border-color: var(--fg);
+  border-color: var(--accent);
 }
 
 /* Messages, menu, footer */
 .notice {
-  border: 1px solid var(--line);
+  border: var(--border) solid var(--line);
   border-radius: 12px;
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   background: var(--surface);
+}
+/* Under a screen title, a notice keeps to the column's gap and corners, as a card does. */
+.title ~ .notice {
+  margin: 0;
+  border-radius: var(--radius-card);
 }
 .notice[data-tone="error"] {
   border-color: var(--rest);
 }
+/* Menu: a card-cornered dialog. Its actions are ruled rows, then Close and Finish early as pills. */
 .menu {
   width: min(400px, calc(100vw - 24px));
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--fg);
-  padding: 16px;
+  padding: 20px 16px 16px;
 }
 .menu::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
 .menu h2 {
-  margin: 0 0 4px;
-  font-size: 16px;
-  font-weight: 600;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
 }
-.menu p {
-  margin: 0 0 12px;
-  font-size: 12px;
+.menu h2 + p {
+  margin: 8px 0 16px;
+  font-size: var(--text-sm);
+  line-height: 17px;
   color: var(--muted);
 }
 .menu-actions {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
 }
-.menu-actions .tbtn {
+/* Inside the dialog's padding: a tap there is on the dialog itself, which closes it. */
+.menu-item {
   width: 100%;
+  min-height: calc(var(--touch) + var(--border));
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  border-top: var(--border) solid var(--line);
+  font-size: var(--text-md);
+  font-weight: 500;
+  letter-spacing: -0.02em;
   text-align: left;
+  touch-action: manipulation;
 }
-.tbtn:disabled {
-  opacity: 0.4;
+.menu-item:focus-visible {
+  outline-offset: -2px;
 }
-.menu-actions .danger {
-  margin-top: 8px;
-  border-color: var(--rest);
+.menu-item:disabled {
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .menu-item:not(:disabled):hover {
+    background: var(--chip);
+  }
+}
+.btn-danger {
+  border: var(--border) solid var(--rest);
   color: var(--rest);
+}
+/* Twice the usual gap keeps the destructive pill apart from Close. */
+.btn + .btn-danger {
+  margin-top: 16px;
+}
+.btn-danger:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+}
+.menu .notice {
+  margin: 12px 0 0;
+  border-radius: var(--radius-card);
 }
 .credit {
   min-height: 44px;
@@ -1617,7 +1557,6 @@ html:has(.app[data-tabs]) {
   .save-error {
     margin-inline: 12px;
   }
-  .now,
   .set-card {
     padding-inline: 8px;
   }
@@ -1630,6 +1569,11 @@ html:has(.app[data-tabs]) {
   }
   .timer {
     padding: 12px;
+  }
+  /* A year-old date beside "18 sets" leaves "Session B" too little room at 15 px. */
+  .history-row {
+    gap: 8px;
+    font-size: 14px;
   }
 }
 
@@ -1715,8 +1659,8 @@ html:has(.app[data-tabs]) {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--fg);
 }
@@ -1751,4 +1695,34 @@ html:has(.app[data-tabs]) {
 }
 .sheet dd {
   margin: 0;
+}
+/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb, the week bars, and the checked RIR, switch and lift. Last in the file, so these rules win over the ones they replace. */
+@media (forced-colors: active) {
+  .dot,
+  .tab[aria-current]::after,
+  .switch-thumb,
+  .wk-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .weeks li[data-current] .wk-bar {
+    background: none;
+    border-color: CanvasText;
+  }
+  .lift input:checked + .lift-dot {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    box-shadow: inset 0 0 0 3px Canvas;
+  }
+  .rir-seg [data-checked],
+  .switch[data-checked]::before {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .switch-thumb[data-checked] {
+    background: HighlightText;
+  }
 }

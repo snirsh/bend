@@ -33,7 +33,7 @@ export const Progress = ({ history, session, auth, progress, returnSession, onBa
     <>
       <AppBar meta="progress" session={session} back={onBack} />
       <main className="main">
-        <div className="pair">
+        <div className="title">
           <h1>Progress</h1>
           <div className="sub">
             {history.length} session{history.length === 1 ? "" : "s"} on this device
@@ -88,8 +88,8 @@ const Lifts = ({ trends }: { trends: readonly LiftTrend[] }) => {
     window.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: "instant" });
   }, [picked]);
   return (
-    <section className="prog" aria-labelledby={id}>
-      <h2 className="big-lab" id={id}>
+    <section className="card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
         Lifts
       </h2>
       {selected ? (
@@ -122,7 +122,7 @@ const Lifts = ({ trends }: { trends: readonly LiftTrend[] }) => {
           ))}
         </fieldset>
       ) : (
-        <p className="now empty">No lifts logged yet. Finish a workout and its top sets show here.</p>
+        <p className="card-empty">No lifts logged yet. Finish a workout and its top sets show here.</p>
       )}
     </section>
   );
@@ -160,37 +160,35 @@ const Weeks = ({ history }: { history: readonly LoggedSession[] }) => {
   const minimum = weekMinimum(DEFAULT_WEEK);
   const scale = Math.max(DEFAULT_WEEK.slotsPerWeek, ...weeks.map((w) => w.count));
   return (
-    <section className="prog" aria-labelledby={id}>
-      <h2 className="big-lab" id={id}>
+    <section className="card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
         Sessions per week
       </h2>
-      <div className="now weeks-card">
-        {history.length === 0 ? (
-          <p className="weeks-empty">No sessions yet.</p>
-        ) : (
-          <ol className="weeks" aria-label="Last 8 weeks" style={{ "--scale": scale, "--min": minimum } as CSSProperties}>
-            {weeks.map((w) => (
-              <li key={w.start} data-current={w.current || undefined} style={{ "--n": w.count } as CSSProperties}>
-                <span className="wk-count" aria-hidden="true">
-                  {w.count}
-                </span>
-                <span className="wk-bar" aria-hidden="true" />
-                <span className="wk-day" aria-hidden="true">
-                  <span>{w.current ? "this" : month(w.start)}</span>
-                  <span>{w.current ? "week" : dayOfMonth(w.start)}</span>
-                </span>
-                <span className="sr">
-                  {w.current ? `This week, from ${shortDate(w.start)}` : `Week of ${shortDate(w.start)}`}: {w.count} session{w.count === 1 ? "" : "s"}
-                  {w.current ? " so far" : ""}
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-        <p className="weeks-note">
-          {DEFAULT_WEEK.slotsPerWeek} slots a week. {minimum} is a full week.
-        </p>
-      </div>
+      {history.length === 0 ? (
+        <p className="weeks-empty">No sessions yet.</p>
+      ) : (
+        <ol className="weeks" aria-label="Last 8 weeks" style={{ "--scale": scale, "--min": minimum } as CSSProperties}>
+          {weeks.map((w) => (
+            <li key={w.start} data-current={w.current || undefined} style={{ "--n": w.count } as CSSProperties}>
+              <span className="wk-count" aria-hidden="true">
+                {w.count}
+              </span>
+              <span className="wk-bar" aria-hidden="true" />
+              <span className="wk-day" aria-hidden="true">
+                <span>{w.current ? "this" : month(w.start)}</span>
+                <span>{w.current ? "week" : dayOfMonth(w.start)}</span>
+              </span>
+              <span className="sr">
+                {w.current ? `This week, from ${shortDate(w.start)}` : `Week of ${shortDate(w.start)}`}: {w.count} session{w.count === 1 ? "" : "s"}
+                {w.current ? " so far" : ""}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="weeks-note">
+        {DEFAULT_WEEK.slotsPerWeek} slots a week. {minimum} is a full week.
+      </p>
     </section>
   );
 };
@@ -212,12 +210,12 @@ const Sessions = ({ history, returnSession, onOpen }: { history: readonly Logged
   }, [all]);
   const now = today();
   return (
-    <section className="prog" aria-labelledby={id}>
-      <h2 className="big-lab" id={id}>
+    <section className="card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
         Sessions
       </h2>
       {rows.length === 0 ? (
-        <p className="now empty">No sessions logged yet. Finish a workout and it shows here, set by set.</p>
+        <p className="card-empty">No sessions logged yet. Finish a workout and it shows here, set by set.</p>
       ) : (
         <>
           <ol className="history" ref={list}>
@@ -239,7 +237,7 @@ const Sessions = ({ history, returnSession, onOpen }: { history: readonly Logged
           </ol>
           {!all && rows.length > SESSIONS_SHOWN && (
             <button
-              className="tbtn block more-btn"
+              className="btn btn-secondary"
               type="button"
               onClick={() => {
                 revealed.current = true;
@@ -285,37 +283,37 @@ const Review = ({ auth, view }: { auth: Auth; view: ProgressView }) => {
   const log = view.kind === "loaded" ? reviewLog(view.progress) : [];
   const current = log.find((e) => e.kind === "revision" && e.current);
   return (
-    <section className="prog" aria-labelledby={id}>
-      <h2 className="big-lab" id={id}>
+    <section className="card note-card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
         Trainer review
       </h2>
-      <div className="now done-card">
-        {log.length === 0 ? (
-          <p role="status">{reviewLine(auth, view)}</p>
-        ) : (
-          <>
-            {current?.kind === "revision" && (
-              <div className="plan-now">
-                <h3 className="kicker">Current plan</h3>
-                <p>{current.reason}</p>
-              </div>
-            )}
-            <ul className="notes review">
-              {log.map((entry) => (
-                <li key={`${entry.kind}:${entry.id}`}>
-                  <div className="review-head">
-                    <span className="kicker">{kicker(entry)}</span>
-                    <time className="last" dateTime={entry.at}>
-                      {localDay(entry.at)}
-                    </time>
-                  </div>
-                  <p>{entry.kind === "week-note" ? entry.body : entry.reason}</p>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
+      {log.length === 0 ? (
+        <p className="card-empty" role="status">
+          {reviewLine(auth, view)}
+        </p>
+      ) : (
+        <>
+          {current?.kind === "revision" && (
+            <div className="plan-now">
+              <h3 className="kicker">Current plan</h3>
+              <p>{current.reason}</p>
+            </div>
+          )}
+          <ul className="notes review">
+            {log.map((entry) => (
+              <li key={`${entry.kind}:${entry.id}`}>
+                <div className="review-head">
+                  <span className="kicker">{kicker(entry)}</span>
+                  <time className="last" dateTime={entry.at}>
+                    {localDay(entry.at)}
+                  </time>
+                </div>
+                <p>{entry.kind === "week-note" ? entry.body : entry.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 };
@@ -327,18 +325,16 @@ const Measure = ({ title, unit, points }: { title: string; unit: string; points:
   const id = useId();
   const latest = points.at(-1)!;
   return (
-    <section className="prog" aria-labelledby={id}>
-      <h2 className="big-lab" id={id}>
+    <section className="card" aria-labelledby={id}>
+      <h2 className="card-head" id={id}>
         {title}
       </h2>
-      <div className="now">
-        <p className="figure">
-          {kg(latest.value)}
-          <span className="unit"> {unit}</span>
-        </p>
-        <p className="figure-sub">{shortDate(latest.date)}</p>
-        <Sparkline points={points} label={`${title} by day`} columns={[[`${title} (${unit})`, (p) => kg(p.value)]]} />
-      </div>
+      <p className="figure">
+        {kg(latest.value)}
+        <span className="unit"> {unit}</span>
+      </p>
+      <p className="figure-sub">{shortDate(latest.date)}</p>
+      <Sparkline points={points} label={`${title} by day`} columns={[[`${title} (${unit})`, (p) => kg(p.value)]]} />
     </section>
   );
 };
