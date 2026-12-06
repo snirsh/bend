@@ -156,7 +156,7 @@ test("a fresh app shows each section's empty state", async ({ page }) => {
 test("the weeks chart keeps its height when history arrives, and an import on Progress shows at once", async ({ page }) => {
   await openWeek(page, PROGRESS_DAY);
   await openProgress(page);
-  const card = section(page, "Sessions per week").locator(".weeks-card");
+  const card = section(page, "Sessions per week");
   const before = await card.boundingBox();
   await page.getByRole("button", { name: "Menu" }).click();
   await page.getByTestId("import-file").setInputFiles({
@@ -264,11 +264,11 @@ test("while the first read is out the review says it is loading, never that ther
   const review = section(page, "Trainer review");
   await expect(review.getByRole("status")).toHaveText(REVIEW_LOADING);
   await expect(review.getByText(REVIEW_SIGNED_IN)).toHaveCount(0);
-  const top = await review.locator(".done-card").boundingBox();
+  const top = await review.getByRole("status").boundingBox();
   answer(200, { revisions: [], weekNotes: [], checkins: [] });
   await expect(review.getByRole("status")).toHaveText(REVIEW_SIGNED_IN);
   await expect(review.getByText(REVIEW_LOADING)).toHaveCount(0);
-  expect((await review.locator(".done-card").boundingBox())!.y).toBe(top!.y);
+  expect((await review.getByRole("status").boundingBox())!.y).toBe(top!.y);
 });
 
 test("reopened with a review loaded, it stays while the next read is out and after that read fails", async ({ page }) => {

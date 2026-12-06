@@ -27,7 +27,7 @@ export const Preview = ({ history, session, notes, letter, onBack, onStart }: Pr
     <>
       <AppBar meta={`session ${letter} preview${mode}`} session={session} back={onBack} />
       <main className="main">
-        <div className="pair">
+        <div className="title">
           <h1>Session {letter}</h1>
           {preview.kind === "ready" && preview.exercises.length > 0 && (
             <div className="sub">
@@ -55,22 +55,24 @@ const summary = (exercises: readonly PreviewExercise[]): string => {
 
 const Ready = ({ preview, onStart }: { preview: Extract<DayPreview, { kind: "ready" }>; onStart: () => void }) => (
   <>
-    {preview.exercises.length === 0 ? (
-      <p className="now empty">No exercises planned for session {preview.letter} yet.</p>
-    ) : (
-      <ol className="planned-list">
-        {preview.exercises.map((e) => (
-          <Planned key={e.exerciseId} exercise={e} />
-        ))}
-      </ol>
-    )}
-    {preview.start ? (
-      <button className={preview.start.anyway ? "tbtn block" : "log-btn"} type="button" onClick={onStart}>
-        {preview.start.anyway ? "Start this workout anyway" : "Start this workout"}
-      </button>
-    ) : (
-      preview.exercises.length > 0 && <p className="log-hint">Only the next session in the rotation can start.</p>
-    )}
+    <div className="card">
+      {preview.exercises.length === 0 ? (
+        <p className="card-empty">No exercises planned for session {preview.letter} yet.</p>
+      ) : (
+        <ol className="planned-list">
+          {preview.exercises.map((e) => (
+            <Planned key={e.exerciseId} exercise={e} />
+          ))}
+        </ol>
+      )}
+      {preview.start ? (
+        <button className={preview.start.anyway ? "btn btn-secondary" : "btn btn-primary"} type="button" onClick={onStart}>
+          {preview.start.anyway ? "Start this workout anyway" : "Start this workout"}
+        </button>
+      ) : (
+        preview.exercises.length > 0 && <p className="card-empty">Only the next session in the rotation can start.</p>
+      )}
+    </div>
     {preview.notes.length > 0 && <TrainerNotes notes={preview.notes} />}
   </>
 );

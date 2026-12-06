@@ -389,9 +389,9 @@ const Active = ({
         ) : (
           <section className="card" aria-labelledby="all-logged">
             <span className="card-head">Session {letter}</span>
-            <h2 className="today-title" id="all-logged">
+            <h1 className="today-title" id="all-logged">
               All sets logged
-            </h2>
+            </h1>
             <p className="card-empty">Save the session, then cool down.</p>
             <button className="btn btn-primary" type="button" onClick={() => void session.finish()}>
               Finish session
@@ -610,10 +610,10 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   return (
     <section className="card timer" data-state={state} aria-labelledby={id} data-timer={name.toLowerCase()}>
       <div className="timer-head">
-        <h3 className="card-head" id={id}>
+        <h2 className="card-head" id={id}>
           {state === "run" && <span className="dot" aria-hidden="true" />}
           {name}
-        </h3>
+        </h2>
         <span className="last">{status}</span>
       </div>
       <div className="time">{clock(view.remainingMs)}</div>

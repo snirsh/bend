@@ -23,11 +23,11 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
           <Logged session={logged} nameOf={session.nameOf} />
         ) : (
           <>
-            <div className="pair">
+            <div className="title">
               <h1>Session not found</h1>
+              <p className="sub">This session is not on this device.</p>
             </div>
-            <p className="now empty">This session is not on this device.</p>
-            <button className="tbtn block" type="button" onClick={onBack}>
+            <button className="btn btn-secondary" type="button" onClick={onBack}>
               Back to Progress
             </button>
           </>
@@ -41,14 +41,14 @@ type NameOf = SessionApi["nameOf"];
 
 const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf }) => (
   <>
-    <div className="pair">
+    <div className="title">
       <h1>Session {session.letter}</h1>
       <div className="sub">
         {dayIn(session.date, today())} · {plural(setCount(session), "set")} · {plural(session.exercises.length, "move")}
         {session.tags.includes("rough-night") ? " · rough night" : ""}
       </div>
     </div>
-    <div className="logged">
+    <div className="card">
       {session.exercises.map((exercise, i) => (
         <ExerciseLog key={i} exercise={exercise} nameOf={nameOf} />
       ))}
