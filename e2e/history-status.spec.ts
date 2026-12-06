@@ -134,6 +134,8 @@ test("a failed history read says so with a Retry button, and Retry loads it", as
   await retry.click();
   await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
   await expect(retry).toHaveCount(0);
+  // The button leaves once it is pressed, and focus stays on the line that says how the retry went.
+  await expect(historyLine(page).getByRole("status")).toBeFocused();
 });
 
 test("offline, Progress says it shows what is on this device", async ({ page, context }) => {
@@ -147,6 +149,26 @@ test("offline, Progress says it shows what is on this device", async ({ page, co
   await openProgress(page);
   await expect(historyLine(page).getByRole("status")).toHaveText("Offline. Showing what’s on this device.");
   await expect(page.locator(".history-row")).toHaveCount(4);
+  await context.setOffline(false);
+  await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
+});
+
+test("Progress whose code cannot load says so under its title, and opens on the next visit once it can", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await serverSessions(page, ROWS());
+  let blocked = true;
+  await page.route(
+    (url) => url.pathname.endsWith("/history-screens.ts"),
+    (route) => (blocked ? route.abort("internetdisconnected") : route.fallback()),
+  );
+  await page.goto("/");
+  await openProgress(page);
+  await expect(page.getByRole("status")).toHaveText("Progress could not load. Go back and open it again.");
+  await expect(progressHeading(page)).toBeFocused();
+  blocked = false;
+  await tab(page, "Today").click();
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
 });
 
 test("the history is read on open, on Progress, on coming back, on focus and on a new service worker, and a wake right after a clean read is skipped", async ({
@@ -154,11 +176,17 @@ test("the history is read on open, on Progress, on coming back, on focus and on 
 }) => {
   await mockServer(page, "signed-in");
   const server = await serverSessions(page, ROWS());
+  // Exactly n reads: n arrive, and none follows while the runs settle.
+  const reads = async (n: number) => {
+    await expect.poll(() => server.reads.length).toBe(n);
+    await page.waitForTimeout(300);
+    expect(server.reads).toHaveLength(n);
+  };
   await page.goto("/");
-  await expect.poll(() => server.reads.length).toBe(1);
+  await reads(1);
 
   await openProgress(page);
-  await expect.poll(() => server.reads.length).toBe(2);
+  await reads(2);
   await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
 
   // Within 10 s of a clean read, focus, coming back into view and a page restored from the back-forward cache read nothing.
@@ -170,7 +198,7 @@ test("the history is read on open, on Progress, on coming back, on focus and on 
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   });
   await controllerChange();
-  await expect.poll(() => server.reads.length).toBe(3);
+  await reads(3);
 
   for (const [n, wake] of [
     [4, () => page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")))],
@@ -179,13 +207,13 @@ test("the history is read on open, on Progress, on coming back, on focus and on 
   ] as const) {
     await page.clock.setFixedTime(WEDNESDAY.getTime() + n * 11_000);
     await wake();
-    await expect.poll(() => server.reads.length).toBe(n);
+    await reads(n);
   }
   // A page shown on a normal load is not a restore, and reads nothing more.
   await page.clock.setFixedTime(WEDNESDAY.getTime() + 100_000);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })));
   await controllerChange();
-  await expect.poll(() => server.reads.length).toBe(7);
+  await reads(7);
 });
 
 const REASON = "Three sessions held for four weeks.\nTime to add a day of rest between them.";
@@ -198,7 +226,7 @@ test("the trainer review shows the plan's reason once, with its proposal and acc
     reason: REASON,
     effectiveWeek: "2026-01-11",
     createdAt,
-    basedOn: null,
+    basedOn: status === "active" ? "00000000-0000-4000-8000-000000000001" : null,
     current,
   });
   await mockServer(page, "signed-in", undefined, {

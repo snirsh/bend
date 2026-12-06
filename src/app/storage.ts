@@ -29,7 +29,7 @@ export type Store = {
   /**
    * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
    * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
-   * the history in historyOrder, adds the spreadsheet sessions not already stored, and moves both cursors forward to `cursor`.
+   * the history in historyOrder, adds the spreadsheet sessions not already stored, and moves each cursor forward to its own.
    */
   addFetched(page: FetchedPage): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
@@ -134,7 +134,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       }),
     loadSheets: () => transact(db, [STATE], "readonly", (tx) => sheetsIn(tx.objectStore(STATE))),
     loadSheetCursor: () => loadNumber(SHEET_CURSOR),
-    addFetched: ({ fetched, sheets, read, cursor }) =>
+    addFetched: ({ fetched, sheets, read, cursor, sheetCursor }) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
         const sessions = tx.objectStore(SESSIONS);
         const state = tx.objectStore(STATE);
@@ -174,9 +174,12 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
           [...sheetsBefore, ...sheets.filter(({ seq }) => !kept.has(seq))].sort((x, y) => x.seq - y.seq),
           SHEETS,
         );
-        for (const key of [HISTORY_CURSOR, SHEET_CURSOR]) {
+        for (const [key, to] of [
+          [HISTORY_CURSOR, cursor],
+          [SHEET_CURSOR, sheetCursor],
+        ] as const) {
           const last: unknown = await done(state.get(key));
-          state.put(Math.max(typeof last === "number" ? last : 0, cursor), key);
+          state.put(Math.max(typeof last === "number" ? last : 0, to), key);
         }
       }),
     loadInProgress: () =>

@@ -28,11 +28,11 @@ export const useSync = (store: Store | null, auth: Auth, onSignedOut: () => void
   // Keys only ever join the set, so a load that lands after a run cannot take one away. The same set when nothing is
   // new, so a run with nothing to send renders nothing.
   const learn = useCallback((keys: ReadonlySet<string>) => setSynced((known) => ([...keys].every((key) => known.has(key)) ? known : new Set([...known, ...keys]))), []);
-  // Spreadsheet sessions are only ever added, so the same count is the same sessions, and nothing renders again.
+  // Spreadsheet sessions are only ever added, so the longer list is the newer one, whatever order two loads land in.
   const loadSheets = useCallback(
     (from: Store) =>
       void from.loadSheets().then(
-        (stored) => setSheets((now) => (stored.length === now.length ? now : stored)),
+        (stored) => setSheets((now) => (stored.length > now.length ? stored : now)),
         () => undefined,
       ),
     [],

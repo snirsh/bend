@@ -122,11 +122,22 @@ const HistoryLine = ({
   onRetry: () => void;
 }) => {
   const { text, action } = historyLine(auth, status, total, sheets, signIn, onRetry);
+  const line = useRef<HTMLParagraphElement>(null);
   return (
     <div className="history-line">
-      <p role="status">{text}</p>
+      <p role="status" tabIndex={-1} ref={line}>
+        {text}
+      </p>
       {action && (
-        <button className="text-btn" type="button" onClick={action.run}>
+        <button
+          className="text-btn"
+          type="button"
+          onClick={() => {
+            // The button leaves once the action starts, so focus waits on the line that says how it went.
+            line.current?.focus();
+            action.run();
+          }}
+        >
           {action.label}
         </button>
       )}

@@ -53,7 +53,7 @@ const acceptedReview = {
       reason: REASON,
       effectiveWeek: "2026-01-11",
       createdAt: "2026-01-06T12:00:00.000Z",
-      basedOn: null,
+      basedOn: "00000000-0000-4000-8000-000000000011",
       current: true,
     },
     {

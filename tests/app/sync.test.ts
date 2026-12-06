@@ -5,6 +5,8 @@ import { sessionKey } from "../../src/app/backup.ts";
 import { openStore } from "../../src/app/storage.ts";
 import type { Auth } from "../../src/app/server.ts";
 import type { PageAnswer } from "../../src/app/history-sync.ts";
+import { today } from "../../src/app/today.ts";
+import { plusDays } from "../../src/plan/week.ts";
 import { deliveryOf, syncPending, syncRunner, WAKE_EVERY_MS, type Delivery, type SyncNow, type SyncStatus } from "../../src/app/sync.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
@@ -325,15 +327,35 @@ describe("syncRunner status", () => {
   test("loading, then ok with when it finished", async () => {
     const sync = await watched();
     await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok", at: 1_000 }]);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
   });
 
-  test("a read after an ok one keeps saying ok rather than loading again", async () => {
+  test("a read after an ok one keeps saying ok, and reports nothing new", async () => {
     const sync = await watched();
     await sync.run();
-    sync.tick(5);
     await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok", at: 1_000 }, { kind: "ok", at: 1_005 }]);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+    expect(sync.reads()).toBe(2);
+  });
+
+  test("a read that fails after its first page is failed; one that stops at a session dated ahead is ok", async () => {
+    const ahead = { seq: 2, source: "sync", key: JSON.parse(sessionKey({ ...a, date: plusDays(today(), 1) })) };
+    const page = (sessions: unknown[], next: number | null): PageAnswer => ({ status: 200, body: { sessions, next } });
+    const first = { seq: 1, source: "sync", key: JSON.parse(sessionKey(b)) };
+    const broken = await watched([page([first], 1), "network error"]);
+    await broken.run();
+    expect(broken.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
+    const waiting = await watched([page([first, ahead], null)]);
+    await waiting.run();
+    expect(waiting.statuses).toEqual([{ kind: "loading" }, { kind: "ok" }]);
+  });
+
+  test("a wake during a run adds no second read", async () => {
+    const sync = await watched();
+    const first = sync.run("wake");
+    void sync.run("wake");
+    await first;
+    expect(sync.reads()).toBe(1);
   });
 
   test("a 401 is signed out, and signs out", async () => {
@@ -352,7 +374,7 @@ describe("syncRunner status", () => {
     await sync.run();
     expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
     await sync.run();
-    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, { kind: "ok", at: 1_000 }]);
+    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, { kind: "ok" }]);
   });
 
   test("offline, no read starts and the status says so", async () => {
@@ -417,7 +439,7 @@ describe("syncRunner status", () => {
     await sync.run();
     await sync.run("wake");
     expect(sync.reads()).toBe(2);
-    expect(sync.statuses.at(-1)).toEqual({ kind: "ok", at: 1_000 });
+    expect(sync.statuses.at(-1)).toEqual({ kind: "ok" });
   });
 
   test("a wake before any read reads", async () => {

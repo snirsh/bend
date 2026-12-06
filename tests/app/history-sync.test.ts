@@ -328,6 +328,7 @@ describe("spreadsheet rows", () => {
   const sheetRow = (seq: number) => ({
     ...synced(seq, session(day(27), "B", [ex(ids.bench, same(1, 100, 8, 2)), ex(ids.squat, same(1, 80, 8, 2))])),
     source: "import_xlsx",
+    sheet: { date: day(27), letter: "B", exercises: [{ exerciseId: ids.bench, name: "Bench press", sets: [["100", 8]] }] },
   });
 
   test("a spreadsheet row is read past: the cursor moves, nothing is stored and nothing is sent", async () => {
@@ -347,7 +348,11 @@ describe("spreadsheet rows", () => {
 
   test("a spreadsheet row dated a day ahead does not hold the read", async () => {
     const store = await storeWith();
-    const ahead = { ...synced(1, session(day(31), "A", [ex(ids.bench, same(1, 100, 8, 2))])), source: "import_xlsx" };
+    const ahead = {
+      ...synced(1, session(day(31), "A", [ex(ids.bench, same(1, 100, 8, 2))])),
+      source: "import_xlsx",
+      sheet: { date: day(31), letter: "A", exercises: [] },
+    };
     expect(await pullHistory(store, server([ahead, synced(2, app)]).fetchPage, TODAY)).toEqual(complete([app]));
     expect(await store.loadReadSeqs()).toEqual(new Set([1, 2]));
   });
@@ -444,6 +449,7 @@ describe("same-date order", () => {
       sheets: [],
       read: rows.map(([, seq]) => seq),
       cursor,
+      sheetCursor: cursor,
     });
     await inOrder.addFetched(page(4, [A, 3], [B, 4]));
     await inOrder.addFetched(page(9, [A, 9]));
@@ -468,8 +474,8 @@ describe("same-date order", () => {
 describe("addFetched", () => {
   test("never moves the cursor back", async () => {
     const store = await storeWith();
-    await store.addFetched({ fetched: [{ session: a, seq: 9 }], sheets: [], read: [9], cursor: 9 });
-    await store.addFetched({ fetched: [{ session: b, seq: 4 }], sheets: [], read: [4], cursor: 4 });
+    await store.addFetched({ fetched: [{ session: a, seq: 9 }], sheets: [], read: [9], cursor: 9, sheetCursor: 9 });
+    await store.addFetched({ fetched: [{ session: b, seq: 4 }], sheets: [], read: [4], cursor: 4, sheetCursor: 4 });
     expect(await snapshot(store)).toEqual({ history: [a, b], synced: new Set([a, b].map(sessionKey)), cursor: 9, read: new Set([9, 4]) });
   });
 });

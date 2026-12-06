@@ -185,6 +185,7 @@ describe("parseProgress", () => {
           effectiveWeek: d("2026-01-11"),
           createdAt: "2026-01-05T12:00:00.000Z",
           current: false,
+          basedOn: null,
         },
       ],
       weekNotes: [
@@ -316,7 +317,15 @@ describe("reviewItems", () => {
   const log = (...revisions: unknown[]) => reviewLog(parseProgress(body({ revisions, weekNotes: [rawNote({ createdAt: "2026-01-07T09:00:00.000Z" })], checkins: [] })));
   const REASON = "Add a third training day.\nKeep Thursday optional.";
   const proposal = rawRevision({ id: "proposal", status: "proposed", reason: REASON, effectiveWeek: "2026-01-11", createdAt: "2026-01-04T12:00:00.000Z" });
-  const accepted = rawRevision({ id: "active", status: "active", reason: REASON, effectiveWeek: "2026-01-11", createdAt: "2026-01-05T12:00:00.000Z", current: true });
+  const accepted = rawRevision({
+    id: "active",
+    status: "active",
+    reason: REASON,
+    effectiveWeek: "2026-01-11",
+    createdAt: "2026-01-05T12:00:00.000Z",
+    current: true,
+    basedOn: "proposal",
+  });
   const shape = (items: ReturnType<typeof reviewItems>["items"]) =>
     items.map((item) => (item.kind === "accepted" ? ["accepted", item.active.id, item.proposal.id] : [item.entry.id, item.repeat ? "line" : "text"]));
 
@@ -362,6 +371,27 @@ describe("reviewItems", () => {
       ["later", "line"],
       ["active", "line"],
     ]);
+  });
+
+  test("of two proposals with the current text, the one the plan was accepted from merges with it, and the other is a line", () => {
+    const again = { ...proposal, id: "again", createdAt: "2026-01-04T18:00:00.000Z" };
+    const { items } = reviewItems(log(accepted, again, proposal));
+    expect(shape(items).slice(1)).toEqual([
+      ["accepted", "active", "proposal"],
+      ["again", "line"],
+    ]);
+  });
+
+  test("a plan made active directly, with the text of an old proposal, is not shown as accepted from it", () => {
+    const { items } = reviewItems(log({ ...accepted, basedOn: null }, proposal));
+    expect(shape(items).slice(1)).toEqual([
+      ["active", "line"],
+      ["proposal", "line"],
+    ]);
+  });
+
+  test("a basedOn that is not an id drops the revision", () => {
+    expect(parseProgress(body({ revisions: [rawRevision({ basedOn: 7 })] })).revisions).toEqual([]);
   });
 
   test("with no current plan, every entry shows its text", () => {

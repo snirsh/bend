@@ -141,7 +141,7 @@ describe("GET /api/sessions", () => {
     });
   });
 
-  test("a sheet lists its exercises and sets in order, keeps each weight's exact text, and leaves out sets not done or without weight or reps", async () => {
+  test("a sheet lists its exercises and sets in order, keeps each weight's exact text, and leaves out sets not done, with or without weight and reps", async () => {
     const { tab, pg } = await signedIn();
     // Rows go in out of order, so only the query orders them.
     await sheetSession(
@@ -154,7 +154,8 @@ describe("GET /api/sessions", () => {
        (2, 'dumbbell-row', 'Dumbbell row', 1, 0.1::numeric, 'per_hand', 12, null::int, true),
        (2, 'dumbbell-row', 'Dumbbell row', 3, 24::numeric, 'per_hand', null::int, null::int, false),
        (3, null, 'Goblet squat', 1, 16.125::numeric, null::text, 8, 2, true),
-       (3, null, 'Goblet squat', 2, 16::numeric, null::text, 0, null::int, true)`,
+       (3, null, 'Goblet squat', 2, 16::numeric, null::text, 0, null::int, true),
+       (3, null, 'Goblet squat', 3, 20::numeric, null::text, 8, null::int, false)`,
     );
     const [row] = (await tab.get("/api/sessions")).body.sessions;
     expect(row.sheet).toEqual({

@@ -63,14 +63,14 @@ export type SyncNow = {
 
 /**
  * Where reading the server's history stands, for the screen to say so. "idle" before a run read anything; "loading" while a
- * run reads and none has finished since the last failure; "ok" once a read finished, at `at` (the runner's clock), with every
- * session the server has stored here; "signed-out" when the server answered 401; "failed" when no answer came or it could
+ * run reads and none has finished since the last failure; "ok" once a read finished, with every session the server has
+ * stored here; "signed-out" when the server answered 401; "failed" when no answer came or it could
  * not be stored; "offline" when a run could not start for want of a network.
  */
 export type SyncStatus =
   | { readonly kind: "idle" }
   | { readonly kind: "loading" }
-  | { readonly kind: "ok"; readonly at: number }
+  | { readonly kind: "ok" }
   | { readonly kind: "signed-out" }
   | { readonly kind: "failed" }
   | { readonly kind: "offline" };
@@ -93,7 +93,7 @@ export type SyncDeps = {
   readonly onSignedOut: () => void;
   /** Each change of SyncStatus. */
   readonly status: (status: SyncStatus) => void;
-  /** Milliseconds, for SyncStatus "ok" and the wake throttle. */
+  /** Milliseconds, for the wake throttle. */
   readonly clock: () => number;
 };
 
@@ -116,7 +116,9 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
   let again = false;
   let status: SyncStatus = { kind: "idle" };
   let quietUntil = Number.NEGATIVE_INFINITY;
+  // Only a change is reported, so a run that ends as the last did renders nothing.
   const report = (next: SyncStatus) => {
+    if (next.kind === status.kind) return;
     status = next;
     deps.status(next);
   };
@@ -141,7 +143,7 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
-          if (!signedOut) report(pull.kind === "complete" || (pull.kind === "partial" && !pull.failed) ? { kind: "ok", at: deps.clock() } : { kind: "failed" });
+          if (!signedOut) report(pull.kind === "complete" || (pull.kind === "partial" && !pull.failed) ? { kind: "ok" } : { kind: "failed" });
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
@@ -149,8 +151,8 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
             if (run.delivery === "stored" || run.delivery === "nothing") quietUntil = deps.clock() + WAKE_EVERY_MS;
           }
           if (signedOut) {
-            report({ kind: "signed-out" });
             if (deps.now().auth === auth) {
+              report({ kind: "signed-out" });
               deps.onSignedOut();
               return;
             }
@@ -169,7 +171,8 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
   return (trigger = "now") => {
     if (trigger === "wake" && deps.clock() < quietUntil) return current;
     if (busy) {
-      again = true;
+      // A wake adds nothing to send, and the run under way reads what it would have.
+      if (trigger !== "wake") again = true;
       return current;
     }
     busy = true;

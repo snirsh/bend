@@ -10,7 +10,7 @@ import { nextSession, prescribeDay } from "../../src/engine/index.ts";
 import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
-import { reply, sheet, sheetBody, synced } from "../fixtures/server-history.ts";
+import { bareSheet, reply, sheet, sheetBody, synced } from "../fixtures/server-history.ts";
 
 const TODAY = day(30);
 const a = session(day(10), "A", [ex(ids.bench, same(3, 60, 8, 2))]);
@@ -41,14 +41,15 @@ const server = (rows: readonly { readonly seq: number }[]) => {
   return { asked, fetchPage };
 };
 
-/** Deletes one key of the "state" store, as a build that never wrote it leaves it. */
-const forget = (idb: IDBFactory, key: string) =>
+/** Writes one key of the "state" store as an earlier build left it: `undefined` deletes it, as a build that never wrote it. */
+const put = (idb: IDBFactory, key: string, value: unknown) =>
   new Promise<void>((resolve, reject) => {
     const open = idb.open("bend");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const tx = open.result.transaction("state", "readwrite");
-      tx.objectStore("state").delete(key);
+      if (value === undefined) tx.objectStore("state").delete(key);
+      else tx.objectStore("state").put(value, key);
       tx.oncomplete = () => {
         open.result.close();
         resolve();
@@ -56,6 +57,8 @@ const forget = (idb: IDBFactory, key: string) =>
       tx.onerror = () => reject(tx.error);
     };
   });
+
+const forget = (idb: IDBFactory, key: string) => put(idb, key, undefined);
 
 /** Everything the engine, the sync and the backup read from the device. */
 const engineView = async (store: Store) => {
@@ -169,7 +172,8 @@ describe("pullHistory with spreadsheet rows", () => {
   test("a device that read the spreadsheet rows before they were stored reads them once from the start, adding no app session twice", async () => {
     // As #29 left a device: every row read, the cursor at the last, no spreadsheet sessions and no spreadsheet cursor.
     const idb = new IDBFactory();
-    await pullHistory(await openStore(idb), server(rows.map((r) => (r.source === "import_xlsx" ? sheet(r.seq) : r))).fetchPage, TODAY);
+    await pullHistory(await openStore(idb), server(rows.map((r) => (r.source === "import_xlsx" ? bareSheet(r.seq) : r))).fetchPage, TODAY);
+    await put(idb, "readSeqs", [101, 102, 103, 104, 105]);
     await forget(idb, "sheetCursor");
     await forget(idb, "sheetSessions");
     const store = await openStore(idb);
@@ -199,10 +203,33 @@ describe("pullHistory with spreadsheet rows", () => {
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104, 106]);
   });
 
-  test("a spreadsheet row whose sheet does not read is read past, and the rest are stored", async () => {
+  test("a spreadsheet row whose sheet does not read is not recorded as read, and a later run that reads it stores it", async () => {
     const store = await openStore(new IDBFactory());
-    await pullHistory(store, server([sheet(1, { date: "no" }), sheet(2, rowDay)]).fetchPage, TODAY);
-    expect((await store.loadSheets()).map((s) => s.seq)).toEqual([2]);
+    const later = [sheet(101, rowDay), sheet(102, { date: "no" }), synced(103, a), sheet(104, benchDay)];
+    await pullHistory(store, server(later).fetchPage, TODAY);
+    expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 104]);
+    expect(await store.loadHistory()).toEqual([a]);
+    expect(await store.loadReadSeqs()).toEqual(new Set([101, 103, 104]));
+    expect(await store.loadSheetCursor()).toBe(101);
+    expect(await store.loadHistoryCursor()).toBe(104);
+
+    // A server that sends no sheet at all, as one rolled back to before sheets would, leaves every spreadsheet row to read later.
+    const fixed = server([sheet(101, rowDay), sheet(102, gobletDay), synced(103, a), sheet(104, benchDay)]);
+    await pullHistory(store, fixed.fetchPage, TODAY);
+    expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104]);
+    expect(await store.loadHistory()).toEqual([a]);
+    expect(await store.loadSheetCursor()).toBe(104);
+  });
+
+  test("a spreadsheet row with no sheet holds the spreadsheet cursor and is read from it on every run until it reads", async () => {
+    const store = await openStore(new IDBFactory());
+    const rows = Array.from({ length: 80 }, (_, i) => (i === 9 ? bareSheet(i + 1) : synced(i + 1, session(day(i % 28), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))]))));
+    await pullHistory(store, server(rows).fetchPage, TODAY);
+    expect(await store.loadSheetCursor()).toBe(9);
+    const again = server(rows);
+    await pullHistory(store, again.fetchPage, TODAY);
+    expect(again.asked).toEqual([0]);
+    expect(await store.loadHistory()).toHaveLength(79);
   });
 
   test("spreadsheet sessions last across reopening the store", async () => {

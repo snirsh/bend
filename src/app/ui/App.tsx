@@ -103,23 +103,40 @@ type HistoryScreens = typeof import("./history-screens.ts");
 
 /**
  * Progress and session history load after the first paint, apart from the code a workout needs. The service worker
- * precaches them with the rest of the build, so they open offline too. A load that fails is tried again on the next visit.
+ * precaches them with the rest of the build, so they open offline too. A load that fails says so, and is tried again on the
+ * next visit.
  */
-const useHistoryScreens = (visit: boolean): HistoryScreens | null => {
-  const [screens, setScreens] = useState<HistoryScreens | null>(null);
+const useHistoryScreens = (visit: boolean): HistoryScreens | "loading" | "failed" => {
+  const [screens, setScreens] = useState<HistoryScreens | "loading" | "failed">("loading");
+  const loaded = typeof screens === "object";
   useEffect(() => {
-    if (screens) return;
+    if (loaded) return;
     let live = true;
     import("./history-screens.ts").then(
-      (loaded) => live && setScreens(loaded),
-      (error: unknown) => console.warn("bend: Progress could not load, it tries again on the next visit.", error),
+      (module) => live && setScreens(module),
+      () => live && setScreens("failed"),
     );
     return () => {
       live = false;
     };
-  }, [screens, visit]);
+  }, [loaded, visit]);
   return screens;
 };
+
+/** Progress or a session while its code loads, or when it could not: the screen's bar, its title and what is happening. */
+const HistoryWait = ({ title, state, session, onBack }: { title: "Progress" | "Session"; state: "loading" | "failed"; session: SessionApi; onBack: () => void }) => (
+  <>
+    <AppBar meta={title === "Progress" ? "progress" : "session history"} session={session} back={onBack} backLabel={title === "Progress" ? "This week" : "Progress"} />
+    <main className="main">
+      <div className="title">
+        <h1>{title}</h1>
+        <p className="sub" role="status">
+          {state === "loading" ? "Loading…" : `${title} could not load. Go back and open it again.`}
+        </p>
+      </div>
+    </main>
+  </>
+);
 
 const CARRY_MS = 500;
 const CARRY_PX = 30;
@@ -236,12 +253,12 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
     if (showsLatest(active, latest, screen)) showLatest();
   }, [active, latest, screen, showLatest]);
   // Up next can swap one preview for another, which is a new screen for focus and taps. Progress or a session that waits
-  // for its code is a new screen again once it arrives, so its heading takes focus.
+  // for its code is a new screen again once it arrives or fails, so its heading takes focus.
   const screenKey =
     screen === "preview" && view.kind === "preview"
       ? `preview ${view.letter}`
-      : (screen === "progress" || screen === "session") && !screens
-        ? `${screen} loading`
+      : (screen === "progress" || screen === "session") && typeof screens === "string"
+        ? `${screen} ${screens}`
         : screen;
   useHeadingFocus(screenKey);
   useDropCarriedTap(screenKey);
@@ -298,7 +315,15 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               }}
             />
           )}
-          {phase.kind === "week" && view.kind === "progress" && screens && (
+          {phase.kind === "week" && (view.kind === "progress" || view.kind === "session") && typeof screens === "string" && (
+            <HistoryWait
+              title={view.kind === "progress" ? "Progress" : "Session"}
+              state={screens}
+              session={session}
+              onBack={() => setView(view.kind === "progress" ? { kind: "week" } : { kind: "progress", returnSession: view.key })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "progress" && typeof screens === "object" && (
             <screens.Progress
               history={phase.history}
               sheets={sheets}
@@ -312,7 +337,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               onSession={(key) => setView({ kind: "session", key })}
             />
           )}
-          {phase.kind === "week" && view.kind === "session" && screens && (
+          {phase.kind === "week" && view.kind === "session" && typeof screens === "object" && (
             <screens.SessionDetail
               history={phase.history}
               sheets={sheets}

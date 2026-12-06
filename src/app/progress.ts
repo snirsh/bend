@@ -86,6 +86,8 @@ export type Revision = {
   readonly createdAt: string;
   /** The current plan, as the server marks it: the latest active revision. */
   readonly current: boolean;
+  /** The revision this one was accepted from, or null. */
+  readonly basedOn: string | null;
 };
 
 export type WeekNote = {
@@ -132,8 +134,9 @@ const parseRevision = (raw: unknown): Revision | null => {
   const { id, author, status, reason, createdAt, current } = raw;
   const effectiveWeek = dateOrNull(raw.effectiveWeek);
   if (!isId(id) || !isRevisionAuthor(author) || !isStatus(status) || !isText(reason) || effectiveWeek === undefined || !isTime(createdAt)) return null;
-  if (typeof current !== "boolean") return null;
-  return { id, author, status, reason, effectiveWeek, createdAt, current };
+  const basedOn = raw.basedOn === null || raw.basedOn === undefined ? null : isId(raw.basedOn) ? raw.basedOn : undefined;
+  if (typeof current !== "boolean" || basedOn === undefined) return null;
+  return { id, author, status, reason, effectiveWeek, createdAt, current, basedOn };
 };
 
 const parseWeekNote = (raw: unknown): WeekNote | null => {
@@ -172,6 +175,7 @@ export type ReviewEntry =
       readonly reason: string;
       readonly effectiveWeek: CalendarDate | null;
       readonly current: boolean;
+      readonly basedOn: string | null;
     };
 
 /**
@@ -188,8 +192,8 @@ const sameText = (a: string, b: string) => a.trim() === b.trim();
 
 /**
  * What the review lists under the current plan, newest first. A revision whose reason is the current plan's is a line
- * without its text (`repeat`), as the text shows once above it. The current plan and the newest proposal before it with the
- * same reason, the proposal it was accepted from, are one line ("accepted"). Every other entry shows as reviewLog has it.
+ * without its text (`repeat`), as the text shows once above it. The current plan and the proposal it was accepted from
+ * (basedOn), when that has the same reason, are one line ("accepted"). Every other entry shows as reviewLog has it.
  */
 export type ReviewItem =
   | { readonly kind: "entry"; readonly entry: ReviewEntry; readonly repeat: boolean }
@@ -198,9 +202,9 @@ export type ReviewItem =
 export const reviewItems = (log: readonly ReviewEntry[]): { readonly current: string | null; readonly items: readonly ReviewItem[] } => {
   const current = log.find((e) => e.kind === "revision" && e.current);
   if (current?.kind !== "revision") return { current: null, items: log.map((entry) => ({ kind: "entry", entry, repeat: false })) };
-  const at = log.indexOf(current);
   const proposal = log.find(
-    (e, i): e is Extract<ReviewEntry, { kind: "revision" }> => i > at && e.kind === "revision" && e.status === "proposed" && sameText(e.reason, current.reason),
+    (e): e is Extract<ReviewEntry, { kind: "revision" }> =>
+      e.kind === "revision" && e.id === current.basedOn && e.status === "proposed" && sameText(e.reason, current.reason),
   );
   const items = log.flatMap((entry): ReviewItem[] => {
     if (entry === proposal) return [];
