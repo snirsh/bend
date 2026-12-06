@@ -559,10 +559,11 @@ button:disabled {
   margin: 4px 0 0;
   padding: 0;
 }
+/* Fixed line boxes, centered, so the swap from the fallback faces to Geist does not resize a row. */
 .day > li {
   display: grid;
   grid-template-columns: 1fr fit-content(60%);
-  align-items: baseline;
+  align-items: center;
   gap: 4px 12px;
   padding: 10px 0;
   border-top: var(--border) solid var(--line);
@@ -574,6 +575,7 @@ button:disabled {
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-md);
+  line-height: 20px;
   letter-spacing: -0.02em;
 }
 .day > li[data-state="done"] .day-name {
@@ -581,6 +583,7 @@ button:disabled {
 }
 .day > li > .last {
   font-size: var(--text-sm);
+  line-height: 20px;
   white-space: normal;
   text-align: right;
 }
