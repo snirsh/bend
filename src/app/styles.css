@@ -562,7 +562,7 @@ button:disabled {
 /* Fixed line boxes, centered, so the swap from the fallback faces to Geist does not resize a row. */
 .day > li {
   display: grid;
-  grid-template-columns: 1fr fit-content(60%);
+  grid-template-columns: 1fr fit-content(55%) var(--touch);
   align-items: center;
   gap: 4px 12px;
   padding: 10px 0;
@@ -579,6 +579,19 @@ button:disabled {
   letter-spacing: -0.02em;
 }
 .day > li[data-state="done"] .day-name {
+  color: var(--muted);
+}
+/* The "more" button keeps its 44 px target but overhangs the row's padding, so the row stays its height. */
+.more-btn {
+  margin: -12px -12px -12px 0;
+}
+.day > li[data-state="skipped"] .day-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.day-for {
+  display: block;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .day > li > .last {
@@ -1760,6 +1773,50 @@ html:has(.app[data-tabs]) {
 }
 .sheet dd {
   margin: 0;
+}
+.sheet-sub {
+  margin: 0 0 12px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.sheet ul,
+.reorder {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.menu-item > .last {
+  margin-left: auto;
+  padding-left: 12px;
+}
+.menu-item > .chip {
+  margin-left: 8px;
+}
+.reorder li {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  border-top: var(--border) solid var(--line);
+}
+.reorder span {
+  flex: 1;
+  padding-left: 8px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.reorder [aria-disabled] {
+  opacity: 0.35;
+}
+/* Room for six 44 px RIR segments in the edit-set sheet through 359 px, as on the set card. */
+@media (max-width: 359px) {
+  .sheet {
+    width: calc(100vw - 16px);
+    max-width: none;
+  }
+  .sheet-body {
+    padding-inline: 8px;
+  }
 }
 /* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb, the week bars, and the checked RIR, switch and lift. Last in the file, so these rules win over the ones they replace. */
 @media (forced-colors: active) {

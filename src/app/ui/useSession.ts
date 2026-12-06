@@ -116,11 +116,12 @@ export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
 };
 
 /**
- * Where the app is on load: a workout with sets logged today resumes, so a reload mid-set lands on the set; otherwise
- * this week. The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
+ * Where the app is on load: a workout saved today resumes, so a reload mid-set lands on the set; otherwise this week. A
+ * workout is saved from the lifter's first change to it (a set, a skip, a reorder), and Back clears one with nothing logged.
+ * The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
-  if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
+  if (saved && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
   nextSession(history, plan, today());
   return { kind: "week", history };
 };
@@ -260,12 +261,13 @@ export const useSession = () => {
     setPhase((now) => startPhase(now, latest));
   }, [phase.kind, latest]);
 
-  /** Back to this week. With sets logged, the way out is Finish early. */
+  /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
+      if (phase.kind === "active") store?.clearInProgress().catch((e: unknown) => console.warn("bend: the workout left with nothing logged stayed stored.", e));
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
-  }, [phase]);
+  }, [phase, store]);
 
   const exportFile = useCallback((): string | null => {
     if (phase.kind === "loading" || phase.kind === "failed") return null;
@@ -314,6 +316,8 @@ export const useSession = () => {
     saving,
     saveError,
     log,
+    /** Makes a change to the workout in progress, shown at once and saved like a logged set. */
+    edit: update,
     roughNight,
     finish,
     startNext,

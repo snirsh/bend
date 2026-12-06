@@ -74,7 +74,7 @@ export const SetStage = ({ next, plan, label, mode, onLog }: Props) => {
       </div>
       <div className="now-title">
         <h2 id={`${ids.weight}-title`}>
-          {name} · set {next.slot.setIndex + 1} of {next.exercise.targetSets}
+          {name} · set {next.slot.setIndex + 1} of {next.planned}
         </h2>
         {!cue && lastLine}
       </div>
