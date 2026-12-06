@@ -6,7 +6,8 @@ export type ServerSet = {
   exerciseId: string | null;
   exerciseName: string;
   setNo: number;
-  weight: number | null;
+  /** Numeric text, as server/history.ts sends it; a number reads the same. */
+  weight: string | number | null;
   weightBasis: "per_hand" | "combined" | null;
   reps: number | null;
   rir: number | null;
@@ -29,6 +30,27 @@ export const sheetSession = (seq: number, date: string, label: string, ...lifts:
     { exerciseOrder: i + 1, exerciseId: id, exerciseName: id, setNo: 1, weight, weightBasis: null, reps, rir: null, done: true },
     { exerciseOrder: i + 1, exerciseId: id, exerciseName: id, setNo: 2, weight: null, weightBasis: null, reps: null, rir: null, done: false },
   ]),
+});
+
+/** A session synced from the app: one done set per [exercise id, weight, reps, rir], weights as numeric text. */
+export const syncedSession = (seq: number, date: string, letter: string, ...lifts: [id: string, weight: number, reps: number, rir: number][]): ServerSession => ({
+  seq,
+  date,
+  label: letter,
+  letter,
+  source: "sync",
+  tags: [],
+  sets: lifts.map(([id, weight, reps, rir], i) => ({
+    exerciseOrder: i + 1,
+    exerciseId: id,
+    exerciseName: id,
+    setNo: 1,
+    weight: String(weight),
+    weightBasis: null,
+    reps,
+    rir,
+    done: true,
+  })),
 });
 
 const isHistoryRead = (request: Request) => {

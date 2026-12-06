@@ -9,11 +9,13 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof 
 // The query runs in a read-only snapshot, builds its JSON in SQL like server/progress.ts, and bounds every row it sends.
 
 export const MAX_LIMIT = 200;
-/**
- * A page stops adding sessions past this many bytes of JSON, but always holds one. A spreadsheet session is bounded
- * (SHEET_TOO_BIG), and an app session is no bigger than a POST body the server took.
- */
+/** A page stops adding sessions past this many bytes of JSON, but always holds one. */
 export const MAX_PAGE_BYTES = 1_000_000;
+/**
+ * A session bigger than this as JSON is sent as a marker, `tooLarge: true` with no sets, so a page stays well under the
+ * platform's 4.5 MB reply limit and the app moves past it. Only a session no workout produces is that big.
+ */
+export const MAX_SESSION_BYTES = 1_000_000;
 const MAX_SETS = 200;
 /** The only tag is rough-night, but nothing stops it repeating, so a spreadsheet session with more is past a bound. */
 const MAX_TAGS = 10;
@@ -28,27 +30,22 @@ const SHEET_TOO_BIG = `s.source = 'import_xlsx' and (cardinality(s.tags) > ${MAX
   or exists (select 1 from session_sets x where x.session_id = s.id and length(x.exercise_id) > ${MAX_ID}))`;
 
 /**
- * A session's sets in their logged order, or null when the session cannot be sent whole. A session is never cut down, so a
- * synced session never comes back as a different one, and the app leaves out a session with no sets.
- * - A spreadsheet session past a size bound (SHEET_TOO_BIG) is sent with no sets and no tags, so it fits in a page.
- * - App sessions passed POST /api/sessions, so they are sent whole whatever their size, and read back on every device.
- * - A weight outside 1e-300 to 1e300 kg is one float8 may not hold, and casting it would fail every read. No app weight
- *   (a JSON number) is outside it, so this only ever leaves out a row written by hand.
+ * A session's sets in their logged order, or null for a spreadsheet session past a size bound (SHEET_TOO_BIG), which is sent
+ * with no tags either. Weights go as numeric text, so every value POST /api/sessions took reads back exactly, and no value
+ * can fail a cast. A session is sent whole or not at all, never cut down, so a synced session never comes back different.
  */
 const SETS = `
-  case when ${SHEET_TOO_BIG} or exists (
-    select 1 from session_sets x where x.session_id = s.id and (x.weight < 1e-300 or x.weight > 1e300)
-  ) then null else coalesce((
+  case when ${SHEET_TOO_BIG} then null else coalesce((
     select json_agg(json_build_object(
       'exerciseOrder', x.exercise_order, 'exerciseId', x.exercise_id, 'exerciseName', left(x.exercise_name, ${MAX_TEXT}),
-      'setNo', x.set_no, 'weight', x.weight::float8, 'weightBasis', x.weight_basis, 'reps', x.reps, 'rir', x.rir, 'done', x.done
+      'setNo', x.set_no, 'weight', x.weight::text, 'weightBasis', x.weight_basis, 'reps', x.reps, 'rir', x.rir, 'done', x.done
     ) order by x.exercise_order, x.set_no)
     from session_sets x where x.session_id = s.id
   ), '[]') end`;
 
 /**
- * Up to `limit` sessions after `after` in seq order, stopping before the one that takes the page past MAX_PAGE_BYTES, and
- * whether more follow. It reads one more session than it may send, to know.
+ * Up to `limit` sessions after `after` in seq order, each one past MAX_SESSION_BYTES as a marker, stopping before the one
+ * that takes the page past MAX_PAGE_BYTES, and whether more follow. It reads one more session than it may send, to know.
  */
 const page = (after: number, limit: number): Query => ({
   text: `
@@ -60,9 +57,16 @@ const page = (after: number, limit: number): Query => ({
       ) as session
       from (select id, seq, date, label, letter, source, tags from sessions where seq > $1::bigint order by seq limit $2::int + 1) s
     ),
+    fitted as (
+      select seq, case when octet_length(session::text) > ${MAX_SESSION_BYTES} then json_build_object(
+        'seq', seq, 'date', session->'date', 'label', session->'label', 'letter', session->'letter', 'source', session->'source',
+        'tags', '[]'::json, 'sets', null, 'tooLarge', true
+      ) else session end as session
+      from candidates
+    ),
     sized as (
       select seq, session, row_number() over (order by seq) as n, sum(octet_length(session::text)) over (order by seq) as bytes
-      from candidates
+      from fitted
     ),
     kept as (select seq, session from sized where n <= $2::int and (n = 1 or bytes <= ${MAX_PAGE_BYTES}))
     select json_build_object(

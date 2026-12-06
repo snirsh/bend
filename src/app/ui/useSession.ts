@@ -4,6 +4,7 @@ import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/ty
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
+import { forEngine, isFromSheet, withSheetMarks } from "../history-sync.ts";
 import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
 import { weekOf, type ActivePlan } from "../trainer-plan.ts";
@@ -29,22 +30,31 @@ export const historyWithSession = (history: readonly LoggedSession[], session: L
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
 
 /**
- * The phase with the history a server read left stored. This Week and the finished screen show it and prescribe from it, in
- * its order, followed by any session on screen that it lacks, such as one saved while a history read failed. A workout in
- * progress keeps the history it started with, so new history only changes the next prescription. A read that gives the same
- * sessions in the same order changes nothing.
+ * The history a server read left stored, in its order, then any session `shown` holds that it lacks, such as one saved while
+ * a history read failed. `shown` itself when that is the same sessions in the same order.
+ */
+export const mergePulled = (shown: readonly LoggedSession[], pulled: readonly LoggedSession[]): readonly LoggedSession[] => {
+  const keys = new Set(pulled.map(sessionKey));
+  const merged = [...pulled, ...shown.filter((s) => !keys.has(sessionKey(s)))];
+  // The same session can come back marked as spreadsheet data (isFromSheet), which changes what the engine reads.
+  const same =
+    merged.length === shown.length &&
+    merged.every((s, i) => {
+      const before = shown[i];
+      return before !== undefined && sessionKey(s) === sessionKey(before) && isFromSheet(s) === isFromSheet(before);
+    });
+  return same ? shown : merged;
+};
+
+/**
+ * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
+ * prescribe from it. A workout in progress keeps the history it started with, so new history only changes the next
+ * prescription.
  */
 export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase => {
   if (now.kind !== "week" && now.kind !== "finished") return now;
-  const pulled = new Set(history.map(sessionKey));
-  const merged = [...history, ...now.history.filter((s) => !pulled.has(sessionKey(s)))];
-  const same =
-    merged.length === now.history.length &&
-    merged.every((s, i) => {
-      const shown = now.history[i];
-      return shown !== undefined && sessionKey(s) === sessionKey(shown);
-    });
-  return same ? now : { ...now, history: merged };
+  const merged = mergePulled(now.history, history);
+  return merged === now.history ? now : { ...now, history: merged };
 };
 
 export type Phase =
@@ -76,7 +86,7 @@ export const finishLoggedSession = async (
   }
 };
 
-const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
+const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(forEngine(history), plan, today()), plan);
 
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
@@ -97,7 +107,7 @@ export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
   if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
-  nextSession(history, plan, today());
+  nextSession(forEngine(history), plan, today());
   return { kind: "week", history };
 };
 
@@ -213,7 +223,8 @@ export const useSession = () => {
       // screen with the session we just saved, and keep updates blocked.
       setSaveError(null);
       setPhase((now) => {
-        const history = now.kind === "loading" || now.kind === "failed" ? [] : now.history;
+        // A read that landed during the workout is in `pulled`, so the next session and an export still see it.
+        const history = mergePulled(now.kind === "loading" || now.kind === "failed" ? [] : now.history, pulled.current);
         return { kind: "finished", history: historyWithSession(history, session), session, plan: phase.workout.plan };
       });
       return true;
@@ -271,10 +282,11 @@ export const useSession = () => {
       if (importing.current) return { ok: false, message: "An import is already running." };
       importing.current = true;
       try {
-        const parsed = parseBackup(await file.text(), today());
+        const text = await file.text();
+        const parsed = parseBackup(text, today());
         if (!parsed.ok) return { ok: false, message: parsed.error };
         // Against what is stored now, not the history on screen, which may be older.
-        const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
+        const { added, duplicates } = mergeHistory(await store.loadHistory(), withSheetMarks(text, parsed.backup.sessions));
         await store.addSessions(added);
         const history = await store.loadHistory();
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with

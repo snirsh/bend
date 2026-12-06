@@ -6,7 +6,8 @@ export type ServerSet = {
   readonly exerciseId: string | null;
   readonly exerciseName: string;
   readonly setNo: number;
-  readonly weight: number | null;
+  /** Numeric text, as server/history.ts sends it. */
+  readonly weight: string | null;
   readonly weightBasis: "per_hand" | "combined" | null;
   readonly reps: number | null;
   readonly rir: number | null;
@@ -16,7 +17,16 @@ export type ServerSet = {
 /** The sets a synced session is stored with: done, with its id as the name, and no weight basis. */
 export const appSets = (s: LoggedSession): ServerSet[] =>
   s.exercises.flatMap((e, i) =>
-    e.sets.map((set, j) => ({ exerciseOrder: i + 1, exerciseId: e.exerciseId, exerciseName: e.exerciseId, setNo: j + 1, weightBasis: null, done: true, ...set })),
+    e.sets.map((set, j) => ({
+      exerciseOrder: i + 1,
+      exerciseId: e.exerciseId,
+      exerciseName: e.exerciseId,
+      setNo: j + 1,
+      weightBasis: null,
+      done: true,
+      ...set,
+      weight: String(set.weight),
+    })),
   );
 
 /** A synced session as GET /api/sessions sends it. */
@@ -35,7 +45,7 @@ export const sheetSet = (
   exerciseId,
   exerciseName: exerciseId ?? "Synthetic move",
   setNo,
-  weight,
+  weight: weight === null ? null : String(weight),
   weightBasis: null,
   reps,
   rir: null,

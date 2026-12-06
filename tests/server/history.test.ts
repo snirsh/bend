@@ -18,10 +18,19 @@ const history = [a, b, c, a2];
 
 const file = (sessions: readonly LoggedSession[]) => toBackup(sessions, "2026-12-04T11:00:00.000Z");
 
-/** Every set an app session stores: done, with an id, weight, reps and RIR, and no weight basis. */
+/** Every set an app session stores: done, with an id, weight, reps and RIR, and no weight basis. Weights read back as text. */
 const appSets = (s: LoggedSession) =>
   s.exercises.flatMap((e, i) =>
-    e.sets.map((set, j) => ({ exerciseOrder: i + 1, exerciseId: e.exerciseId, exerciseName: e.exerciseId, setNo: j + 1, weightBasis: null, done: true, ...set })),
+    e.sets.map((set, j) => ({
+      exerciseOrder: i + 1,
+      exerciseId: e.exerciseId,
+      exerciseName: e.exerciseId,
+      setNo: j + 1,
+      weightBasis: null,
+      done: true,
+      ...set,
+      weight: String(set.weight),
+    })),
   );
 
 const signedIn = async () => {
@@ -158,14 +167,14 @@ describe("GET /api/sessions", () => {
               exerciseId: "goblet-squat",
               exerciseName: "Goblet squat",
               setNo: 1,
-              weight: 24,
+              weight: "24",
               weightBasis: "combined",
               reps: 10,
               rir: null,
               done: true,
             },
             { exerciseOrder: 1, exerciseId: "goblet-squat", exerciseName: "Goblet squat", setNo: 2, weight: null, weightBasis: null, reps: null, rir: null, done: false },
-            { exerciseOrder: 2, exerciseId: null, exerciseName: "Synthetic carry", setNo: 1, weight: 30, weightBasis: null, reps: 12, rir: null, done: true },
+            { exerciseOrder: 2, exerciseId: null, exerciseName: "Synthetic carry", setNo: 1, weight: "30", weightBasis: null, reps: 12, rir: null, done: true },
           ],
         },
         {
@@ -175,14 +184,14 @@ describe("GET /api/sessions", () => {
           letter: "B",
           source: "import_xlsx",
           tags: [],
-          sets: [{ exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "Leg press", setNo: 1, weight: 120, weightBasis: null, reps: 10, rir: null, done: true }],
+          sets: [{ exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "Leg press", setNo: 1, weight: "120", weightBasis: null, reps: 10, rir: null, done: true }],
         },
       ],
       next: null,
     });
   });
 
-  test("a spreadsheet session past a bound is sent with no sets, never cut down; an app session is sent whole", async () => {
+  test("a spreadsheet session past a bound is sent with no sets; an app session is sent whole; weights read back exactly", async () => {
     const { tab, pg } = await signedIn();
     const long = "x".repeat(5000);
     const set = (order: number, id: string, weight: string) => `(${order}, '${id}', '${id}', 1, ${weight}::numeric, null::text, 10, null::int, true)`;
@@ -203,14 +212,17 @@ describe("GET /api/sessions", () => {
     const { status, body } = await tab.get("/api/sessions");
     expect(status).toBe(200);
     expect(body.sessions.map((s: { seq: number; sets: unknown }) => [s.seq, s.sets === null])).toEqual([
-      [1, true],
-      [2, true],
+      [1, false],
+      [2, false],
       [3, true],
       [4, false],
       [5, false],
     ]);
+    // Weights no float holds come back as their exact text, for the app to judge, and cannot fail the reply.
+    expect(body.sessions[0].sets[0].weight).toBe(`1${"0".repeat(400)}`);
+    expect(body.sessions[1].sets[0].weight).toBe(`0.${"0".repeat(399)}1`);
     expect(body.sessions[3].sets).toEqual([
-      { exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "x".repeat(200), setNo: 1, weight: 100, weightBasis: null, reps: 10, rir: null, done: true },
+      { exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "x".repeat(200), setNo: 1, weight: "100", weightBasis: null, reps: 10, rir: null, done: true },
     ]);
     expect(body.sessions[4]).toEqual({
       seq: 5,
@@ -243,6 +255,19 @@ describe("GET /api/sessions", () => {
       [10, false],
       [0, true],
     ]);
+  });
+
+  test("a session too big to send whole is a marker the app moves past, and the next session still comes", async () => {
+    const { tab } = await signedIn();
+    // About 5 KB a set as read back, but small to post: the long id is sent once.
+    const huge = session(day(320), "A", [ex(exerciseId("x".repeat(5000)), same(200, 50, 10, 2))]);
+    expect((await tab.post("/api/sessions", file([huge, b]))).status).toBe(200);
+    const first = await tab.get("/api/sessions?limit=1");
+    expect(first.body).toEqual({
+      sessions: [{ seq: 1, date: huge.date, label: "A", letter: "A", source: "sync", tags: [], sets: null, tooLarge: true }],
+      next: 1,
+    });
+    expect((await tab.get("/api/sessions?after=1")).body.sessions).toMatchObject([{ seq: 2, letter: "B" }]);
   });
 
   test("a page stops near 1 MB, always holds one session, and the pages together hold every session once", async () => {
@@ -279,16 +304,20 @@ describe("GET /api/sessions", () => {
     const { pg, deps, tab } = await signedIn();
     expect((await tab.post("/api/sessions", file(history))).status).toBe(200);
     const statements: string[] = [];
+    const queried: string[] = [];
+    const snapshots: string[][] = [];
     const real = deps.db;
     const recording = (url: string): Db => {
       const db = real(url);
       return {
         query: (text: string, params?: readonly unknown[]): Promise<Row[]> => {
           statements.push(text);
+          queried.push(text);
           return db.query(text, params);
         },
         readOnlySnapshot: (queries: readonly Query[]) => {
           statements.push(...queries.map((q) => q.text));
+          snapshots.push(queries.map((q) => q.text));
           return db.readOnlySnapshot(queries);
         },
       };
@@ -299,7 +328,11 @@ describe("GET /api/sessions", () => {
     const audit = async () => Number((await pg.query<{ n: number }>("select count(*)::int as n from audit_log")).rows[0]!.n);
     const before = await audit();
     expect((await tabOf.get("/api/sessions")).status).toBe(200);
-    expect(statements.length).toBeGreaterThan(0);
+    // The page is read in exactly one read-only snapshot. The only plain query is the sign-in check.
+    const readsSessions = (text: string) => /from sessions where seq >/.test(text);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]!.filter(readsSessions)).toHaveLength(1);
+    expect(queried.filter(readsSessions)).toEqual([]);
     for (const text of statements) expect(text).not.toMatch(/\b(insert|update|delete|truncate|merge|copy|grant|alter|create|drop)\b/i);
     expect(await audit()).toBe(before);
   });

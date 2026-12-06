@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { sessionKey } from "../src/app/backup.ts";
+import type { LoggedSession } from "../src/engine/types.ts";
 import { finishEarly, mockServer, openWorkout, savedHistory, savedSyncedKeys, syncLine, tab, weightInput } from "./helpers.ts";
-import { serverSessions, sheetSession, wake } from "./server-history.ts";
+import { serverSessions, sheetSession, syncedSession, wake } from "./server-history.ts";
 
 // Wednesday. The spreadsheet's last session was Monday's A, so today is B.
 const WEDNESDAY = new Date("2026-01-07T12:00:00");
@@ -47,6 +49,20 @@ test("history read from the server prescribes weights: Up next and the workout s
   await expect(page.getByText("pick a starting weight")).toHaveCount(0);
 });
 
+test("a later spreadsheet weight never sets a lift the app has logged: Up next keeps the app's weight", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await serverSessions(page, [
+    syncedSession(1, "2026-01-03", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
+    // Two days later the spreadsheet says the bench went to 100 kg.
+    sheetSession(2, "2026-01-05", "B", ["bench-press", 100, 8]),
+  ]);
+  await openWithHistory(page, 2);
+
+  await tab(page, "Up next").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeVisible();
+  await expect(upNextTarget(page, "Bench press")).toHaveText("60 kg");
+});
+
 test("with the server unreachable after one read, the app still prescribes from the history on the device", async ({ page }) => {
   await mockServer(page, "signed-in");
   const server = await serverSessions(page, [...SHEET]);
@@ -80,8 +96,12 @@ test("a session logged here comes back from the server once, and one whose sync 
   await wake(page);
   await expect(syncLine(page)).toHaveText("Synced");
   expect(server.posts).toHaveLength(1);
-  expect(await savedHistory(page)).toHaveLength(2);
-  expect(await savedSyncedKeys(page)).toHaveLength(2);
+  const history = await savedHistory(page);
+  expect(history).toHaveLength(2);
+  // Every stored session is marked synced, the spreadsheet one under the key the server knows.
+  const synced = new Set(await savedSyncedKeys(page));
+  expect(synced.size).toBe(2);
+  for (const s of history) expect(synced.has(sessionKey(s as unknown as LoggedSession))).toBe(true);
   expect(server.rows).toHaveLength(2);
 });
 
