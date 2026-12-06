@@ -313,7 +313,7 @@ test("an import that lands while the first set is saving, after the clock moved 
   await weightInput(page).fill("40");
   await page.getByRole("radio", { name: "2", exact: true }).click();
   await logSetButton(page).click();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
   await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [sessionOn("2026-01-05", "C")] });
   await releaseWrites(page);

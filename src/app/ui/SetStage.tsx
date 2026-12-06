@@ -20,12 +20,10 @@ type Props = {
   readonly label: string;
   readonly mode: Mode;
   readonly onLog: (set: LoggedSet) => void;
-  /** True while the last change is being written; the set is not logged until that commits. */
-  readonly saving: boolean;
 };
 
 /** The set being logged: big weight and reps fields, RIR, and the Log set button. Remount per set. */
-export const SetStage = ({ next, plan, label, mode, onLog, saving }: Props) => {
+export const SetStage = ({ next, plan, label, mode, onLog }: Props) => {
   const [weight, setWeight] = useState<number | null>(next.weight);
   const typed = useRef<number | null>(null);
   const [reps, setReps] = useState<number | null>(next.reps);
@@ -43,7 +41,6 @@ export const SetStage = ({ next, plan, label, mode, onLog, saving }: Props) => {
       className="ex-name"
       type="button"
       aria-haspopup="dialog"
-      disabled={saving}
       onClick={(e) => {
         // Safari leaves a tapped button unfocused. Focused before opening, the name is where the dialog returns focus on every close.
         e.currentTarget.focus();
@@ -164,10 +161,10 @@ export const SetStage = ({ next, plan, label, mode, onLog, saving }: Props) => {
           type="submit"
           // The second click of a fast double tap lands on the next set's fresh button: ignore it.
           onClick={(e) => e.detail > 1 && e.preventDefault()}
-          disabled={missing !== null || saving}
+          disabled={missing !== null}
           aria-describedby={missing ? ids.hint : undefined}
         >
-          {saving ? "Saving…" : "Log set"}
+          Log set
         </button>
         {missing && (
           <p className="log-hint" id={ids.hint}>

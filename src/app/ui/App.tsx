@@ -7,13 +7,14 @@ import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
-import { nextPreview, type NextPreview } from "../preview.ts";
+import { nextPreview, nextTargets, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { showsLatest } from "../trainer-plan.ts";
-import { upNext, type InProgress, type SetSlot } from "../workout.ts";
+import { dayMoves, upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
+import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
 import { Preview } from "./Preview.tsx";
 import { Progress } from "./Progress.tsx";
@@ -31,7 +32,7 @@ import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
   const cues = import.meta.env.DEV ? devFixtureCues : undefined;
-  return cues?.[id] ?? { label: name, tag: name.split(" ")[0] ?? name, cue: movementCues.get(id)?.points[0] ?? "", hint: "" };
+  return cues?.[id] ?? { label: name, cue: movementCues.get(id)?.points[0] ?? "", hint: "" };
 };
 
 const clock = (ms: number) => {
@@ -287,9 +288,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               session={session}
               timers={timers}
               notes={notes}
-              onLog={(set) => {
-                void session.log(set).then((saved) => saved && timers.act("rest", start));
-              }}
+              onLog={(set) => session.log(set) && timers.act("rest", start, { afterPaint: true })}
             />
           )}
           {session.saveError && (
@@ -297,7 +296,9 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               {session.saveError}
             </p>
           )}
-          {phase.kind === "finished" && <Finished logged={phase.session} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />}
+          {phase.kind === "finished" && (
+            <Finished logged={phase.session} history={phase.history} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />
+          )}
           {phase.kind === "failed" && (
             <>
               <AppBar meta="could not open storage" session={session} />
@@ -378,15 +379,7 @@ const Active = ({
               <div className="sub">{sub}</div>
             </div>
             <LoopAndCue exercise={next.exercise} cue={current} />
-            <SetStage
-              key={`${workout.logged.length}:${JSON.stringify(next)}`}
-              next={next}
-              plan={session.plan}
-              label={current.label}
-              mode={mode}
-              onLog={onLog}
-              saving={session.saving}
-            />
+            <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} plan={session.plan} label={current.label} mode={mode} onLog={onLog} />
           </>
         ) : (
           <section className="card" aria-labelledby="all-logged">
@@ -400,7 +393,7 @@ const Active = ({
             </button>
           </section>
         )}
-        <Ticker workout={workout} next={next ? { weight: next.weight, reps: next.reps } : null} />
+        <DayList workout={workout} />
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
         {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
@@ -534,46 +527,54 @@ const LoopAndCue = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue 
   </div>
 );
 
-const Ticker = ({ workout, next }: { workout: InProgress; next: { weight: number | null; reps: number } | null }) => {
-  const list = useRef<HTMLOListElement>(null);
-  const here = workout.logged.length;
-
-  useEffect(() => {
-    const ol = list.current;
-    const pill = ol?.children[here] as HTMLElement | undefined;
-    if (!ol || !pill) return;
-    // Keep the current set in view with one upcoming set peeking past it.
-    const peek = pill.offsetWidth * 0.5;
-    ol.scrollLeft = Math.max(0, pill.offsetLeft - ol.offsetLeft + pill.offsetWidth + peek - ol.clientWidth);
-  }, [here]);
-
+/** Every move of the day with its target, its sets logged so far as hit or miss, and the set up next. */
+const DayList = ({ workout }: { workout: InProgress }) => {
+  const here = workout.order[workout.logged.length];
   return (
-    <ol className="strip" ref={list} aria-label="Sets this session" tabIndex={0}>
-      {workout.order.map((slot, i) => {
-        const tag = `${cueFor(slot.exerciseId, nameIn(workout, slot.exerciseId)).tag} ${slot.setIndex + 1}`;
-        const done = workout.logged[i];
-        if (done) {
+    <section className="card" aria-labelledby="day-list">
+      <h2 className="card-head" id="day-list">
+        This session
+      </h2>
+      <ol className="day">
+        {dayMoves(workout).map(({ exercise, sets }) => {
+          const current = here?.exerciseId === exercise.exerciseId;
           return (
-            <li className="pill" data-state="done" key={i}>
-              {tag} · {kg(done.weight)}×{done.reps} <span aria-hidden="true">&nbsp;✓</span>
-              <span className="sr">, done</span>
+            <li key={exercise.exerciseId} data-state={current ? "current" : sets.length === exercise.targetSets ? "done" : undefined}>
+              <span className="day-name">{exercise.name}</span>
+              <Target dose={exercise} />
+              <ol className="day-sets" aria-label={`${exercise.name} sets`}>
+                {Array.from({ length: exercise.targetSets }, (_, i) => {
+                  const done = sets[i];
+                  const now = current && here.setIndex === i;
+                  return (
+                    <li className="pill" key={i} data-state={done ? "done" : now ? "here" : "upcoming"} aria-current={now ? "step" : undefined}>
+                      {done || now ? <span className="sr">Set {i + 1}, </span> : null}
+                      {done ? (
+                        <>
+                          <span aria-hidden="true">
+                            {kg(done.set.weight)}×{done.set.reps}
+                          </span>
+                          <span className="sr">
+                            {kg(done.set.weight)} kg, {done.set.reps} reps,{" "}
+                          </span>
+                          <span className="hit" data-hit={done.hit ? "" : undefined}>
+                            {done.hit ? "hit" : "miss"}
+                          </span>
+                        </>
+                      ) : now ? (
+                        "now"
+                      ) : (
+                        `set ${i + 1}`
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
             </li>
           );
-        }
-        if (i === here && next) {
-          return (
-            <li className="pill" data-state="here" key={i} aria-current="step">
-              {tag} · {next.weight === null ? "–" : kg(next.weight)}×{next.reps}
-            </li>
-          );
-        }
-        return (
-          <li className="pill" data-state="upcoming" key={i}>
-            {tag}
-          </li>
-        );
-      })}
-    </ol>
+        })}
+      </ol>
+    </section>
   );
 };
 
@@ -663,8 +664,21 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   );
 };
 
-const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; synced: boolean; session: SessionApi; timers: TimersApi }) => {
+const Finished = ({
+  logged,
+  history,
+  synced,
+  session,
+  timers,
+}: {
+  logged: LoggedSession;
+  history: readonly LoggedSession[];
+  synced: boolean;
+  session: SessionApi;
+  timers: TimersApi;
+}) => {
   const sets = logged.exercises.reduce((n, e) => n + e.sets.length, 0);
+  const next = nextTargets(history, session.nextPlan, logged, today());
   return (
     <>
       <AppBar meta={`session ${logged.letter} · finished`} session={session} back={session.home} />
@@ -688,6 +702,13 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
               <li key={e.exerciseId}>
                 <span>{session.nameOf(e.exerciseId)}</span>
                 <span className="last">{e.sets.map((s) => `${kg(s.weight)}×${s.reps}`).join(" · ")}</span>
+                {next
+                  .filter((n) => n.exerciseId === e.exerciseId)
+                  .map((n) => (
+                    <span className="next" key={n.exerciseId}>
+                      Next time <Target dose={n} />
+                    </span>
+                  ))}
               </li>
             ))}
           </ul>

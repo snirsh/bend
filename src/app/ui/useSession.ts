@@ -88,6 +88,18 @@ export const finishLoggedSession = async (
   }
 };
 
+/**
+ * The phase with `change` made to its workout. The workout's write starts with `save` and nothing waits on it, so the screen
+ * shows the change at once. IndexedDB commits writes in the order they start, so the stored workout ends on the last change
+ * and a finish started later lands after it.
+ */
+export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress, save: (w: InProgress) => unknown): Phase => {
+  if (now.kind !== "active") return now;
+  const workout = change(now.workout);
+  save(workout);
+  return { ...now, workout };
+};
+
 const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
 
 /**
@@ -127,8 +139,7 @@ export const useSession = () => {
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const failed = (what: string) => (e: unknown) =>
-    setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. Try again before closing the app.`);
+  const failed = (what: string, recovery: string) => (e: unknown) => setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. ${recovery}`);
 
   useEffect(() => {
     let live = true;
@@ -162,37 +173,25 @@ export const useSession = () => {
     };
   }, []);
 
+  /** True while a finish stores the session. */
   const [saving, setSaving] = useState(false);
   // The same fact as `saving`, readable synchronously from callbacks that outlive the render they came from.
   const savingNow = useRef(false);
   const importing = useRef(false);
 
-  /**
-   * Saves the changed workout and shows it only once the IndexedDB transaction has committed.
-   * Until then the screen keeps the last saved state, so a reload or a killed app never loses
-   * something the screen already showed as done. Resolves true when saved.
-   */
+  /** Shows the changed workout at once and saves it in the background. Returns false when there is no workout to change. */
   const update = useCallback(
-    async (change: (w: InProgress) => InProgress): Promise<boolean> => {
-      if (!store || phase.kind !== "active" || saving || savingNow.current) return false;
-      const workout = change(phase.workout);
-      savingNow.current = true;
-      setSaving(true);
-      try {
-        await store.saveInProgress(workout);
-        setSaveError(null);
-        // Onto the phase as it is now: an import may have brought in history while the write ran.
-        setPhase((now) => (now.kind === "active" ? { ...now, workout } : now));
-        return true;
-      } catch (e) {
-        failed("Your last change")(e);
-        return false;
-      } finally {
-        savingNow.current = false;
-        setSaving(false);
-      }
+    (change: (w: InProgress) => InProgress): boolean => {
+      if (!store || savingNow.current) return false;
+      const next = changeWorkout(phase, change, (w) =>
+        store.saveInProgress(w).then(() => setSaveError(null), failed("Your last change", "Your next change or Finish saves it again.")),
+      );
+      if (next.kind !== "active") return false;
+      // Onto the phase as it is now: an import may have brought in history since the last render.
+      setPhase((now) => (now.kind === "active" ? { ...now, workout: next.workout } : now));
+      return true;
     },
-    [store, phase, saving],
+    [store, phase],
   );
 
   const log = useCallback((set: LoggedSet) => update((w) => logSet(w, set)), [update]);
@@ -207,7 +206,6 @@ export const useSession = () => {
 
   /** Saves the session. Returns false when nothing was logged, so there is nothing to save. */
   const finish = useCallback(async (): Promise<boolean> => {
-    // A set still saving is not in `phase` yet; finishing now would save the session without it.
     if (!store || phase.kind !== "active" || saving || savingNow.current) return false;
     const session = toLoggedSession(phase.workout);
     if (!session) return false;
@@ -232,7 +230,7 @@ export const useSession = () => {
       });
       return true;
     }
-    failed("The session")(result.error);
+    failed("The session", "Try again before closing the app.")(result.error);
     return false;
   }, [store, phase, saving]);
 
@@ -264,13 +262,10 @@ export const useSession = () => {
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {
-    // While a save runs, its first set may be on its way to disk. A finished session
-    // is already stored, so going back to This Week is always ok.
-    if (phase.kind !== "finished" && (saving || savingNow.current)) return;
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
-  }, [phase, saving]);
+  }, [phase]);
 
   const exportFile = useCallback((): string | null => {
     if (phase.kind === "loading" || phase.kind === "failed") return null;
@@ -293,10 +288,10 @@ export const useSession = () => {
         const history = await store.loadHistory();
         pulled.current = history;
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
-        // nothing logged is prescribed again, unless a save is still on its way: its first set may already be stored.
+        // nothing logged is prescribed again.
         setPhase((now) => {
           if (now.kind === "loading" || now.kind === "failed") return now;
-          if (now.kind !== "active" || now.workout.logged.length > 0 || savingNow.current) return { ...now, history };
+          if (now.kind !== "active" || now.workout.logged.length > 0) return { ...now, history };
           try {
             return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
           } catch {
@@ -329,6 +324,8 @@ export const useSession = () => {
     active,
     latest,
     plan,
+    /** The plan Start next session runs on: the last answer, which a finished workout no longer holds back. */
+    nextPlan: latest?.plan ?? fallbackPlan,
     week,
     nameOf,
     recordPlan,

@@ -39,6 +39,18 @@ export const nextPreview = (history: readonly LoggedSession[], plan: Plan, week:
   return pending?.letter === start.letter ? { letter: start.letter, slot } : { letter: start.letter };
 };
 
+/**
+ * What the engine prescribes each move of `session` the next time its day comes round, from `history` holding the session.
+ * Empty when the engine refuses the history.
+ */
+export const nextTargets = (history: readonly LoggedSession[], plan: Plan, session: LoggedSession, today: CalendarDate): readonly PrescribedExercise[] => {
+  try {
+    return prescribeDay(history, plan, today, session.letter).exercises.filter((e) => session.exercises.some((l) => l.exerciseId === e.exerciseId));
+  } catch {
+    return [];
+  }
+};
+
 export type PreviewExercise = Pick<PrescribedExercise, "exerciseId" | "name" | "repRange" | "weight" | "targetRpe"> & {
   readonly sets: number;
   readonly cue: MovementCue | null;

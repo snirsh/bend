@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession, LoggedSet } from "../../src/engine/types.ts";
-import { type InProgress, logSet, MAX_LOGGED_RIR, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
+import { dayMoves, type InProgress, logSet, MAX_LOGGED_RIR, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 
@@ -184,4 +184,57 @@ describe("finishing", () => {
     expect(toLoggedSession(on)?.tags).toEqual(["rough-night"]);
     expect(toLoggedSession(setRoughNight(on, false))?.tags).toEqual([]);
   });
+});
+
+describe("the day's list", () => {
+  const moves = (s: InProgress) =>
+    dayMoves(s).map(({ exercise: { exerciseId, weight, targetReps, targetSets }, sets }) => ({
+      exerciseId,
+      target: [weight, targetReps, targetSets],
+      sets: sets.map(({ set: { weight, reps }, hit }) => `${weight}x${reps} ${hit ? "hit" : "miss"}`),
+    }));
+
+  test("lists every move of the day in workout order with the engine's target, before anything is logged", () => {
+    const history = [
+      session(day(0), "A", [ex(ids.bench, same(3, 60, 10, 2)), ex(ids.row, sets([50, 9, 2], [50, 9, 2], [50, 8, 2]))]),
+      session(day(2), "B"),
+      session(day(4), "C"),
+    ];
+    expect(moves(start(history, 6))).toEqual([
+      { exerciseId: ids.bench, target: [62.5, 8, 3], sets: [] },
+      { exerciseId: ids.row, target: [50, 9, 3], sets: [] },
+      { exerciseId: ids.rdl, target: [null, 5, 3], sets: [] },
+    ]);
+  });
+
+  test("each logged set sits under its own move, judged hit or miss against that move's target", () => {
+    const history = [session(day(0), "A", [ex(ids.bench, same(3, 60, 10, 2))]), session(day(2), "B"), session(day(4), "C")];
+    const s = logAll(start(history, 6), set(62.5, 8, 2), set(40, 9, 2), set(60, 8, 2), set(40, 7, 2));
+    expect(moves(s).map((m) => m.sets)).toEqual([["62.5x8 hit", "60x8 miss"], ["40x9 hit", "40x7 miss"], []]);
+  });
+
+  test("a move with no weight yet is judged on reps alone", () => {
+    const s = logAll(start([], 0), set(20, 8, 2), set(15, 7, 2));
+    expect(moves(s).map((m) => [m.target[0], m.sets])).toEqual([
+      [null, ["20x8 hit"]],
+      [null, ["15x7 miss"]],
+      [null, []],
+    ]);
+  });
+
+  test("in a bridge the list carries the swapped-in move with its bridge target", () => {
+    const s = start([session(day(0), "C", [ex(ids.curl, same(2, 30, 12, 2))])], 20);
+    expect(dayMoves(s).map((m) => [m.exercise.exerciseId, m.exercise.targetSets])).toEqual([
+      [ids.bench, 2],
+      [ids.row, 2],
+      [ids.curl, 2],
+    ]);
+  });
+});
+
+test("after a week off the list carries the deload: a set fewer, the bottom of the range, a lighter weight", () => {
+  const a = start([session(day(0), "A", [ex(ids.bench, same(3, 60, 9, 2))]), session(day(2), "B"), session(day(4), "C")], 12);
+  expect(a.prescription.mode).toBe("deload");
+  expect(dayMoves(a)[0]?.exercise).toMatchObject({ exerciseId: ids.bench, targetSets: 2, targetReps: 8, weight: 52.5 });
+  expect(dayMoves(logAll(a, set(52.5, 8, 4)))[0]?.sets).toEqual([{ set: set(52.5, 8, 4), hit: true }]);
 });
