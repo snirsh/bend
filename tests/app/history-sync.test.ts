@@ -354,6 +354,30 @@ describe("spreadsheet rows", () => {
 });
 
 describe("unusual app sessions", () => {
+  test("a session over the page budget, and a 5000-character id with 200 sets, read onto a new device with the same sessionKey", async () => {
+    const server = await provisioned();
+    const tab = server.browser();
+    await register(tab, softAuthenticator());
+    const overBudget = session(day(5), "A", [ex(exerciseId("x".repeat(1_100_000)), same(1, 60, 8, 2))]);
+    const longAndMany = session(day(6), "B", [ex(exerciseId("y".repeat(5000)), same(200, 50, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))]);
+    expect((await tab.post("/api/sessions", toBackup([overBudget, longAndMany, c], "2026-01-30T12:00:00.000Z"))).status).toBe(200);
+
+    const fresh = await storeWith();
+    const asked: number[] = [];
+    const pulled = await pullHistory(
+      fresh,
+      (after) => {
+        asked.push(after);
+        return tab.get(`/api/sessions?after=${after}`);
+      },
+      TODAY,
+    );
+    expect(pulled).toEqual(complete([c, overBudget, longAndMany]));
+    expect((await fresh.loadHistory()).map(sessionKey).sort()).toEqual([overBudget, longAndMany, c].map(sessionKey).sort());
+    // The over-budget key came alone on the first page.
+    expect(asked).toEqual([0, 1]);
+  });
+
   test("a synced session with a very long id, 201 sets or a 1e-301 or 1e301 kg weight reads back onto a new device unchanged", async () => {
     const server = await provisioned();
     const tab = server.browser();
