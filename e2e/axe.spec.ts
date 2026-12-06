@@ -136,7 +136,8 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await openMore(page, "Push-up", "Skip Push-up");
     await openMore(page, "Dumbbell row", "Swap for another move");
     await page.getByRole("button", { name: /^Inverted row/ }).click();
-    await expect(page.getByText("in place of Dumbbell row")).toBeVisible();
+    // The day list's label; the status line also says it, for a screen reader.
+    await expect(page.getByRole("region", { name: "This session" }).getByText("in place of Dumbbell row")).toBeVisible();
     await expect(page.getByRole("dialog")).toBeHidden();
   },
   "week-empty": (page) => openWeek(page, "2026-01-04"),

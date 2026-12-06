@@ -587,50 +587,53 @@ const DayList = ({ workout, onMore }: { workout: InProgress; onMore: (id: Exerci
                 {replaces && <span className="day-for"> in place of {replaces.name}</span>}
               </span>
               {skipped ? <span className="last">skipped</span> : <Target dose={exercise} />}
-              <button
-                className="icon-btn more-btn"
-                type="button"
-                data-more={exercise.exerciseId}
-                aria-label={`More for ${exercise.name}`}
-                aria-haspopup="dialog"
-                onClick={(e) => {
-                  // Safari leaves a tapped button unfocused. Focused first, it is where the sheet gives focus back.
-                  e.currentTarget.focus();
-                  onMore(exercise.exerciseId);
-                }}
-              >
-                <Dots />
-              </button>
-              {!skipped && (
-                <ol className="day-sets" aria-label={`${exercise.name} sets`}>
-                  {Array.from({ length: planned }, (_, i) => {
-                    const done = sets[i];
-                    const now = current && here.setIndex === i;
-                    return (
-                      <li className="pill" key={i} data-state={done ? "done" : now ? "here" : "upcoming"} aria-current={now ? "step" : undefined}>
-                        {done || now ? <span className="sr">Set {i + 1}, </span> : null}
-                        {done ? (
-                          <>
-                            <span aria-hidden="true">
-                              {kg(done.set.weight)}×{done.set.reps}
-                            </span>
-                            <span className="sr">
-                              {kg(done.set.weight)} kg, {done.set.reps} reps,{" "}
-                            </span>
-                            <span className="hit" data-hit={done.hit ? "" : undefined}>
-                              {done.hit ? "hit" : "miss"}
-                            </span>
-                          </>
-                        ) : now ? (
-                          "now"
-                        ) : (
-                          `set ${i + 1}`
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
+              {/* Below the name and target, so the header keeps its width whatever font has loaded. */}
+              <div className="day-row">
+                {!skipped && (
+                  <ol className="day-sets" aria-label={`${exercise.name} sets`}>
+                    {Array.from({ length: planned }, (_, i) => {
+                      const done = sets[i];
+                      const now = current && here.setIndex === i;
+                      return (
+                        <li className="pill" key={i} data-state={done ? "done" : now ? "here" : "upcoming"} aria-current={now ? "step" : undefined}>
+                          {done || now ? <span className="sr">Set {i + 1}, </span> : null}
+                          {done ? (
+                            <>
+                              <span aria-hidden="true">
+                                {kg(done.set.weight)}×{done.set.reps}
+                              </span>
+                              <span className="sr">
+                                {kg(done.set.weight)} kg, {done.set.reps} reps,{" "}
+                              </span>
+                              <span className="hit" data-hit={done.hit ? "" : undefined}>
+                                {done.hit ? "hit" : "miss"}
+                              </span>
+                            </>
+                          ) : now ? (
+                            "now"
+                          ) : (
+                            `set ${i + 1}`
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <button
+                  className="icon-btn more-btn"
+                  type="button"
+                  data-more={exercise.exerciseId}
+                  aria-label={`More for ${exercise.name}`}
+                  aria-haspopup="dialog"
+                  onClick={(e) => {
+                    // Safari leaves a tapped button unfocused. Focused first, it is where the sheet gives focus back.
+                    e.currentTarget.focus();
+                    onMore(exercise.exerciseId);
+                  }}
+                >
+                  <Dots />
+                </button>
+              </div>
             </li>
           );
         })}
