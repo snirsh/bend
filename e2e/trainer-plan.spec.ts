@@ -259,3 +259,14 @@ test("a workout saved before workouts kept their plan resumes on the built-in pl
     await expect(page.getByText("kg · ±2.5", { exact: true })).toBeVisible();
   }
 });
+
+test("a plan the trainer activates while the app sits open in the background shows when it is shown again", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  const answer = await swappableFeed(page, withPlan(FIRST));
+  await openWeek(page, MONDAY);
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat/, /^Push-up/]);
+
+  answer(withPlan(SECOND));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(todayMoves(page)).toHaveText([/^Split squat/, /^Inverted row/]);
+});

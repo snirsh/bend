@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import type { Screen } from "../../src/app/auto-update.ts";
 import { openStore } from "../../src/app/storage.ts";
-import { parseFeedActivePlan, planToStart, showsLatest, weekOf, type ActivePlan } from "../../src/app/trainer-plan.ts";
+import { parseFeedActivePlan, planToStart, showsLatest, weekOf, type ActivePlan, type LastAnswer } from "../../src/app/trainer-plan.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 
 /** A generic two-move plan, as plan_revisions.plan holds it. */
@@ -137,6 +137,17 @@ const rawDb = (idb: IDBFactory) =>
     open.onerror = () => reject(open.error);
   });
 
+const putRaw = async (idb: IDBFactory, value: unknown) => {
+  const raw = await rawDb(idb);
+  await new Promise<void>((resolve, reject) => {
+    const tx = raw.transaction("state", "readwrite");
+    tx.objectStore("state").put(value, "trainerPlan");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  raw.close();
+};
+
 describe("the plan stored on the device", () => {
   test("a new store has none", async () => {
     expect(await (await openStore(new IDBFactory())).loadPlan()).toBeNull();
@@ -174,18 +185,18 @@ describe("the plan stored on the device", () => {
     );
   });
 
-  test("a stored value that no longer parses loads as none, and the next read's answer replaces it", async () => {
+  test("a stored value that no longer parses fails to load, unlike none, and the next read's answer replaces it", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
-    const raw = await rawDb(idb);
-    await new Promise<void>((resolve, reject) => {
-      const tx = raw.transaction("state", "readwrite");
-      tx.objectStore("state").put({ kind: "plan", plan: { id: "rev-1", plan: { catalog: "nope" } } }, "trainerPlan");
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    raw.close();
-    expect(await quietly(() => store.loadPlan())).toBeNull();
+    await putRaw(idb, { kind: "plan", plan: { id: "rev-1", plan: { catalog: "nope" } } });
+    expect(
+      await quietly(() =>
+        store.loadPlan().then(
+          () => "loaded",
+          () => "failed",
+        ),
+      ),
+    ).toBe("failed");
     await store.recordPlan(first);
     expect(await store.loadPlan()).toEqual(first);
     expect(await store.loadHistory()).toEqual([]);
@@ -193,26 +204,74 @@ describe("the plan stored on the device", () => {
 });
 
 describe("planToStart", () => {
+  const answered = (plan: ActivePlan | null, written = Promise.resolve(true)): LastAnswer => ({ plan, written });
+
   test("starts on an answer still being written", async () => {
     const store = await openStore(new IDBFactory());
     await store.recordPlan(first);
-    const written = store.recordPlan(second).then(() => true);
-    expect(await planToStart(written, () => store.loadPlan(), first)).toEqual(second);
+    const last = answered(
+      second,
+      store.recordPlan(second).then(() => true),
+    );
+    expect(
+      await planToStart(
+        () => last,
+        () => store.loadPlan(),
+      ),
+    ).toEqual(second);
   });
 
-  test("starts on a later answer another tab stored, not the one this tab last read", async () => {
+  test("starts on a later answer another tab stored, a plan or none, not the one this tab last read", async () => {
     const idb = new IDBFactory();
     const [tab, otherTab] = [await openStore(idb), await openStore(idb)];
     await tab.recordPlan(first);
+    const mine = answered(first);
     await otherTab.recordPlan(second);
-    expect(await planToStart(Promise.resolve(true), () => tab.loadPlan(), first)).toEqual(second);
+    expect(
+      await planToStart(
+        () => mine,
+        () => tab.loadPlan(),
+      ),
+    ).toEqual(second);
+    await otherTab.recordPlan(null);
+    expect(
+      await planToStart(
+        () => mine,
+        () => tab.loadPlan(),
+      ),
+    ).toBeNull();
+  });
+
+  test("starts on an answer that lands while the store is read, not the older one stored", async () => {
+    const store = await openStore(new IDBFactory());
+    await store.recordPlan(first);
+    let last = answered(first);
+    const read = async () => {
+      const stored = await store.loadPlan();
+      last = answered(second);
+      return stored;
+    };
+    expect(await planToStart(() => last, read)).toEqual(second);
   });
 
   test("starts on the last answer read when its write failed, or the stored plan cannot be read", async () => {
-    const store = await openStore(new IDBFactory());
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
     await store.recordPlan(first);
-    expect(await planToStart(Promise.resolve(false), () => store.loadPlan(), second)).toEqual(second);
-    expect(await planToStart(Promise.resolve(true), () => Promise.reject(new Error("unreadable")), second)).toEqual(second);
-    expect(await planToStart(Promise.resolve(true), () => store.loadPlan(), null)).toEqual(first);
+    expect(
+      await planToStart(
+        () => answered(second, Promise.resolve(false)),
+        () => store.loadPlan(),
+      ),
+    ).toEqual(second);
+    await putRaw(idb, { kind: "plan", plan: { id: "rev-9" } });
+    expect(
+      await quietly(() =>
+        planToStart(
+          () => answered(second),
+          () => store.loadPlan(),
+        ),
+      ),
+    ).toEqual(second);
   });
 });

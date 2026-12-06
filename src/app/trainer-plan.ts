@@ -55,20 +55,32 @@ export const parseFeedActivePlan = (body: unknown): ActivePlan | null | undefine
  */
 export type StoredPlan = { readonly kind: "plan"; readonly plan: ActivePlan } | { readonly kind: "none" };
 
-/** The plan in a stored record, or null for none, no record, or one that does not parse. */
-export const storedPlan = (v: unknown): ActivePlan | null => (isRecord(v) && v.kind === "plan" ? parseActivePlan(v.plan) : null);
+/** The plan in a stored record, or null for none or no record. Throws for a record that does not parse: it is not none. */
+export const storedPlan = (v: unknown): ActivePlan | null => {
+  if (v === undefined || (isRecord(v) && v.kind === "none")) return null;
+  const plan = isRecord(v) && v.kind === "plan" ? parseActivePlan(v.plan) : null;
+  if (!plan) throw new Error("the stored trainer plan does not parse");
+  return plan;
+};
+
+/** The last feed answer this tab read, and its write: true once stored, false when it failed. Replaced on every read. */
+export type LastAnswer = { readonly plan: ActivePlan | null; readonly written: Promise<boolean> };
 
 /**
- * The plan a new workout starts on. It waits for `written`, the last feed answer's write, then reads what is stored, which
- * is that answer or a later one another tab wrote. When the write or the read failed, it is `latest`, the last answer read.
+ * The plan a new workout starts on. It waits for the last answer's write, then reads what is stored: that answer, or a later
+ * one another tab wrote. It is the last answer itself when the write or the read failed, or when a newer answer landed
+ * while the store was read.
  */
-export const planToStart = async (written: Promise<boolean>, read: () => Promise<ActivePlan | null>, latest: ActivePlan | null): Promise<ActivePlan | null> => {
-  if (!(await written)) return latest;
+export const planToStart = async (last: () => LastAnswer, read: () => Promise<ActivePlan | null>): Promise<ActivePlan | null> => {
+  const before = last();
+  if (!(await before.written)) return last().plan;
+  let stored: ActivePlan | null;
   try {
-    return await read();
+    stored = await read();
   } catch {
-    return latest;
+    return last().plan;
   }
+  return last() === before ? stored : last().plan;
 };
 
 /**

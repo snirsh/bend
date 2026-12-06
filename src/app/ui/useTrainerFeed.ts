@@ -51,13 +51,17 @@ export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
       const mine = ++reads;
       void fetchFeed().then((body) => live && setState((now) => land(now, auth, mine, body, parseFeed)));
     };
+    // Each time the app is shown again too: a plan the trainer activated while it sat in the background reaches it.
+    const shown = () => document.visibilityState === "visible" && read();
     reread.current = read;
     read();
     window.addEventListener("online", read);
+    document.addEventListener("visibilitychange", shown);
     return () => {
       live = false;
       reread.current = () => {};
       window.removeEventListener("online", read);
+      document.removeEventListener("visibilitychange", shown);
     };
   }, [auth]);
 

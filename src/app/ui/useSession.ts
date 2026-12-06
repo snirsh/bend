@@ -6,7 +6,7 @@ import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
 import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
-import { planToStart, weekOf, type ActivePlan } from "../trainer-plan.ts";
+import { planToStart, weekOf, type ActivePlan, type LastAnswer } from "../trainer-plan.ts";
 import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress } from "../workout.ts";
 
 /** The built-in split is empty, so until the trainer's plan arrives the dev fixture runs in development. */
@@ -113,6 +113,7 @@ export const useSession = () => {
       setStore(s);
       setActive(cached);
       setLatest(cached);
+      last.current = { plan: cached, written: Promise.resolve(true) };
       setEarlier(names);
       setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
     })().catch((e: unknown) => {
@@ -194,24 +195,21 @@ export const useSession = () => {
     if (plan) setEarlier((now) => new Map([...now, ...plan.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
   }, []);
 
-  // The last answer's write, so a workout that starts while it is on its way waits for it.
-  const written = useRef<Promise<boolean>>(Promise.resolve(true));
-  const latestNow = useRef(latest);
-  useLayoutEffect(() => {
-    latestNow.current = latest;
-  }, [latest]);
+  // The last answer this tab read and its write, so a workout that starts while it is on its way waits for it.
+  const last = useRef<LastAnswer>({ plan: null, written: Promise.resolve(true) });
 
   /** Stores a successful feed read's answer, which shows between workouts. A failed write still uses it, and the next read writes again. */
   const recordPlan = useCallback(
     (answer: ActivePlan | null) => {
       if (!store) return;
-      written.current = store.recordPlan(answer).then(
+      const written = store.recordPlan(answer).then(
         () => true,
         (e: unknown) => {
           console.warn("bend: the trainer's plan was not stored on this device.", e);
           return false;
         },
       );
+      last.current = { plan: answer, written };
       learn(answer);
     },
     [store, learn],
@@ -223,13 +221,16 @@ export const useSession = () => {
   /** Starts the next session on the plan stored last, by this tab or another (planToStart): a new workout is between workouts too. */
   const startNext = useCallback(async () => {
     if (!store || (phase.kind !== "week" && phase.kind !== "finished")) return;
-    const next = await planToStart(written.current, () => store.loadPlan(), latestNow.current);
+    const next = await planToStart(
+      () => last.current,
+      () => store.loadPlan(),
+    );
     learn(next);
     setActive(next);
-    savingNow.current = false;
     // Onto the phase as it is now: a second tap while the plan was read has already started the workout.
     setPhase((now) => {
       if (now.kind !== "week" && now.kind !== "finished") return now;
+      savingNow.current = false;
       try {
         return { kind: "active", history: now.history, workout: fresh(now.history, next?.plan ?? fallbackPlan) };
       } catch {

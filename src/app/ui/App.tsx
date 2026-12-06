@@ -260,10 +260,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               notes={notes}
               letter={view.letter}
               onBack={() => setView({ kind: "week", returnSlot: view.slot })}
-              onStart={() => {
-                setView({ kind: "week" });
-                session.startNext();
-              }}
+              // The preview stays until the workout starts, which waits for the plan to be read.
+              onStart={() => void session.startNext().then(() => setView({ kind: "week" }))}
             />
           )}
           {phase.kind === "week" && view.kind === "progress" && (
