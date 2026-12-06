@@ -967,6 +967,10 @@ button:disabled {
 .btn + .btn {
   margin-top: 8px;
 }
+/* The column's own 8 px gap already parts them. */
+.main > .btn + .btn {
+  margin-top: 0;
+}
 @media (hover: hover) {
   .btn-primary:hover {
     background: color-mix(in srgb, var(--accent) 88%, var(--fg));
@@ -1040,37 +1044,6 @@ html:has(.app[data-tabs]) {
     color: var(--fg);
   }
 }
-/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb, the week bars, and the checked RIR, switch and lift. */
-@media (forced-colors: active) {
-  .dot,
-  .tab[aria-current]::after,
-  .switch-thumb,
-  .wk-bar {
-    forced-color-adjust: none;
-    background: CanvasText;
-  }
-  .weeks li[data-current] .wk-bar {
-    background: none;
-    border-color: CanvasText;
-  }
-  .lift input:checked + .lift-dot {
-    forced-color-adjust: none;
-    border-color: Highlight;
-    background: Highlight;
-    box-shadow: inset 0 0 0 3px Canvas;
-  }
-  .rir-seg [data-checked],
-  .switch[data-checked]::before {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
-    color: HighlightText;
-  }
-  .switch-thumb[data-checked] {
-    background: HighlightText;
-  }
-}
-
 /* Preview: the session's moves as rows of one card, then Start by This Week's rule. */
 .planned-list {
   list-style: none;
@@ -1591,6 +1564,11 @@ html:has(.app[data-tabs]) {
   .timer {
     padding: 12px;
   }
+  /* A year-old date beside "18 sets" leaves "Session B" too little room at 15 px. */
+  .history-row {
+    gap: 8px;
+    font-size: 14px;
+  }
 }
 
 /* Movement cues */
@@ -1711,4 +1689,34 @@ html:has(.app[data-tabs]) {
 }
 .sheet dd {
   margin: 0;
+}
+/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb, the week bars, and the checked RIR, switch and lift. Last in the file, so these rules win over the ones they replace. */
+@media (forced-colors: active) {
+  .dot,
+  .tab[aria-current]::after,
+  .switch-thumb,
+  .wk-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .weeks li[data-current] .wk-bar {
+    background: none;
+    border-color: CanvasText;
+  }
+  .lift input:checked + .lift-dot {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    box-shadow: inset 0 0 0 3px Canvas;
+  }
+  .rir-seg [data-checked],
+  .switch[data-checked]::before {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .switch-thumb[data-checked] {
+    background: HighlightText;
+  }
 }

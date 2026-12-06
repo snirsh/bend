@@ -100,7 +100,7 @@ Up next is the session Start opens. When the engine refuses the history, it is t
 
 **Sessions per week.** A column per week for the last 8 weeks, Sunday to Saturday. Past weeks are `--fg` bars and this week is a dashed `--accent` outline. A dashed `--muted` line marks a full week, and each count sits on the card fill, so the line breaks where they cross. With no history the chart keeps its height and says so.
 
-**Sessions list.** The Sessions card lists the newest 10 sessions, a row each with the date, the letter, the set count in mono and a chevron. A row reaches 8 px past the dividers, so its `--chip` hover fill and inset focus ring clear the text. Show all is the secondary button.
+**Sessions list.** The Sessions card lists the newest 10 sessions, a row each with the date, the letter, the set count in mono and a chevron. A row reaches 8 px past the dividers, so its `--chip` hover fill and inset focus ring clear the text. Below 360 px its text drops to 14 px, so a year-old date beside 18 sets keeps every part on one line. Show all is the secondary button.
 
 **Session detail.** `SessionDetail` in `src/app/ui/SessionDetail.tsx`. The `.title` block holds the session's letter, then its date, sets and moves. One card holds the exercises, ruled apart. Each name is an h2 at `--text-md`, weight 500, and these are the only h2s on the screen. Its sets are a table with an uppercase `--text-xs` `--muted` header, mono numbers set right and a `--line` rule above each set. A session not on this device says so under its title, with Back to Progress as the secondary button.
 

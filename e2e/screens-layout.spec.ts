@@ -17,6 +17,7 @@ import {
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
+  type SessionJson,
 } from "./helpers.ts";
 
 const screens: Record<string, (page: Page) => Promise<void>> = {
@@ -26,6 +27,26 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     await openProgress(page);
     await expect(page.getByRole("region", { name: "Trainer review" }).getByRole("listitem")).toHaveCount(3);
     await expect(page.getByRole("region", { name: "Sleep" })).toBeVisible();
+  },
+  // A year-old date and two-digit set counts are the widest a row gets: every part of it stays on one line.
+  "progress-long-rows": async (page) => {
+    const sets = Array.from({ length: 6 }, () => ({ weight: 60, reps: 8, rir: 2 }));
+    const long = Array.from({ length: 10 }, (_, i): SessionJson => ({
+      date: `2025-12-${String(10 + 2 * i)}`,
+      letter: (["A", "B", "C"] as const)[i % 3]!,
+      tags: [],
+      exercises: ["smith-squat", "chest-supported-row", "bench-press"].map((exerciseId) => ({ exerciseId, sets })),
+    }));
+    await openWeek(page, PROGRESS_DAY, long);
+    await openProgress(page);
+    const rows = page.getByRole("region", { name: "Sessions", exact: true }).getByRole("button", { name: /, 18 sets$/ });
+    await expect(rows).toHaveCount(10);
+    const wrapped = await rows.evaluateAll((buttons) =>
+      buttons.flatMap((b) =>
+        [...b.querySelectorAll<HTMLElement>(":scope > span")].filter((s) => s.offsetHeight >= 1.6 * parseFloat(getComputedStyle(s).fontSize)).map((s) => s.textContent),
+      ),
+    );
+    expect(wrapped).toEqual([]);
   },
   "progress-empty": async (page) => {
     await openWeek(page, PROGRESS_DAY);
