@@ -43,10 +43,10 @@ export const useTimers = () => {
   const tick = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refreshRef = useRef<() => void>(() => {});
 
-  /** Saves, shows, and schedules the next wake-up at the next whole-second change. */
-  const commit = useCallback((next: Timers, at: number) => {
+  /** Saves unless told not to, shows, and schedules the next wake-up at the next whole-second change. */
+  const commit = useCallback((next: Timers, at: number, saveNow = true) => {
     latest.current = next;
-    save(next);
+    if (saveNow) save(next);
     setTimers(next);
     setNow(at);
     clearTimeout(tick.current);
@@ -69,7 +69,7 @@ export const useTimers = () => {
 
   useEffect(() => {
     refresh();
-    const events = ["pageshow", "focus"] as const;
+    const events = ["pageshow", "pagehide", "focus"] as const;
     for (const e of events) window.addEventListener(e, refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -79,11 +79,17 @@ export const useTimers = () => {
     };
   }, [refresh]);
 
-  /** Applies an action and saves the result at once, so a lock right after a tap keeps it. */
+  /**
+   * Applies an action as of the tap and saves it after the next paint, so the tap itself writes nothing. A lock right after
+   * the tap still keeps it: hiding the page runs `refresh`, which saves at once.
+   */
   const act = useCallback(
     (name: TimerName, action: TimerAction) => {
       const at = Date.now();
-      commit({ ...latest.current, [name]: action(latest.current[name], at) }, at);
+      // A hidden page has no paint to wait for, and may never paint again: it saves at once.
+      const hidden = document.visibilityState === "hidden";
+      commit({ ...latest.current, [name]: action(latest.current[name], at) }, at, hidden);
+      if (!hidden) requestAnimationFrame(() => setTimeout(() => save(latest.current)));
     },
     [commit],
   );
