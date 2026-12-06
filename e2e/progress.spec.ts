@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CHECKINS, mockServer, openProgress, openWeek, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
+import { CHECKINS, mockServer, openProgress, openWeek, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody, weekHeading } from "./helpers.ts";
 
 const section = (page: Page, name: string) => page.getByRole("region", { name });
 const lift = (page: Page, name: string) => section(page, "Lifts").getByRole("radio", { name: new RegExp(`^${name},`) });
@@ -23,7 +23,7 @@ test("Progress opens from This Week and the back control returns, focus landing 
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeFocused();
   await expect(page.getByText("progress", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "This week" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeFocused();
+  await expect(weekHeading(page)).toBeFocused();
 });
 
 test("the lifts: the most recent first, arrow keys pick another, which shows its latest top set, change, best and points", async ({ page }) => {
@@ -379,5 +379,5 @@ test("by keyboard: Tab from This Week to Progress, Enter, arrows across the lift
   await expect(page.getByRole("button", { name: "This week" })).toBeFocused();
   expect(await focusRing(page)).toMatchObject({ style: "solid", width: 2 });
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeFocused();
+  await expect(weekHeading(page)).toBeFocused();
 });

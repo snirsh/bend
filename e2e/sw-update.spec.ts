@@ -130,7 +130,7 @@ test("an open app picks up a new build when shown again and reloads into it", as
   page.on("load", () => void loads++);
   await page.clock.setFixedTime(NOON);
   await page.goto(site.origin);
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await mark(page);
   await controlled(page);
   await page.waitForTimeout(1_000);
@@ -142,7 +142,7 @@ test("an open app picks up a new build when shown again and reloads into it", as
   const reloaded = page.waitForEvent("load");
   await showAgain(page, NOON);
   await reloaded;
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   expect(await build(page)).toBe("b");
   expect(await marked(page)).toBe(false);
 });
@@ -150,7 +150,7 @@ test("an open app picks up a new build when shown again and reloads into it", as
 test("a new build mid-workout waits until This Week to reload, and the workout stays in place until then", async ({ page }) => {
   await page.clock.setFixedTime(NOON);
   await page.goto(site.origin);
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await controlled(page);
   const workout = logSet(startWorkout(nextSession([], devFixturePlan, today(NOON)), devFixturePlan), { weight: 40, reps: 8, rir: 2 });
   await page.evaluate(
@@ -189,7 +189,7 @@ test("a new build mid-workout waits until This Week to reload, and the workout s
   const reloaded = page.waitForEvent("load");
   await page.getByRole("button", { name: "Back to this week" }).click();
   await reloaded;
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   expect(await build(page)).toBe("b");
   expect(await marked(page)).toBe(false);
   const history = await savedHistory(page);
@@ -203,7 +203,7 @@ test("a new worker that takes over as the app leaves This Week waits for This We
   await page.goto(site.origin);
   await controlled(page);
   await page.getByRole("button", { name: "Continue on this device" }).click();
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await mark(page);
 
   await page.getByRole("button", { name: "Menu" }).click();

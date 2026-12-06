@@ -22,7 +22,7 @@ const recordSyncs = async (page: Page, answer: (route: Route, nth: number) => Pr
 
 const sessionsIn = (bodies: readonly string[]) => bodies.map((body) => (JSON.parse(body) as { sessions: unknown[] }).sessions);
 
-const thisWeek = (page: Page) => page.getByRole("heading", { level: 1, name: "Done for today" });
+const thisWeek = (page: Page) => page.getByRole("heading", { level: 2, name: "Done for today" });
 const signInHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Sign in" });
 
 /** Loads the app and waits until the auth probe has its answer from the mock server. */

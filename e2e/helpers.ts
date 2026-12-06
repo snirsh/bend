@@ -278,6 +278,12 @@ export const openPreview = async (page: Page, slot: string) => {
   await expect(page.getByRole("heading", { level: 1, name: `Session ${letter}` })).toBeVisible();
 };
 
+/** This Week's Today card heading, the day truth: Training day, Rest day or Done for today. */
+export const dayTitle = (page: Page) => page.getByRole("heading", { level: 2, name: /^(Training day|Rest day|Done for today)$/ });
+
+/** This Week's h1, in its app bar. */
+export const weekHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "This Week" });
+
 /** From This Week, opens Progress. */
 export const openProgress = async (page: Page) => {
   await page.getByRole("button", { name: "Progress" }).click();

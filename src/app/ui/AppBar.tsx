@@ -7,26 +7,37 @@ export type SessionApi = ReturnType<typeof useSession> & {
   readonly signIn: (() => void) | null;
 };
 
-type Props = { readonly meta: string; readonly session: SessionApi; readonly back?: (() => void) | undefined; readonly backLabel?: string };
+type Props = {
+  readonly meta: string;
+  readonly session: SessionApi;
+  readonly back?: (() => void) | undefined;
+  readonly backLabel?: string;
+  /** The screen's h1, with the wordmark moved to the end side. Without it the wordmark sits above the meta. */
+  readonly title?: string;
+};
 
-export const AppBar = ({ meta, session, back, backLabel = "This week" }: Props) => (
-  <header className="appbar">
-    <div className="appbar-start">
-      {back && (
-        <button className="icon-btn back-btn" type="button" aria-label={backLabel} onClick={back}>
-          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
-            <path d="M11 3.5 5.5 9l5.5 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-      )}
-      <div>
-        <p className="brand">bend</p>
-        <div className="meta">{meta}</div>
+export const AppBar = ({ meta, session, back, backLabel = "This week", title }: Props) => {
+  const brand = <p className="brand">bend</p>;
+  return (
+    <header className="appbar" data-title={title === undefined ? undefined : ""}>
+      <div className="appbar-start">
+        {back && (
+          <button className="icon-btn back-btn" type="button" aria-label={backLabel} onClick={back}>
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M11 3.5 5.5 9l5.5 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
+        <div>
+          {title === undefined ? brand : <h1>{title}</h1>}
+          <div className="meta">{meta}</div>
+        </div>
       </div>
-    </div>
-    <div className="appbar-end">
-      {usingFixture && <span className="chip">dev fixture</span>}
-      <Menu session={session} />
-    </div>
-  </header>
-);
+      <div className="appbar-end">
+        {title !== undefined && brand}
+        {usingFixture && <span className="chip">dev fixture</span>}
+        <Menu session={session} />
+      </div>
+    </header>
+  );
+};

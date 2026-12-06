@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import type { LoggedSession, RepRange, SessionLetter } from "../../engine/types.ts";
+import type { LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK } from "../../plan/week.ts";
 import { movementCues } from "../cues.ts";
 import { previewDay, type DayPreview, type PreviewExercise } from "../preview.ts";
@@ -7,6 +7,7 @@ import { today } from "../today.ts";
 import type { TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Cues } from "./Cues.tsx";
+import { Dose } from "./Dose.tsx";
 import { kg, plural } from "./format.ts";
 import { activePlan } from "./useSession.ts";
 import { TrainerNotes, useRefreshOnShow } from "./Week.tsx";
@@ -75,19 +76,6 @@ const Ready = ({ preview, onStart }: { preview: Extract<DayPreview, { kind: "rea
     )}
     {preview.notes.length > 0 && <TrainerNotes notes={preview.notes} />}
   </>
-);
-
-const reps = ({ min, max }: RepRange): string => (min === max ? `${min}` : `${min}–${max}`);
-
-const Dose = ({ exercise: { sets, repRange } }: { exercise: PreviewExercise }) => (
-  <span className="last">
-    <span aria-hidden="true">
-      {sets} × {reps(repRange)}
-    </span>
-    <span className="sr">
-      {plural(sets, "set")} of {repRange.min === repRange.max ? repRange.min : `${repRange.min} to ${repRange.max}`} reps
-    </span>
-  </span>
 );
 
 const Planned = ({ exercise }: { exercise: PreviewExercise }) => {

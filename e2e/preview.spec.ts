@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  dayTitle,
   expectVisibleFocus,
   finishEarly,
   mockServer,
@@ -11,6 +12,7 @@ import {
   sessionOn,
   trainerFeed,
   trainerNote,
+  weekHeading,
 } from "./helpers.ts";
 
 const SLOTS = ["Session A, Done · Mon 5", "Session B, Next", "Session C, Open"] as const;
@@ -27,7 +29,7 @@ test("each slot opens its session's preview with focus on its heading, and the w
     await expect(page.getByRole("heading", { level: 1, name: `Session ${letter}` })).toBeFocused();
     await expect(page.getByText(`session ${letter} preview`, { exact: true })).toBeVisible();
     await back(page).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeVisible();
+    await expect(weekHeading(page)).toBeVisible();
     await expect(slot(page, name)).toBeFocused();
   }
 });
@@ -39,7 +41,7 @@ test("the way back from a preview focuses its slot once: after a workout started
   await expect(slot(page, "Session C, Open")).toBeFocused();
   await page.getByRole("button", { name: "Start workout · B" }).click();
   await back(page).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeFocused();
+  await expect(weekHeading(page)).toBeFocused();
   await expect(slot(page, "Session C, Open")).not.toBeFocused();
 });
 
@@ -92,7 +94,7 @@ test("only the next session starts, and it opens that letter's workout; Finish a
   await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
   await finishEarly(page);
   await page.getByRole("button", { name: "Back to this week" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await expect(dayTitle(page)).toHaveText("Done for today");
   expect((await savedHistory(page)).map((s) => s.letter)).toEqual(["A", "B"]);
 });
 
@@ -104,7 +106,7 @@ test("on a rest day, and once a session is logged today, the next session starts
   await back(page).click();
 
   await openWeek(page, "2026-01-05", PREVIEW_SESSIONS);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
+  await expect(dayTitle(page)).toHaveText("Done for today");
   await openPreview(page, "Session B, Next");
   await expect(startHere(page)).toHaveText("Start this workout anyway");
 });

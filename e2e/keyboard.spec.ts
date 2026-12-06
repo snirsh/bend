@@ -14,6 +14,7 @@ import {
   repsInput,
   restTime,
   sessionOn,
+  weekHeading,
   weightInput,
 } from "./helpers.ts";
 
@@ -173,5 +174,5 @@ test("a screen change by keyboard lands focus on the new screen, never on the pa
   await expect(weightInput(page)).toBeFocused();
   await page.getByRole("button", { name: "This week" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeFocused();
+  await expect(weekHeading(page)).toBeFocused();
 });

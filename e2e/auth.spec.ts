@@ -11,7 +11,7 @@ import { logPrefilled, mockServer, openWorkout, savedWorkout } from "./helpers.t
 const WEDNESDAY = new Date("2026-01-07T12:00:00");
 const TOKEN = "synthetic-setup-token-0123";
 
-const thisWeek = (page: Page) => page.getByRole("heading", { level: 1, name: "Training day" });
+const thisWeek = (page: Page) => page.getByRole("heading", { level: 1, name: "This Week" });
 const signInHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Sign in" });
 const setupHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Set up your passkey" });
 

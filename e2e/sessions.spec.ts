@@ -1,5 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectVisibleFocus, HISTORY_SESSIONS, mockServer, openProgress, openWeek, PREVIEW_DAY, PROGRESS_DAY, PROGRESS_SESSIONS, progressBody } from "./helpers.ts";
+import {
+  expectVisibleFocus,
+  HISTORY_SESSIONS,
+  mockServer,
+  openProgress,
+  openWeek,
+  PREVIEW_DAY,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
+  progressBody,
+  weekHeading,
+} from "./helpers.ts";
 
 const sessions = (page: Page) => page.getByRole("region", { name: "Sessions", exact: true });
 const rows = (page: Page) => sessions(page).getByRole("listitem").getByRole("button");
@@ -243,5 +254,5 @@ test("a tap the browser counts as a new one acts at once, even on the spot of th
   await page.mouse.click(back.x + back.width / 2, back.y + back.height / 2);
   await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
   await page.mouse.click(back.x + back.width / 2, back.y + back.height / 2);
-  await expect(page.getByRole("heading", { level: 1, name: "Training day" })).toBeVisible();
+  await expect(weekHeading(page)).toBeVisible();
 });

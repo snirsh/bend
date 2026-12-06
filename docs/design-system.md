@@ -34,3 +34,31 @@ Scheme-free tokens:
 | `--touch`                                                       | 44 px                    | The smallest target for any control.                                  |
 
 Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
+
+The move posters in `public/moves` are drawn with `--fg`, `--muted`, `--line` and `--surface`. After a change to any of them, run `bun run posters`, or the loop's first frame stops matching its poster.
+
+## Patterns
+
+This Week is the first screen built on these patterns. The other screens keep their own layouts and take only the tokens.
+
+**Title bar.** `AppBar` with a `title` puts the screen's h1 at `--text-xl`, weight 400, with the week range under it. The `bend` wordmark, the dev fixture chip and the menu sit at the end. Without a `title`, the wordmark sits above the meta line.
+
+**Card.** `.card`: `--surface` fill, a `--border` of `--line`, `--radius-card` corners and 16 px padding. A card is a `<section>` named by its first heading. Its heading, `.card-head`, is 11 px uppercase with wide tracking. The heading is the label: nothing sits above it.
+
+**Tile.** One `<li class="slot" data-state>` per slot of the week, three to a row, each a `<button>` that opens the slot's preview. The letter sits top left, the mark top right, and the status with a chevron along the bottom. The button's name is `Session A, <status>, preview`.
+
+| `data-state` | Mark  | Look                                          |
+| ------------ | ----- | --------------------------------------------- |
+| `done`       | Check | Card fill.                                    |
+| `next`       | Dot   | Card fill, `--accent` border and status text. |
+| `open`       | None  | Dashed border, no fill: still to come.        |
+| `optional`   | None  | Dashed border, no fill: still to come.        |
+| `missed`     | Dash  | No fill, every part in `--dim`.               |
+
+**Today card.** The card under the tiles. Its heading is the day: Training day with an `--accent` dot, Rest day, or Done for today. The next session's letter sits large on the right, then `Session B`, then its moves with `<Dose>` (`src/app/ui/Dose.tsx`), the same sets × reps the preview shows, from the same `previewDay`. Start follows `todaysStart`: the primary button on a training day with nothing logged, the secondary button on any other day, and no button when the plan day has no moves. When the engine refuses the history, its message replaces the card.
+
+**Note card.** `TrainerNotes`, on This Week, the preview and the workout. The heading, Trainer notes, is in `--lime`. Each note keeps its line breaks and shows the day it was written.
+
+**Buttons.** `.btn` is a full-width pill, 52 px tall. `.btn-primary` fills with `--accent` and writes in `--accent-ink`. `.btn-secondary` is outlined in `--line`. A screen shows at most one primary button.
+
+**Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles sit under `@media (hover: hover)`, and reduced motion turns off every transition.

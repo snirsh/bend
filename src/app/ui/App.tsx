@@ -47,7 +47,8 @@ const useHeadingFocus = (screen: string) => {
       return;
     }
     if (document.activeElement && document.activeElement !== document.body) return;
-    const heading = document.querySelector<HTMLElement>("main h1, main h2");
+    // This Week's h1 is in its app bar.
+    const heading = document.querySelector<HTMLElement>("h1, main h2");
     if (!heading) return;
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
