@@ -11,34 +11,51 @@
   font-display: swap;
 }
 
+/* Tokens: docs/design-system.md lists each one with its contrast. */
 :root {
   color-scheme: dark;
   --touch: 44px;
   --radius: 14px;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --border: 1px;
   --font: "Geist", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --bg: #0c0b0a;
-  --fg: #f4f1ea;
-  --muted: #9a9488;
-  --line: #2c2924;
-  --surface: #151310;
-  --chip: #1c1a16;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 28px;
+  --text-xl: 34px;
+  --bg: #0b0b0b;
+  --surface: #151515;
+  --line: #2a2a28;
+  --chip: #1f1f1e;
+  --fg: #f5f5f2;
+  --muted: #9b9b96;
+  --dim: #7c7c78;
+  --accent: #22e33a;
+  --accent-ink: #0b0b0b;
+  --lime: #c8f031;
   --rest: #ff7a45;
   --rest-bg: #1a100c;
-  --ring: #f4f1ea;
+  --ring: #f5f5f2;
 }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
-    --bg: #f6f2e9;
-    --fg: #1a1713;
-    --muted: #6e685c;
-    --line: #e3d9c8;
-    --surface: #fffbf4;
-    --chip: #ebe4d6;
+    --bg: #f5f5f2;
+    --surface: #ffffff;
+    --line: #e2e2de;
+    --chip: #ebebe7;
+    --fg: #111111;
+    --muted: #5c5c58;
+    --dim: #6b6b67;
+    --accent: #166534;
+    --accent-ink: #ffffff;
+    --lime: #3f6212;
     --rest: #c2410c;
     --rest-bg: #fceee6;
-    --ring: #1a1713;
+    --ring: #111111;
   }
 }
 
@@ -120,6 +137,7 @@ button:disabled {
   letter-spacing: -0.03em;
   line-height: 1;
   margin: 0;
+  color: var(--lime);
 }
 .meta {
   margin-top: 5px;

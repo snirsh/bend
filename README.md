@@ -50,7 +50,7 @@ A bridge lasts 14 days from the first session after the gap, and a return inside
 
 ## App
 
-The app is a Vite + Preact (React compat) PWA in `src/app`. It works offline from IndexedDB. Beyond its own files, it calls only its own `/api`, for the sign-in check, the passkey ceremonies, session sync, the trainer's notes and the Progress review below.
+The app is a Vite + Preact (React compat) PWA in `src/app`. It works offline from IndexedDB. Beyond its own files, it calls only its own `/api`, for the sign-in check, the passkey ceremonies, session sync, the trainer's notes and the Progress review below. The colours, type sizes and screen patterns are in [the design system](docs/design-system.md).
 
 ```sh
 bun install
