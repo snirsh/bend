@@ -91,4 +91,4 @@ Up next is the session Start opens. When the engine refuses the history, it is t
 | `paused`     | paused        | Card.                                                      | Resume, Skip |
 | `done`       | done          | `--accent` border, and the time in `--accent`.             | Again, Clear |
 
-**Finished.** `Finished` in `src/app/ui/App.tsx`: the title, with the set count and whether the session synced under it, then a Logged card, then the timer cards with the cooldown running. The Logged list uses the Today card's rows, and a move's name wraps before its sets do. Start next session is the primary button and Back to this week the secondary.
+**Finished.** `Finished` in `src/app/ui/App.tsx`: the title, with the set count and whether the session synced under it, then a Logged card, then the timer cards with the cooldown running. The Logged list uses the Today card's rows. A move's sets take at most 60 percent of the row and wrap beyond it, and its name wraps in the rest. Start next session is the primary button and Back to this week the secondary.
