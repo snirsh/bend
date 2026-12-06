@@ -1,6 +1,8 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
 import { historyOrder, type Fetched } from "./history-sync.ts";
+import { isRecord } from "./reads.ts";
+import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
@@ -8,6 +10,8 @@ const SESSIONS = "sessions";
 const STATE = "state";
 const IN_PROGRESS = "inProgress";
 const SYNCED_KEYS = "syncedKeys";
+const TRAINER_PLAN = "trainerPlan";
+const PLAN_NAMES = "planNames";
 
 export type Store = {
   /** Every stored session: in historyOrder as of the last addFetched, then in the order added. */
@@ -33,6 +37,12 @@ export type Store = {
   loadSyncedKeys(): Promise<ReadonlySet<string>>;
   /** Adds keys to the stored set. Adding a key twice changes nothing, and sessions are never touched. */
   markSynced(keys: readonly string[]): Promise<void>;
+  /** The trainer plan the last successful feed read gave, or null when it had none, or none is stored. Rejects when unreadable. */
+  loadPlan(): Promise<ActivePlan | null>;
+  /** Stores what a successful feed read says, replacing what any earlier read stored. */
+  recordPlan(answer: ActivePlan | null): Promise<void>;
+  /** The name of every move in a trainer plan stored on this device, by id, so history keeps them after the plan changes. */
+  loadPlanNames(): Promise<ReadonlyMap<string, string>>;
 };
 
 const done = <T>(request: IDBRequest<T>): Promise<T> =>
@@ -69,10 +79,10 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 };
 
 const HISTORY_CURSOR = "historyCursor";
-
-const isSeqs = (v: unknown): v is Record<string, number> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((n) => typeof n === "number");
 const SERVER_SEQS = "serverSeqs";
+
+/** The stored seq of each session read from the server, by sessionKey. */
+const isSeqs = (v: unknown): v is Readonly<Record<string, number>> => isRecord(v) && Object.values(v).every((n) => typeof n === "number");
 
 export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise<Store> => {
   const request = idb.open(DB_NAME, 1);
@@ -174,6 +184,21 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const state = tx.objectStore(STATE);
         const stored = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
         state.put([...new Set([...(stored ?? []), ...keys])], SYNCED_KEYS);
+      }),
+    loadPlan: () => transact(db, [STATE], "readonly", async (tx) => storedPlan(await done(tx.objectStore(STATE).get(TRAINER_PLAN)))),
+    recordPlan: (answer) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        const state = tx.objectStore(STATE);
+        const record: StoredPlan = answer ? { kind: "plan", plan: answer } : { kind: "none" };
+        state.put(record, TRAINER_PLAN);
+        if (!answer) return;
+        const names: unknown = await done(state.get(PLAN_NAMES));
+        state.put({ ...(isRecord(names) ? names : {}), ...Object.fromEntries(answer.plan.catalog.map((e) => [e.id, e.name])) }, PLAN_NAMES);
+      }),
+    loadPlanNames: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(PLAN_NAMES));
+        return new Map(isRecord(stored) ? Object.entries(stored).filter((entry): entry is [string, string] => typeof entry[1] === "string") : []);
       }),
   };
 };

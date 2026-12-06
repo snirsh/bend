@@ -469,3 +469,103 @@ export const holdWrites = (page: Page, store: "state" | "sessions") =>
   }, store);
 
 export const releaseWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { releaseWrites?: boolean }).releaseWrites = true));
+
+/**
+ * A synthetic active plan revision as the feed's activePlan lists it. Every day runs `moves` as straight sets of two, and
+ * every weekday Sunday to Thursday trains.
+ */
+export const planRevision = (id: string, ...moves: string[]) => {
+  const ids = moves.map((name) => name.toLowerCase().replace(/[^a-z]+/g, "-"));
+  const day = (letter: Letter) => ({ letter, blocks: ids.map((exercise) => ({ kind: "straight", exercise })) });
+  return {
+    id,
+    author: "trainer",
+    status: "active",
+    reason: "Synthetic plan.",
+    basedOn: null,
+    effectiveWeek: null,
+    trainingDays: [0, 1, 2, 3, 4],
+    slotsPerWeek: 3,
+    plan: {
+      catalog: moves.map((name, i) => ({ id: ids[i], name, equipment: "dumbbell", category: "compound", repRange: { min: 8, max: 12 }, sets: 2 })),
+      days: { A: day("A"), B: day("B"), C: day("C") },
+      bridgeSwaps: [],
+    },
+    createdAt: "2026-01-04T12:00:00.000Z",
+  };
+};
+
+/** A feed whose answer a test can change: each read answers with what `set` last gave it. Takes precedence over mockServer's feed. */
+export const swappableFeed = async (page: Page, first: unknown) => {
+  let feed = first;
+  await page.route("**/api/trainer/feed", (route) => route.fulfill({ json: feed }));
+  return (next: unknown) => {
+    feed = next;
+  };
+};
+
+/** The id of the trainer plan stored on the device, straight from IndexedDB, or null for none. */
+export const savedPlanId = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string | null>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction("state").objectStore("state").get("trainerPlan");
+          get.onsuccess = () => {
+            const stored = get.result as { kind?: string; plan?: { id?: string } } | undefined;
+            resolve(stored?.kind === "plan" ? (stored.plan?.id ?? null) : null);
+          };
+          get.onerror = () => reject(get.error);
+        };
+      }),
+  );
+
+/** Resolves once the app has had its next answer from the feed. */
+export const feedRead = (page: Page) => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/trainer/feed");
+
+/** Stores `plan` as the device's trainer plan straight in IndexedDB, as another tab of the app would. */
+export const storePlan = (page: Page, plan: unknown) =>
+  page.evaluate(
+    (plan) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("state", "readwrite");
+          tx.objectStore("state").put({ kind: "plan", plan }, "trainerPlan");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    plan,
+  );
+
+/** Until `allowPlanWrites` or a reload, storing the trainer plan fails, as a write can fail on a full or broken disk. */
+export const failPlanWrites = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { failPlanWrites?: boolean };
+    w.failPlanWrites = true;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      if (w.failPlanWrites && key === "trainerPlan") throw new DOMException("synthetic write failure", "UnknownError");
+      return put.call(this, value, key);
+    };
+  });
+
+export const allowPlanWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { failPlanWrites?: boolean }).failPlanWrites = false));
+
+/** From the next load on, the app's first read of the stored trainer plan on each load fails. */
+export const failPlanStartupReads = (page: Page) =>
+  page.addInitScript(() => {
+    let failed = false;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      if (!failed && key === "trainerPlan") {
+        failed = true;
+        throw new DOMException("synthetic read failure", "UnknownError");
+      }
+      return get.call(this, key);
+    };
+  });
