@@ -28,6 +28,33 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
 
+/**
+ * The history a server read left stored, in its order, then any session `shown` holds that it lacks, such as one saved while
+ * a history read failed. `shown` itself when that is the same sessions in the same order.
+ */
+export const mergePulled = (shown: readonly LoggedSession[], pulled: readonly LoggedSession[]): readonly LoggedSession[] => {
+  const keys = new Set(pulled.map(sessionKey));
+  const merged = [...pulled, ...shown.filter((s) => !keys.has(sessionKey(s)))];
+  const same =
+    merged.length === shown.length &&
+    merged.every((s, i) => {
+      const before = shown[i];
+      return before !== undefined && sessionKey(s) === sessionKey(before);
+    });
+  return same ? shown : merged;
+};
+
+/**
+ * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
+ * prescribe from it. A workout in progress keeps the history it started with, so new history only changes the next
+ * prescription.
+ */
+export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase => {
+  if (now.kind !== "week" && now.kind !== "finished") return now;
+  const merged = mergePulled(now.history, history);
+  return merged === now.history ? now : { ...now, history: merged };
+};
+
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
@@ -38,19 +65,23 @@ export type Phase =
 /**
  * Stores the session, then reloads history. `guard` is set for the whole call.
  * It is cleared only when finishSession itself fails, so a later update cannot
- * write the workout back after the session is already stored.
+ * write the workout back after the session is already stored. A history read that
+ * succeeds also becomes `pulled`, the history a server read last left.
  */
 export const finishLoggedSession = async (
   store: Pick<Store, "finishSession" | "loadHistory">,
   session: LoggedSession,
   guard: { current: boolean },
+  pulled: { current: readonly LoggedSession[] },
 ): Promise<{ ok: true; history: readonly LoggedSession[] } | { ok: false; committed: boolean; error: unknown }> => {
   guard.current = true;
   let committed = false;
   try {
     await store.finishSession(session);
     committed = true;
-    return { ok: true, history: await store.loadHistory() };
+    const history = await store.loadHistory();
+    pulled.current = history;
+    return { ok: true, history };
   } catch (error) {
     if (!committed) guard.current = false;
     return { ok: false, committed, error };
@@ -166,6 +197,13 @@ export const useSession = () => {
 
   const log = useCallback((set: LoggedSet) => update((w) => logSet(w, set)), [update]);
   const roughNight = useCallback((on: boolean) => update((w) => setRoughNight(w, on)), [update]);
+  // The newest full read of stored history (a pull, a finish or an import), for the way back from a workout or the finished
+  // screen: it holds anything a pull stored while a workout kept its own history.
+  const pulled = useRef<readonly LoggedSession[]>([]);
+  const adoptHistory = useCallback((history: readonly LoggedSession[]) => {
+    pulled.current = history;
+    setPhase((now) => withPulledHistory(now, history));
+  }, []);
 
   /** Saves the session. Returns false when nothing was logged, so there is nothing to save. */
   const finish = useCallback(async (): Promise<boolean> => {
@@ -176,7 +214,7 @@ export const useSession = () => {
     // Mark this finish pending before the first await, so a Rough-night toggle (or any
     // other update) cannot write the workout back after finishSession has deleted it.
     setSaving(true);
-    const result = await finishLoggedSession(store, session, savingNow);
+    const result = await finishLoggedSession(store, session, savingNow, pulled);
     setSaving(false);
     if (result.ok) {
       setSaveError(null);
@@ -188,7 +226,8 @@ export const useSession = () => {
       // screen with the session we just saved, and keep updates blocked.
       setSaveError(null);
       setPhase((now) => {
-        const history = now.kind === "loading" || now.kind === "failed" ? [] : now.history;
+        // A read that landed during the workout is in `pulled`, so the next session and an export still see it.
+        const history = mergePulled(now.kind === "loading" || now.kind === "failed" ? [] : now.history, pulled.current);
         return { kind: "finished", history: historyWithSession(history, session), session, plan: phase.workout.plan };
       });
       return true;
@@ -228,7 +267,9 @@ export const useSession = () => {
     // While a save runs, its first set may be on its way to disk. A finished session
     // is already stored, so going back to This Week is always ok.
     if (phase.kind !== "finished" && (saving || savingNow.current)) return;
-    if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) setPhase({ kind: "week", history: phase.history });
+    if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
+      setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
+    }
   }, [phase, saving]);
 
   const exportFile = useCallback((): string | null => {
@@ -250,6 +291,7 @@ export const useSession = () => {
         const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
         await store.addSessions(added);
         const history = await store.loadHistory();
+        pulled.current = history;
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
         // nothing logged is prescribed again, unless a save is still on its way: its first set may already be stored.
         setPhase((now) => {
@@ -283,6 +325,7 @@ export const useSession = () => {
     home,
     exportFile,
     importFile,
+    adoptHistory,
     active,
     latest,
     plan,

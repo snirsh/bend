@@ -1,6 +1,7 @@
 import { readConfig, type AuthConfig, type Env } from "./config.ts";
 import { open, readCookies, SESSION_COOKIE } from "./cookies.ts";
 import type { Db, Row } from "./db.ts";
+import { sessionHistory } from "./history.ts";
 import { authStatus, isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
 import { progress } from "./progress.ts";
 import { syncSessions } from "./sync.ts";
@@ -83,6 +84,7 @@ const routes: Readonly<Record<string, Route>> = {
   "GET /api/auth/status": { access: "provisioned", run: authStatus },
   "GET /api/me": { access: "signed-in", run: me },
   "POST /api/sessions": { access: "signed-in", run: syncSessions },
+  "GET /api/sessions": { access: "signed-in", run: sessionHistory },
   "GET /api/trainer/feed": { access: "signed-in", run: trainerFeed },
   "POST /api/trainer/answers": { access: "signed-in", run: answerQuestion },
   "GET /api/progress": { access: "signed-in", run: progress },

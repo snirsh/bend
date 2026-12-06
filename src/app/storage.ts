@@ -1,5 +1,6 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
+import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
@@ -13,10 +14,20 @@ const TRAINER_PLAN = "trainerPlan";
 const PLAN_NAMES = "planNames";
 
 export type Store = {
-  /** Every stored session, in the order it was added. */
+  /** Every stored session: in historyOrder as of the last addFetched, then in the order added. */
   loadHistory(): Promise<LoggedSession[]>;
   /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
+  /** The seq of the last server session this device has read, 0 before the first. */
+  loadHistoryCursor(): Promise<number>;
+  /** The seq of every server row this device has read, so a later read skips it. */
+  loadReadSeqs(): Promise<ReadonlySet<number>>;
+  /**
+   * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
+   * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
+   * the history in historyOrder and moves the cursor forward to `cursor`.
+   */
+  addFetched(page: FetchedPage): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
@@ -67,6 +78,15 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
   }
 };
 
+const HISTORY_CURSOR = "historyCursor";
+const SERVER_SEQS = "serverSeqs";
+const READ_SEQS = "readSeqs";
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
+
+/** The stored seq of each session read from the server, by sessionKey. */
+const isSeqs = (v: unknown): v is Readonly<Record<string, number>> => isRecord(v) && Object.values(v).every((n) => typeof n === "number");
+
 export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise<Store> => {
   const request = idb.open(DB_NAME, 1);
   request.onupgradeneeded = () => {
@@ -90,6 +110,53 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
           seen.add(key);
           await done(store.add(s));
         }
+      }),
+    loadHistoryCursor: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(HISTORY_CURSOR));
+        return typeof stored === "number" ? stored : 0;
+      }),
+    loadReadSeqs: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const read: unknown = await done(tx.objectStore(STATE).get(READ_SEQS));
+        return new Set(Array.isArray(read) ? read.filter((n): n is number => typeof n === "number") : []);
+      }),
+    addFetched: ({ fetched, read, cursor }) =>
+      transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
+        const sessions = tx.objectStore(SESSIONS);
+        const state = tx.objectStore(STATE);
+        const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
+        const all = [...stored];
+        const seen = new Set(stored.map(sessionKey));
+        for (const { session } of fetched) {
+          const key = sessionKey(session);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          all.push(session);
+        }
+        const synced = new Set([...strings(await done(state.get(SYNCED_KEYS))), ...fetched.map(({ session }) => sessionKey(session))]);
+        state.put([...synced], SYNCED_KEYS);
+        const known: unknown = await done(state.get(SERVER_SEQS));
+        const seqs = new Map(isSeqs(known) ? Object.entries(known) : []);
+        // Two server rows can map to one session. It sits where the first is, so the lowest seq wins, whatever order the
+        // pages arrive in, even from a stale read in another tab.
+        for (const { session, seq } of fetched) {
+          const key = sessionKey(session);
+          seqs.set(key, Math.min(seqs.get(key) ?? seq, seq));
+        }
+        state.put(Object.fromEntries(seqs), SERVER_SEQS);
+        const before: unknown = await done(state.get(READ_SEQS));
+        state.put([...new Set([...(Array.isArray(before) ? before : []), ...read])], READ_SEQS);
+        // Rewritten only when a stored session moves; otherwise the new sessions go at the end.
+        const ordered = historyOrder(all, seqs, synced);
+        if (stored.some((s, i) => s !== ordered[i])) {
+          await done(sessions.clear());
+          for (const s of ordered) await done(sessions.add(s));
+        } else {
+          for (const s of ordered.slice(stored.length)) await done(sessions.add(s));
+        }
+        const last: unknown = await done(state.get(HISTORY_CURSOR));
+        state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
       }),
     loadInProgress: () =>
       transact(db, [STATE], "readonly", async (tx) => {

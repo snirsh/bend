@@ -1,8 +1,10 @@
 import type { LoggedSession } from "../engine/types.ts";
 import type { Auth } from "./server.ts";
 import { sessionKey } from "./backup.ts";
+import { pullHistory, type HistoryStore, type PageAnswer } from "./history-sync.ts";
 import { pendingSessions } from "./outbox.ts";
 import type { Store } from "./storage.ts";
+import { today } from "./today.ts";
 
 /** What became of one request to POST /api/sessions. */
 export type Delivery = "stored" | "signed-out" | "unprovisioned" | "refused" | "failed";
@@ -25,7 +27,9 @@ export const deliveryOf = (status: number): Delivery => DELIVERY[status] ?? "fai
 /** Sessions per request, so a long stretch offline never becomes one huge request. */
 const BATCH = 25;
 
-export type SyncStore = Pick<Store, "loadHistory" | "loadSyncedKeys" | "markSynced">;
+type PushStore = Pick<Store, "loadHistory" | "loadSyncedKeys" | "markSynced">;
+
+export type SyncStore = PushStore & HistoryStore;
 
 export type SyncRun = { readonly delivery: Delivery | "nothing"; readonly synced: ReadonlySet<string> };
 
@@ -34,7 +38,7 @@ export type SyncRun = { readonly delivery: Delivery | "nothing"; readonly synced
  * A batch is marked synced only once the server stored it, and the run stops at the first batch it did not. A re-run after
  * a crash at any point resends the same sessions with the same client keys, and the server skips the ones it has.
  */
-export const syncPending = async (store: SyncStore, send: (sessions: readonly LoggedSession[]) => Promise<number>): Promise<SyncRun> => {
+export const syncPending = async (store: PushStore, send: (sessions: readonly LoggedSession[]) => Promise<number>): Promise<SyncRun> => {
   const [local, stored] = await Promise.all([store.loadHistory(), store.loadSyncedKeys()]);
   const synced = new Set(stored);
   const pending = pendingSessions(local, stored);
@@ -60,15 +64,20 @@ export type SyncNow = {
 export type SyncDeps = {
   readonly now: () => SyncNow;
   readonly send: (sessions: readonly LoggedSession[]) => Promise<number>;
+  /** One page of GET /api/sessions after `after`. Rejects when there is no answer. */
+  readonly fetchPage: (after: number) => Promise<PageAnswer>;
   /** The keys the server has acknowledged after each run. */
   readonly learn: (synced: ReadonlySet<string>) => void;
+  /** The stored history after each run that read from the server. */
+  readonly pulled: (history: readonly LoggedSession[]) => void;
   readonly onSignedOut: () => void;
 };
 
 /**
- * One run at a time, only while signed in and online. A trigger during a run runs it again once it ends, so a session
- * finished mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects:
- * a storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
+ * One run at a time, only while signed in and online. A run reads what the server has that this device has not
+ * (pullHistory), then, once that read is complete, sends what is pending. A trigger during a run runs it again once it ends, so a session finished
+ * mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects: a storage
+ * failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
  * run started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
  * request was in flight leaves the new sign-in alone, and the run goes again for it.
  */
@@ -84,13 +93,22 @@ export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
         try {
           const { store, auth, online } = deps.now();
           if (!store || auth.kind !== "signed-in" || !online) return;
-          const run = await syncPending(store, (batch) => {
+          const on = () => {
             const current = deps.now();
-            if (current.auth.kind !== "signed-in" || !current.online) return Promise.reject(new Error("sync stopped"));
-            return deps.send(batch);
-          });
-          deps.learn(run.synced);
-          if (run.delivery === "signed-out") {
+            return current.auth.kind === "signed-in" && current.online;
+          };
+          // Read first, and send only after a complete read: every session the server has is then marked synced here, so a
+          // copy of it that came in another way, such as a backup import, is never sent back. A failed or partial read waits
+          // for the next trigger to send.
+          const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
+          if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
+          let signedOut = pull.kind === "signed-out";
+          if (pull.kind === "complete") {
+            const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
+            deps.learn(run.synced);
+            signedOut = run.delivery === "signed-out";
+          }
+          if (signedOut) {
             if (deps.now().auth === auth) {
               deps.onSignedOut();
               return;

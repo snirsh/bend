@@ -138,7 +138,8 @@ export type ServerState = "unprovisioned" | "signed-in" | "signed-out" | "unregi
 const NOT_SIGNED_IN = { status: 401, json: { error: "not signed in" } };
 
 /**
- * Answers the auth probe, POST /api/sessions, GET /api/trainer/feed and GET /api/progress like a server in `state`. With no
+ * Answers the auth probe, POST /api/sessions, GET /api/sessions (no history), GET /api/trainer/feed and GET /api/progress like
+ * a server in `state`. With no
  * `feed` or `progress` that endpoint is 404, as before it ships. Routes added later take precedence, so a test can answer the
  * ceremonies itself, or pass a sync on to this one with `route.fallback()`.
  */
@@ -149,6 +150,11 @@ export const mockServer = (page: Page, state: ServerState, feed?: unknown, progr
     if (path === "/api/health") return route.fulfill({ json: { db: state === "unprovisioned" ? "unprovisioned" : "ok" } });
     if (path === "/api/me") return state === "signed-in" ? route.fulfill({ json: { credentialId: "synthetic" } }) : route.fulfill(NOT_SIGNED_IN);
     if (path === "/api/auth/status") return route.fulfill({ json: { registered: state === "signed-out" } });
+    if (path === "/api/sessions" && request.method() === "GET") {
+      if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      return route.fulfill({ json: { sessions: [], next: null } });
+    }
     if (path === "/api/sessions" && request.method() === "POST") {
       if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
