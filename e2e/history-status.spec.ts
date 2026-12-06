@@ -170,6 +170,34 @@ test("spreadsheet history that cannot load is said apart: the app's history load
   await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet");
 });
 
+test("spreadsheet history read once is stored: after a reload with its endpoint failing, Progress still lists it", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await serverSessions(page, ROWS());
+  await page.goto("/");
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
+  await page.route(
+    (url) => url.pathname === "/api/sessions/spreadsheet",
+    (route) => route.fulfill({ status: 500, json: { error: "internal error" } }),
+  );
+  await page.reload();
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText("4 sessions · 3 from your spreadsheet. Spreadsheet history couldn’t load.");
+  await expect(page.locator(".history-row").filter({ hasText: "Spreadsheet" })).toHaveCount(3);
+});
+
+test("Progress opened first while offline reads the spreadsheet history once the device is back online", async ({ page, context }) => {
+  await mockServer(page, "signed-in");
+  const server = await serverSessions(page, ROWS());
+  await page.goto("/");
+  await expect.poll(() => server.reads.length).toBe(1);
+  await context.setOffline(true);
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText("Offline. Showing what’s on this device.");
+  await context.setOffline(false);
+  await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
+});
+
 test("offline, Progress says it shows what is on this device", async ({ page, context }) => {
   await mockServer(page, "signed-in");
   await serverSessions(page, ROWS());

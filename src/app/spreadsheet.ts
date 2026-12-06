@@ -17,6 +17,9 @@ export type SheetSession = {
   }[];
 };
 
+/** Where reading the spreadsheet history stands: not asked for yet, being read, read, or the last read failed. */
+export type SheetState = "idle" | "loading" | "loaded" | "failed";
+
 /** The last answer that read: every spreadsheet session it held, and whether the server left some out. */
 export type Spreadsheet = { readonly sessions: readonly SheetSession[]; readonly truncated: boolean };
 

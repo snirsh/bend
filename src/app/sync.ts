@@ -81,6 +81,12 @@ export type SyncStatus =
  */
 export const WAKE_EVERY_MS = 10_000;
 
+/**
+ * A wake this soon after a run's read started is the same coming back as the one that started it: the browser sends
+ * visibilitychange, focus and pageshow as separate tasks, so they land a few milliseconds apart.
+ */
+const SAME_WAKE_MS = 1_000;
+
 export type SyncDeps = {
   readonly now: () => SyncNow;
   readonly send: (sessions: readonly LoggedSession[]) => Promise<number>;
@@ -170,7 +176,7 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           report({ kind: "failed" });
         }
         if (wokeAt !== null) {
-          if (quietUntil === Number.NEGATIVE_INFINITY || wokeAt > readFrom) again = true;
+          if (quietUntil === Number.NEGATIVE_INFINITY || wokeAt > readFrom + SAME_WAKE_MS) again = true;
           wokeAt = null;
         }
       } while (again);

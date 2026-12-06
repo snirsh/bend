@@ -1,6 +1,6 @@
 import type { Auth } from "./server.ts";
 import type { SyncStatus } from "./sync.ts";
-import type { SheetState } from "./ui/useSpreadsheet.ts";
+import type { SheetState } from "./spreadsheet.ts";
 import { plural } from "./ui/format.ts";
 
 /** What the line under the Progress title says, and the one action it offers, if any. */

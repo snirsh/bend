@@ -116,6 +116,12 @@ describe("GET /api/sessions/spreadsheet", () => {
     expect(response.body.truncated).toBe(true);
   });
 
+  test("a first session over the byte cap is not sent at all: the answer is empty and says it stopped short", async () => {
+    const { tab, pg } = await signedIn();
+    await sheetSession(pg, "huge", "2026-11-20", "A", `(1, null, '${"x".repeat(MAX_SHEET_BYTES + 100_000)}', 1, 20::numeric, null::text, 8, null::int, true)`);
+    expect((await tab.get(PATH)).body).toEqual({ sessions: [], truncated: true });
+  });
+
   test("takes no parameters", async () => {
     const { tab } = await signedIn();
     expect(await tab.get(`${PATH}?after=1`)).toMatchObject({ status: 400 });

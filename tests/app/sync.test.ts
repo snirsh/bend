@@ -391,6 +391,17 @@ describe("syncRunner status", () => {
     expect(sync.reads()).toBe(2);
   });
 
+  test("a wake a few milliseconds after the run's start, as the browser's next event of the same return, reads nothing more", async () => {
+    let release: (answer: PageAnswer) => void = () => undefined;
+    const sync = await watched([new Promise<PageAnswer>((resolve) => (release = resolve))]);
+    const run = sync.run("wake");
+    sync.tick(5);
+    void sync.run("wake");
+    release(empty);
+    await run;
+    expect(sync.reads()).toBe(1);
+  });
+
   test("a wake within the quiet period after a clean run reads nothing", async () => {
     const sync = await watched();
     await sync.run();

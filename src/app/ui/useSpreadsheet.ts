@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchSpreadsheet, type Auth } from "../server.ts";
-import { parseSpreadsheet, type Spreadsheet } from "../spreadsheet.ts";
+import { parseSpreadsheet, type SheetState, type Spreadsheet } from "../spreadsheet.ts";
 import type { Store } from "../storage.ts";
-
-/** Where the spreadsheet history stands: not asked for yet, being read, read, or the last read failed. */
-export type SheetState = "idle" | "loading" | "loaded" | "failed";
 
 const NONE: Spreadsheet = { sessions: [], truncated: false };
 
 /**
  * The spreadsheet history for Progress, apart from the sync: it is read when `open` turns true while signed in and online,
- * and on `retry`, never on the sync's triggers, so it never holds up a read or a send. The last answer that read is kept as
+ * when the device comes back online while `open`, and on `retry`, never on the sync's triggers, so it never holds up a read or a send. The last answer that read is kept as
  * one stored copy, replaced whole, so Progress shows it offline and signed out. A failure leaves that copy and only sets
  * `state` to "failed".
  */
@@ -43,7 +40,10 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
   }, [auth.kind, store]);
 
   useEffect(() => {
-    if (open) read();
+    if (!open) return;
+    read();
+    window.addEventListener("online", read);
+    return () => window.removeEventListener("online", read);
   }, [open, read]);
 
   return { sheets: sheets.sessions, truncated: sheets.truncated, state, retry: read };
