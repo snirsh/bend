@@ -40,7 +40,8 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
   const content = useRef<HTMLDivElement>(null);
   const previous = useRef<View | null>(null);
   const done = useRef("");
-  const [refused, setRefused] = useState(false);
+  // How many changes were refused: each one shows the alert anew, so it is said again.
+  const [refused, setRefused] = useState(0);
   useLayoutEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -53,10 +54,15 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
     previous.current = view;
   }, [view]);
   const close = () => dialog.current?.close();
+  /** Makes the change, or, refused while the session is being saved, keeps the sheet open and says it was not made. */
+  const attempt = (change: Change): boolean => {
+    if (onChange(change)) return true;
+    setRefused((n) => n + 1);
+    return false;
+  };
   /** Makes the change, closes the sheet, and has `said` read out. */
   const apply = (change: Change, said: string) => {
-    // Refused while the session is being saved: the sheet stays, so the change is not taken for made.
-    if (!onChange(change)) return setRefused(true);
+    if (!attempt(change)) return;
     done.current = said;
     close();
   };
@@ -79,7 +85,7 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
         onBack={() => setView("actions")}
       />
     );
-  } else if (view === "reorder") body = <Reorder workout={workout} onMove={onChange} onDone={close} />;
+  } else if (view === "reorder") body = <Reorder workout={workout} onMove={attempt} onDone={close} />;
   else {
     const started = isStarted(workout, id);
     const skipped = row?.planned === 0;
@@ -160,12 +166,12 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
             </svg>
           </button>
         </div>
-        <div ref={content}>{body}</div>
-        {refused && (
-          <p className="notice" data-tone="error" role="alert">
+        {refused > 0 && (
+          <p className="notice" data-tone="error" role="alert" key={refused}>
             Not changed: the session is being saved. Try again once it has saved.
           </p>
         )}
+        <div ref={content}>{body}</div>
       </div>
     </dialog>
   );
@@ -327,7 +333,7 @@ const Arrow = ({ up }: { up: boolean }) => (
 );
 
 /** The moves not started, each with Move up and Move down. Focus stays on the button pressed as its move changes place. */
-const Reorder = ({ workout, onMove, onDone }: { workout: InProgress; onMove: (change: Change) => void; onDone: () => void }) => {
+const Reorder = ({ workout, onMove, onDone }: { workout: InProgress; onMove: (change: Change) => boolean; onDone: () => void }) => {
   const blocks = reorderable(workout);
   const names = (ids: readonly ExerciseId[]) => ids.map((id) => workout.prescription.exercises.find((e) => e.exerciseId === id)?.name ?? id).join(" + ");
   const pressed = useRef<string | null>(null);
@@ -353,9 +359,8 @@ const Reorder = ({ workout, onMove, onDone }: { workout: InProgress; onMove: (ch
                 aria-label={`Move ${label} ${by < 0 ? "up" : "down"}`}
                 aria-disabled={edge || undefined}
                 onClick={() => {
-                  if (edge) return;
+                  if (edge || !onMove((w) => move(w, first, by))) return;
                   pressed.current = `${first} ${by}`;
-                  onMove((w) => move(w, first, by));
                   setSaid(`${label} moved to ${i + by + 1} of ${blocks.length}.`);
                 }}
               >

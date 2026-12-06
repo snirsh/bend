@@ -66,7 +66,9 @@ export const readInProgress = (v: unknown): InProgress | null => {
   // A workout saved before workouts kept their plan has none, and runs on the app's own plan (useSession).
   let plan;
   try {
-    plan = v.plan === undefined ? undefined : readPlan(v.plan, "plan");
+    // A trainer plan's snapshot also holds its week minimum (trainer-plan.ts), which the workout does not read.
+    const { minSessionsPerWeek: _, ...engine } = isRecord(v.plan) ? v.plan : {};
+    plan = v.plan === undefined ? undefined : readPlan(isRecord(v.plan) ? engine : v.plan, "plan");
   } catch {
     throw damaged;
   }

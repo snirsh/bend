@@ -85,6 +85,23 @@ describe("storage", () => {
     expect(await raw()).toEqual(newer);
   });
 
+  test("a workout on a trainer plan with a week minimum, saved and loaded, resumes with its plan", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const trainerPlan = { ...fixturePlan, minSessionsPerWeek: 2 };
+    const started = logSet(startWorkout(nextSession([], trainerPlan, day(6)), trainerPlan), { weight: 60, reps: 8, rir: 2 });
+    await store.saveInProgress(started);
+    const loaded = await (await openStore(idb)).loadInProgress();
+    expect(loaded?.logged).toEqual(started.logged);
+    expect(loaded?.plan).toEqual(fixturePlan);
+  });
+
+  test("a version 1 workout saved on a trainer plan with a week minimum still reads", async () => {
+    const idb = new IDBFactory();
+    await storeRaw(idb, { ...savedV1, plan: { ...savedV1.plan, minSessionsPerWeek: 3 } });
+    expect((await (await openStore(idb)).loadInProgress())?.logged).toEqual(savedV1.logged);
+  });
+
   test("leaving a workout discards it only while it has no logged set, so a set another tab logged stays", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);

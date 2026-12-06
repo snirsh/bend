@@ -524,3 +524,30 @@ test("a set logged and taken back leaves the workout as it started: an import pr
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
 });
+
+test("a reorder refused while the session is being saved moves nothing and says so", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await page.keyboard.press("Escape");
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Reorder moves" }).click();
+  await page.getByRole("button", { name: "Move Push-up down" }).click();
+  await expect(sheet(page).getByRole("alert")).toHaveText("Not changed: the session is being saved. Try again once it has saved.");
+  await expect(sheet(page).getByRole("listitem")).toHaveText(["Push-up", "Dumbbell row"]);
+  await expect(sheet(page).getByRole("status")).toHaveText("");
+  await releaseWrites(page);
+});
+
+test("a workout on a trainer plan with a week minimum resumes after a reload", async ({ page }) => {
+  const plan = gymPlan();
+  await begin(page, { ...plan, plan: { ...plan.plan, minSessionsPerWeek: 2 } });
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  await page.reload();
+  await expect(done(page)).toHaveCount(1);
+  await expect(upNext(page)).toHaveText("Goblet squat · set 2 of 2");
+});
