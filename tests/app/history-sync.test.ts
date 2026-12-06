@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { parseBackup, sessionKey, toBackup } from "../../src/app/backup.ts";
-import { fromServer, pullHistory, UNKNOWN_RIR } from "../../src/app/history-sync.ts";
+import { fromServer, pullHistory, UNKNOWN_RIR, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
 import type { Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
@@ -25,16 +25,21 @@ const c = session(day(4), "C", [ex(ids.rdl, same(2, 100, 6, 3))]);
 const weightOf = (history: readonly LoggedSession[], letter: "A" | "B" | "C", id: string, today = TODAY) =>
   prescribeDay(history, fixturePlan, today, letter).exercises.find((e) => e.exerciseId === id)?.weight;
 
+/** A 200 answer to GET /api/sessions with `body`. */
+const ok = (body: unknown): PageAnswer => ({ status: 200, body });
+
 /** A server whose GET /api/sessions answers from `rows` by seq, `limit` at a time, and records each `after` it was asked. */
 const server = (rows: readonly { readonly seq: number }[], limit = 200) => {
   const asked: number[] = [];
-  const fetchPage = async (after: number): Promise<unknown> => {
+  const fetchPage = async (after: number): Promise<PageAnswer> => {
     asked.push(after);
     const after_ = rows.filter((r) => r.seq > after);
-    return reply(after_.slice(0, limit), after_.length > limit);
+    return ok(reply(after_.slice(0, limit), after_.length > limit));
   };
   return { asked, fetchPage };
 };
+
+const complete = (history: readonly LoggedSession[]): Pull => ({ kind: "complete", history });
 
 /** Everything a pull can change on the device. */
 const snapshot = async (store: Store) => ({
@@ -198,7 +203,7 @@ describe("pullHistory", () => {
   test("reads every page, stores what maps, and keeps the cursor at the last seq", async () => {
     const store = await storeWith();
     const { asked, fetchPage } = server(rows, 2);
-    expect(await pullHistory(store, fetchPage, TODAY)).toEqual([a, b, c]);
+    expect(await pullHistory(store, fetchPage, TODAY)).toEqual(complete([a, b, c]));
     expect(asked).toEqual([0, 2]);
     expect(await snapshot(store)).toEqual({ history: [a, b, c], synced: new Set([a, b, c].map(sessionKey)), cursor: 4 });
   });
@@ -208,13 +213,13 @@ describe("pullHistory", () => {
     const first = server(rows.slice(0, 2));
     await pullHistory(await openStore(idb), first.fetchPage, TODAY);
     const later = server(rows);
-    expect(await pullHistory(await openStore(idb), later.fetchPage, TODAY)).toEqual([a, b, c]);
+    expect(await pullHistory(await openStore(idb), later.fetchPage, TODAY)).toEqual(complete([a, b, c]));
     expect(later.asked).toEqual([2]);
   });
 
   test("a session logged here and synced comes back as the same session, and is not stored twice", async () => {
     const store = await storeWith([a, b], [sessionKey(a), sessionKey(b)]);
-    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual([a, b, c]);
+    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual(complete([a, b, c]));
   });
 
   test("a session whose sync reply was lost is marked synced when it comes back, and is not sent again", async () => {
@@ -234,18 +239,21 @@ describe("pullHistory", () => {
     expect(run.delivery).toBe("nothing");
   });
 
-  test.each<[string, (after: number) => Promise<unknown>]>([
-    ["offline", async () => null],
-    ["a request that rejects", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["a reply that is not a page", async () => ({ sessions: "none" })],
-    ["seqs that do not increase", async () => reply([synced(2, a), synced(2, b)])],
-    ["a seq at or below the cursor", async (after) => reply([synced(after, a)])],
-    ["a next that is not the last seq", async () => ({ sessions: [synced(1, a)], next: 5 })],
-    ["a next on an empty page", async () => ({ sessions: [], next: 1 })],
-  ])("%s leaves the device as it was and resolves null", async (_, fetchPage) => {
+  test.each<[string, (after: number) => Promise<PageAnswer | null>, "failed" | "signed-out"]>([
+    ["offline", async () => null, "failed"],
+    ["a request that rejects", () => Promise.reject(new TypeError("Failed to fetch")), "failed"],
+    ["a 404 from a server without the route", async () => ({ status: 404, body: undefined }), "failed"],
+    ["a 500", async () => ({ status: 500, body: undefined }), "failed"],
+    ["a 401", async () => ({ status: 401, body: undefined }), "signed-out"],
+    ["a reply that is not a page", async () => ok({ sessions: "none" }), "failed"],
+    ["seqs that do not increase", async () => ok(reply([synced(2, a), synced(2, b)])), "failed"],
+    ["a seq at or below the cursor", async (after) => ok(reply([synced(after, a)])), "failed"],
+    ["a next that is not the last seq", async () => ok({ sessions: [synced(1, a)], next: 5 }), "failed"],
+    ["a next on an empty page", async () => ok({ sessions: [], next: 1 }), "failed"],
+  ])("%s leaves the device as it was", async (_, fetchPage, kind) => {
     const store = await storeWith([c], [sessionKey(c)]);
     const before = await snapshot(store);
-    expect(await pullHistory(store, fetchPage, TODAY)).toBeNull();
+    expect(await pullHistory(store, fetchPage, TODAY)).toEqual({ kind });
     expect(await snapshot(store)).toEqual(before);
   });
 
@@ -253,10 +261,10 @@ describe("pullHistory", () => {
     const store = await storeWith();
     let calls = 0;
     const flaky = (after: number) => (calls++ === 1 ? Promise.resolve(null) : server(rows, 2).fetchPage(after));
-    expect(await pullHistory(store, flaky, TODAY)).toEqual([a]);
+    expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a] });
     expect(await store.loadHistoryCursor()).toBe(2);
     const rest = server(rows, 2);
-    expect(await pullHistory(store, rest.fetchPage, TODAY)).toEqual([a, b, c]);
+    expect(await pullHistory(store, rest.fetchPage, TODAY)).toEqual(complete([a, b, c]));
     expect(rest.asked).toEqual([2]);
   });
 
@@ -264,22 +272,22 @@ describe("pullHistory", () => {
     const ahead = [synced(1, a), synced(2, { ...b, date: day(31) }), synced(3, c)];
     const store = await storeWith();
     const early = server(ahead);
-    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual([a]);
+    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual(complete([a]));
     expect(await store.loadHistoryCursor()).toBe(1);
     const later = server(ahead);
-    expect(await pullHistory(store, later.fetchPage, day(31))).toEqual([a, { ...b, date: day(31) }, c]);
+    expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, { ...b, date: day(31) }, c]));
     expect(later.asked).toEqual([1]);
   });
 
   test("a session dated further ahead is left out and the cursor moves past it", async () => {
     const store = await storeWith();
-    expect(await pullHistory(store, server([synced(1, { ...a, date: day(33) }), synced(2, c)]).fetchPage, TODAY)).toEqual([c]);
+    expect(await pullHistory(store, server([synced(1, { ...a, date: day(33) }), synced(2, c)]).fetchPage, TODAY)).toEqual(complete([c]));
     expect(await store.loadHistoryCursor()).toBe(2);
   });
 
   test("a page where nothing maps still moves the cursor", async () => {
     const store = await storeWith();
-    expect(await pullHistory(store, server([sheet(1, day(0), "Intro", [])]).fetchPage, TODAY)).toEqual([]);
+    expect(await pullHistory(store, server([sheet(1, day(0), "Intro", [])]).fetchPage, TODAY)).toEqual(complete([]));
     expect(await store.loadHistoryCursor()).toBe(1);
   });
 });
@@ -293,7 +301,7 @@ describe("a round trip through the server", () => {
     const tab = server.browser();
     await register(tab, softAuthenticator());
     const send = async (batch: readonly LoggedSession[]) => (await tab.post("/api/sessions", toBackup(batch, "2026-01-30T12:00:00.000Z"))).status;
-    const read = async (after: number) => (await tab.get(`/api/sessions?after=${after}`)).body as unknown;
+    const read = (after: number): Promise<PageAnswer> => tab.get(`/api/sessions?after=${after}`);
 
     const store = await storeWith([a, b, c, odd]);
     // The server stores c and odd, but their reply is lost: the device does not know they are synced.
@@ -304,9 +312,10 @@ describe("a round trip through the server", () => {
       insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, weight_basis, reps, rir, done)
       select s.id, 1, 'squat', 'Squat', 1, 85, null, 8, null, true from s`);
 
-    expect(await pullHistory(store, read, TODAY)).toEqual([a, b, c, odd, session(day(6), "B", [ex(ids.squat, [{ weight: 85, reps: 8, rir: UNKNOWN_RIR }])])]);
+    const all = [a, b, c, odd, session(day(6), "B", [ex(ids.squat, [{ weight: 85, reps: 8, rir: UNKNOWN_RIR }])])];
+    expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
     expect((await nothingSent(store)).sent).toEqual([]);
-    expect(await pullHistory(store, read, TODAY)).toHaveLength(5);
+    expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
   });
 });
 
@@ -322,7 +331,7 @@ describe("addFetched", () => {
 describe("syncRunner with history", () => {
   const signedIn = (): Auth => ({ kind: "signed-in" });
 
-  const runner = (store: Store, auth: () => Auth, fetchPage: (after: number) => Promise<unknown>, status = 200) => {
+  const runner = (store: Store, auth: () => Auth, fetchPage: (after: number) => Promise<PageAnswer>, status = 200) => {
     const events: string[] = [];
     const pulled: (readonly LoggedSession[])[] = [];
     const run = syncRunner({
@@ -385,23 +394,50 @@ describe("syncRunner with history", () => {
   test("a 401 on send signs out", async () => {
     const store = await storeWith([a]);
     const auth = signedIn();
-    const sync = runner(
-      store,
-      () => auth,
-      async () => null,
-      401,
-    );
+    const sync = runner(store, () => auth, server([]).fetchPage, 401);
     await sync.run();
     expect(sync.events).toEqual(["fetch 0", "send 1", "signed out"]);
     expect(await store.loadHistory()).toEqual([a]);
   });
 
-  test("a failed read still sends what is pending", async () => {
+  test("a 401 on the read signs out and sends nothing", async () => {
     const store = await storeWith([a]);
-    const sync = runner(store, signedIn, async () => null);
+    const auth = signedIn();
+    const sync = runner(
+      store,
+      () => auth,
+      async () => ({ status: 401, body: undefined }),
+    );
     await sync.run();
-    expect(sync.events).toEqual(["fetch 0", "send 1"]);
+    expect(sync.events).toEqual(["fetch 0", "signed out"]);
+  });
+
+  test.each<[string, (after: number) => Promise<PageAnswer>]>([
+    ["fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is a 404, as from a server without the route", async () => ({ status: 404, body: undefined })],
+    ["is a 500", async () => ({ status: 500, body: undefined })],
+  ])("a read that %s sends nothing, and the next trigger reads and sends", async (_, broken) => {
+    const store = await storeWith([a]);
+    let fetchPage = broken;
+    const sync = runner(store, signedIn, (after) => fetchPage(after));
+    await sync.run();
+    expect(sync.events).toEqual(["fetch 0"]);
     expect(sync.pulled).toEqual([]);
+    fetchPage = server([]).fetchPage;
+    await sync.run();
+    expect(sync.events).toEqual(["fetch 0", "fetch 0", "send 1"]);
+  });
+
+  test("a read that stops after a page keeps that page and sends nothing until a read completes", async () => {
+    const store = await storeWith([c]);
+    const rows = [synced(1, a), synced(2, b)];
+    let calls = 0;
+    const sync = runner(store, signedIn, (after) => (calls++ === 1 ? Promise.reject(new TypeError("Failed to fetch")) : server(rows, 1).fetchPage(after)));
+    await sync.run();
+    expect(sync.events).toEqual(["fetch 0", "fetch 1"]);
+    expect(sync.pulled).toEqual([[c, a]]);
+    await sync.run();
+    expect(sync.events).toEqual(["fetch 0", "fetch 1", "fetch 1", "send 1"]);
   });
 });
 

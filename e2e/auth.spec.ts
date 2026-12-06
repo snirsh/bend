@@ -385,6 +385,11 @@ test("setup with a passkey signs in, sends the token only in its header, stores 
     await route.fulfill(credential ? { json: { credentialId: credential.id } } : { status: 400, json: { error: "passkey rejected" } });
   });
   await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
+  // Signed in by the ceremonies, the history read finds no sessions, where mockServer's unregistered state would answer 401.
+  await page.route(
+    (url) => url.pathname === "/api/sessions",
+    (route) => route.fulfill({ json: { sessions: [], next: null } }),
+  );
   await page.route("**/api/auth/login/options", async (route) => {
     const options = await generateAuthenticationOptions({ rpID: "localhost", allowCredentials: [{ id: credential!.id }], userVerification: "required" });
     challenge = options.challenge;

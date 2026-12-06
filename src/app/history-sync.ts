@@ -117,19 +117,35 @@ const MAX_PAGES = 50;
 
 export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "addFetched">;
 
+/** One GET /api/sessions request: the status and, for a 200, the body. */
+export type PageAnswer = { readonly status: number; readonly body: unknown };
+
+/**
+ * How a read ended. Only a complete read lets the run send: a session the server has is then stored and marked synced on
+ * this device, so no copy of it is sent back.
+ */
+export type Pull =
+  | { readonly kind: "complete"; readonly history: readonly LoggedSession[] }
+  | { readonly kind: "partial"; readonly history: readonly LoggedSession[] }
+  | { readonly kind: "failed" }
+  | { readonly kind: "signed-out" };
+
 /**
  * Reads the sessions the server has after this device's cursor, page by page, and stores each page with its cursor in one
- * transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page. A session a little
- * ahead of today (isAhead) ends the run, with the cursor just before it. Resolves with the stored history once a page was
- * read, or null when none was: offline, signed out, any failure or a reply it cannot read. `fetchPage` resolves with a reply
- * body, or null.
+ * transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page. The read is complete
+ * at the last page, or at a session a little ahead of today (isAhead), which the cursor waits before. A failure after a
+ * stored page, or the page cap, is partial, and a failure before any is failed. `fetchPage` rejects or resolves null when
+ * there is no answer.
  */
-export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<unknown>, today: CalendarDate): Promise<readonly LoggedSession[] | null> => {
+export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
   let after = await store.loadHistoryCursor();
   let read = false;
+  const stopped = async (): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory() } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES; pages++) {
-    const page = readPage(await fetchPage(after).catch(() => null), after);
-    if (!page) break;
+    const answer = await fetchPage(after).catch(() => null);
+    if (answer?.status === 401) return { kind: "signed-out" };
+    const page = answer?.status === 200 ? readPage(answer.body, after) : null;
+    if (!page) return stopped();
     read = true;
     const waiting = page.sessions.findIndex((raw) => isAhead(raw, today));
     const ready = waiting < 0 ? page.sessions : page.sessions.slice(0, waiting);
@@ -139,8 +155,8 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
         ready.flatMap((raw) => fromServer(raw, today) ?? []),
         cursor,
       );
-    if (waiting >= 0 || page.next === null) break;
+    if (waiting >= 0 || page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }
-  return read ? store.loadHistory() : null;
+  return stopped();
 };
