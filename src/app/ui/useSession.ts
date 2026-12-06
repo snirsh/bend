@@ -20,6 +20,14 @@ export const nameOf = (id: ExerciseId): string => activePlan.catalog.find((e) =>
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
 
+/**
+ * The phase with the history a server read left stored. This Week and the finished screen show it and prescribe from it. A
+ * workout in progress keeps the history it started with, so new history only changes the next prescription. Stored history
+ * only grows, so a history no longer than the one shown is the same or older and changes nothing.
+ */
+export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase =>
+  (now.kind === "week" || now.kind === "finished") && history.length > now.history.length ? { ...now, history } : now;
+
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
@@ -123,6 +131,12 @@ export const useSession = () => {
 
   const log = useCallback((set: LoggedSet) => update((w) => logSet(w, set)), [update]);
   const roughNight = useCallback((on: boolean) => update((w) => setRoughNight(w, on)), [update]);
+  // The latest pulled history, for the way back from a workout that a read landed during.
+  const pulled = useRef<readonly LoggedSession[]>([]);
+  const adoptHistory = useCallback((history: readonly LoggedSession[]) => {
+    pulled.current = history;
+    setPhase((now) => withPulledHistory(now, history));
+  }, []);
 
   /** Saves the session. Returns false when nothing was logged, so there is nothing to save. */
   const finish = useCallback(async (): Promise<boolean> => {
@@ -170,7 +184,9 @@ export const useSession = () => {
     // While a save runs, its first set may be on its way to disk. A finished session
     // is already stored, so going back to This Week is always ok.
     if (phase.kind !== "finished" && (saving || savingNow.current)) return;
-    if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) setPhase({ kind: "week", history: phase.history });
+    if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
+      setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
+    }
   }, [phase, saving]);
 
   const exportFile = useCallback((): string | null => {
@@ -213,5 +229,5 @@ export const useSession = () => {
     [store, phase],
   );
 
-  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile };
+  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile, adoptHistory };
 };

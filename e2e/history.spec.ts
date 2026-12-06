@@ -1,0 +1,108 @@
+import { expect, test, type Page } from "@playwright/test";
+import { finishEarly, mockServer, openWorkout, savedHistory, savedSyncedKeys, syncLine, tab, weightInput } from "./helpers.ts";
+import { serverSessions, sheetSession, wake } from "./server-history.ts";
+
+// Wednesday. The spreadsheet's last session was Monday's A, so today is B.
+const WEDNESDAY = new Date("2026-01-07T12:00:00");
+
+/** Spreadsheet history: an intro workout with no rotation letter, then Monday's A. */
+const SHEET = [
+  sheetSession(1, "2026-01-02", "Intro", ["smith-squat", 200, 8]),
+  sheetSession(2, "2026-01-05", "A", ["smith-squat", 80, 8], ["chest-supported-row", 60, 10], ["bench-press", 60, 8]),
+];
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(WEDNESDAY);
+});
+
+/** Loads the app signed in and waits until the history read has landed on the device. */
+const openWithHistory = async (page: Page, sessions: number) => {
+  await page.goto("/");
+  // Read storage only once the app has opened it: an earlier read would create the database without its stores.
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect.poll(async () => (await savedHistory(page)).length).toBe(sessions);
+};
+
+const upNextTarget = (page: Page, move: string) =>
+  page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { level: 2, name: move }) })
+    .locator(".target");
+
+test("history read from the server prescribes weights: Up next and the workout show them, not a starting weight to pick", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await serverSessions(page, [...SHEET]);
+  await openWithHistory(page, 1);
+
+  await tab(page, "Up next").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
+  await expect(upNextTarget(page, "Smith squat")).toHaveText("80 kg");
+  await expect(upNextTarget(page, "Bench press")).toHaveText("60 kg");
+  await expect(page.getByText("Pick a starting weight")).toHaveCount(0);
+
+  await tab(page, "Today").click();
+  await openWorkout(page);
+  await expect(page.getByText(/^session B/)).toBeVisible();
+  await expect(weightInput(page)).toHaveValue("80");
+  await expect(page.getByText("pick a starting weight")).toHaveCount(0);
+});
+
+test("with the server unreachable after one read, the app still prescribes from the history on the device", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  const server = await serverSessions(page, [...SHEET]);
+  await openWithHistory(page, 1);
+  expect(server.reads).toEqual([0]);
+
+  await page.route("**/api/**", (route) => route.abort("internetdisconnected"));
+  await page.reload();
+  await tab(page, "Up next").click();
+  await expect(upNextTarget(page, "Smith squat")).toHaveText("80 kg");
+  await tab(page, "Today").click();
+  await openWorkout(page);
+  await expect(weightInput(page)).toHaveValue("80");
+  expect(server.reads).toEqual([0]);
+  expect(await savedHistory(page)).toHaveLength(1);
+});
+
+test("a session logged here comes back from the server once, and one whose sync reply was lost is not sent again", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  // The server stores the first POST but its reply never arrives intact.
+  const server = await serverSessions(page, [SHEET[1]!], (nth) => (nth === 1 ? 500 : 200));
+  await openWithHistory(page, 1);
+
+  await openWorkout(page);
+  await finishEarly(page);
+  await expect.poll(() => server.posts.length).toBe(1);
+  expect(server.rows).toHaveLength(2);
+  await expect(syncLine(page)).toHaveText("Saved on this device");
+
+  // The next run reads the session back before it sends: it is marked synced, stored once, and not sent again.
+  await wake(page);
+  await expect(syncLine(page)).toHaveText("Synced");
+  expect(server.posts).toHaveLength(1);
+  expect(await savedHistory(page)).toHaveLength(2);
+  expect(await savedSyncedKeys(page)).toHaveLength(2);
+  expect(server.rows).toHaveLength(2);
+});
+
+test("history that lands during a workout leaves the workout as it started, and This Week prescribes from it after", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await serverSessions(page, [...SHEET], () => 200, held);
+  await page.goto("/");
+  await openWorkout(page);
+  await expect(page.getByText(/^session A/)).toBeVisible();
+  await expect(weightInput(page)).toHaveValue("");
+
+  release();
+  await expect.poll(async () => (await savedHistory(page)).length).toBe(1);
+  await expect(page.getByText(/^session A/)).toBeVisible();
+  await expect(weightInput(page)).toHaveValue("");
+  await expect(page.getByText("pick a starting weight")).toBeVisible();
+
+  await page.getByRole("button", { name: "This week" }).click();
+  await tab(page, "Up next").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
+  await expect(upNextTarget(page, "Smith squat")).toHaveText("80 kg");
+});

@@ -1,0 +1,146 @@
+import { daysBetween } from "../engine/dates.ts";
+import { exerciseId, type CalendarDate, type LoggedExercise, type LoggedSession, type LoggedSet, type SessionLetter, type SessionTag } from "../engine/types.ts";
+import { setProblem } from "../engine/validate.ts";
+import { plan } from "../plan/plan.ts";
+import { dateOrNull, isRecord } from "./reads.ts";
+import type { Store } from "./storage.ts";
+import { MAX_LOGGED_RIR } from "./workout.ts";
+
+const LETTERS: readonly SessionLetter[] = ["A", "B", "C"];
+const TAGS: readonly SessionTag[] = ["rough-night"];
+
+/**
+ * The RIR a set without one is read with: the app's own "5+". Progression adds load only after sets at RIR 2 or less, so such
+ * a set can keep or lower a weight and never counts toward raising it.
+ */
+export const UNKNOWN_RIR = MAX_LOGGED_RIR;
+
+/** Past this a spreadsheet weight is a typo, such as 800 for 80: no move in the catalog is loaded that heavy. */
+export const MAX_SHEET_KG = 500;
+
+/**
+ * The spreadsheet stores a dumbbell weight as combined, unless it looks logged per hand, and then it stores no basis. With
+ * no basis the two read the same, and the app's own dumbbell weights have no basis either, so no spreadsheet weight for a
+ * dumbbell move can be trusted.
+ */
+const DUMBBELL: ReadonlySet<string> = new Set(plan.catalog.filter((e) => e.equipment === "dumbbell").map((e) => e.id));
+
+/**
+ * A session dated after today, by at most this many days, comes from a device ahead of this one (the server takes dates up
+ * to today in UTC+14). The cursor waits before it, so a later run reads it once it is not in the future.
+ */
+const AHEAD_DAYS = 2;
+
+const isLetter = (v: unknown): v is SessionLetter => LETTERS.some((l) => l === v);
+const isTag = (v: unknown): v is SessionTag => TAGS.some((t) => t === v);
+const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
+
+type Kept = { readonly order: number; readonly exerciseId: string; readonly set: LoggedSet };
+
+/** A set the engine can read, with its exercise and logged order, or null when the rules below leave it out. */
+const keptSet = (raw: unknown, sheet: boolean): Kept | null => {
+  if (!isRecord(raw) || raw.done !== true || raw.weightBasis !== null || !isWhole(raw.exerciseOrder)) return null;
+  const { exerciseId: id, weight, reps, rir } = raw;
+  if (typeof id !== "string" || id === "" || typeof weight !== "number" || typeof reps !== "number") return null;
+  if (rir !== null && typeof rir !== "number") return null;
+  if (sheet && (DUMBBELL.has(id) || weight > MAX_SHEET_KG)) return null;
+  const set = { weight, reps, rir: rir ?? UNKNOWN_RIR };
+  return setProblem(set) ? null : { order: raw.exerciseOrder, exerciseId: id, set };
+};
+
+/**
+ * One session of GET /api/sessions (server/history.ts) as engine history, or null when it is left out. A weird imported row
+ * must never give a higher or wild target, so the rules only ever drop or hold back:
+ *
+ * - A session needs a rotation letter. One without (an imported workout whose label is not A, B or C) is left out, so it
+ *   cannot move the A/B/C rotation. A lettered session whose sets are all dropped is left out too, so the rotation can
+ *   repeat its letter: an empty session would break backup import.
+ * - A session dated after today on this device is left out: the engine refuses history that ends after today.
+ * - A set is kept only when it is done, names an exercise id, and has a weight and reps within the engine's bounds
+ *   (setProblem). Its weight must have no basis: the app logs one weight with none, so a per-hand or combined weight could
+ *   halve or double a target.
+ * - From the spreadsheet (source import_xlsx), a set of a dumbbell move is dropped (see DUMBBELL), and so is a set above
+ *   MAX_SHEET_KG.
+ * - A set with no RIR (spreadsheet history) is kept with UNKNOWN_RIR, so it never counts toward adding load.
+ * - Exercises keep their logged order and sets their set order. An exercise left with no sets is left out, and so is a
+ *   session left with no exercises, or one the server sent without its sets.
+ * - An exercise id the plan does not hold is kept: the engine finds history by the plan's ids, so it never prescribes
+ *   from it, and a later plan that adds the move picks it up.
+ *
+ * A session synced from the app passes every rule unchanged, so it maps back to the session that was sent, with the same
+ * sessionKey, and merges with the copy already on the device.
+ */
+export const fromServer = (raw: unknown, today: CalendarDate): LoggedSession | null => {
+  if (!isRecord(raw) || !isLetter(raw.letter) || !Array.isArray(raw.sets) || !Array.isArray(raw.tags)) return null;
+  const date = dateOrNull(raw.date);
+  if (!date || date > today) return null;
+  const sheet = raw.source === "import_xlsx";
+  const exercises: LoggedExercise[] = [];
+  let order: number | null = null;
+  for (const kept of raw.sets.map((set) => keptSet(set, sheet))) {
+    if (!kept) continue;
+    const last = exercises.at(-1);
+    if (last && kept.order === order && kept.exerciseId === last.exerciseId) exercises[exercises.length - 1] = { ...last, sets: [...last.sets, kept.set] };
+    else exercises.push({ exerciseId: exerciseId(kept.exerciseId), sets: [kept.set] });
+    order = kept.order;
+  }
+  if (exercises.length === 0) return null;
+  return { date, letter: raw.letter, exercises, tags: raw.tags.filter(isTag) };
+};
+
+/** True for a session dated after today by at most AHEAD_DAYS: the cursor waits before it. */
+const isAhead = (raw: unknown, today: CalendarDate): boolean => {
+  const date = isRecord(raw) ? dateOrNull(raw.date) : undefined;
+  if (!date) return false;
+  const ahead = daysBetween(today, date);
+  return ahead > 0 && ahead <= AHEAD_DAYS;
+};
+
+type Page = { readonly sessions: readonly unknown[]; readonly seqs: readonly number[]; readonly next: number | null };
+
+/** A reply whose seqs are not all above `after` and increasing, or whose `next` is not its last seq, is not read at all. */
+const readPage = (body: unknown, after: number): Page | null => {
+  if (!isRecord(body) || !Array.isArray(body.sessions)) return null;
+  const seqs: number[] = [];
+  for (const session of body.sessions) {
+    const seq = isRecord(session) ? session.seq : undefined;
+    if (!isWhole(seq) || seq <= (seqs.at(-1) ?? after)) return null;
+    seqs.push(seq);
+  }
+  const last = seqs.at(-1);
+  if (body.next === null) return { sessions: body.sessions, seqs, next: null };
+  return last !== undefined && body.next === last ? { sessions: body.sessions, seqs, next: last } : null;
+};
+
+/** At 200 sessions a page, 10,000 sessions a run. The next run goes on from the cursor. */
+const MAX_PAGES = 50;
+
+export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "addFetched">;
+
+/**
+ * Reads the sessions the server has after this device's cursor, page by page, and stores each page with its cursor in one
+ * transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page. A session a little
+ * ahead of today (isAhead) ends the run, with the cursor just before it. Resolves with the stored history once a page was
+ * read, or null when none was: offline, signed out, any failure or a reply it cannot read. `fetchPage` resolves with a reply
+ * body, or null.
+ */
+export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<unknown>, today: CalendarDate): Promise<readonly LoggedSession[] | null> => {
+  let after = await store.loadHistoryCursor();
+  let read = false;
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const page = readPage(await fetchPage(after).catch(() => null), after);
+    if (!page) break;
+    read = true;
+    const waiting = page.sessions.findIndex((raw) => isAhead(raw, today));
+    const ready = waiting < 0 ? page.sessions : page.sessions.slice(0, waiting);
+    const cursor = waiting < 0 ? page.seqs.at(-1) : page.seqs[waiting - 1];
+    if (cursor !== undefined)
+      await store.addFetched(
+        ready.flatMap((raw) => fromServer(raw, today) ?? []),
+        cursor,
+      );
+    if (waiting >= 0 || page.next === null) break;
+    after = page.next;
+  }
+  return read ? store.loadHistory() : null;
+};

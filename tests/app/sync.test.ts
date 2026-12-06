@@ -147,7 +147,7 @@ describe("syncRunner", () => {
       sent.push(sessions);
       return new Promise<number>((resolve) => replies.push(resolve));
     };
-    const run = syncRunner({ now, send, learn: () => undefined, onSignedOut: () => void signedOut++ });
+    const run = syncRunner({ now, send, fetchPage: async () => null, learn: () => undefined, pulled: () => undefined, onSignedOut: () => void signedOut++ });
     const answer = async (status: number) => {
       while (replies.length === 0) await Bun.sleep(1);
       replies.shift()!(status);

@@ -168,7 +168,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
-  const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
+  const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
   const { notes, approvals, answer } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {

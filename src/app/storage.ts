@@ -13,6 +13,13 @@ export type Store = {
   loadHistory(): Promise<LoggedSession[]>;
   /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
+  /** The seq of the last server session this device has read, 0 before the first. */
+  loadHistoryCursor(): Promise<number>;
+  /**
+   * Appends the sessions read from the server that are not already stored, marks every one synced and moves the cursor
+   * forward to `cursor`, in one transaction: a session the server sent is never sent back to it.
+   */
+  addFetched(sessions: readonly LoggedSession[], cursor: number): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
@@ -57,6 +64,8 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
   }
 };
 
+const HISTORY_CURSOR = "historyCursor";
+
 export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise<Store> => {
   const request = idb.open(DB_NAME, 1);
   request.onupgradeneeded = () => {
@@ -80,6 +89,30 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
           seen.add(key);
           await done(store.add(s));
         }
+      }),
+    loadHistoryCursor: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(HISTORY_CURSOR));
+        return typeof stored === "number" ? stored : 0;
+      }),
+    addFetched: (fetched, cursor) =>
+      transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
+        const sessions = tx.objectStore(SESSIONS);
+        const state = tx.objectStore(STATE);
+        const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
+        const seen = new Set(stored.map(sessionKey));
+        const keys: string[] = [];
+        for (const s of fetched) {
+          const key = sessionKey(s);
+          keys.push(key);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          await done(sessions.add(s));
+        }
+        const synced = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
+        state.put([...new Set([...(synced ?? []), ...keys])], SYNCED_KEYS);
+        const before: unknown = await done(state.get(HISTORY_CURSOR));
+        state.put(Math.max(typeof before === "number" ? before : 0, cursor), HISTORY_CURSOR);
       }),
     loadInProgress: () =>
       transact(db, [STATE], "readonly", async (tx) => {

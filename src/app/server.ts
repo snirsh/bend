@@ -142,6 +142,9 @@ export const fetchFeed = (limit?: AbortSignal): Promise<unknown> => getJson("/ap
 
 export const fetchProgress = (limit?: AbortSignal): Promise<unknown> => getJson("/api/progress", limit);
 
+/** One page of the server's sessions after seq `after` (server/history.ts). */
+export const fetchHistoryPage = (after: number): Promise<unknown> => getJson(`/api/sessions?after=${after}`);
+
 type Fetch = (path: string, init: { readonly signal: AbortSignal }) => Promise<Response>;
 
 const LOCAL: Auth = { kind: "local" };
