@@ -26,7 +26,7 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
           <>
             <div className="title">
               <h1>Session not found</h1>
-              <div className="sub">This session is not on this device.</div>
+              <p className="sub">This session is not on this device.</p>
             </div>
             <button className="btn btn-secondary" type="button" onClick={onBack}>
               Back to Progress

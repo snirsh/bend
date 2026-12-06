@@ -1474,7 +1474,7 @@ html:has(.app[data-tabs]) {
 .notice[data-tone="error"] {
   border-color: var(--rest);
 }
-/* Menu: a card-cornered dialog. Its actions are rows ruled edge to edge, then Close and Finish early as pills. */
+/* Menu: a card-cornered dialog. Its actions are ruled rows, then Close and Finish early as pills. */
 .menu {
   width: min(400px, calc(100vw - 24px));
   border: var(--border) solid var(--line);
@@ -1503,11 +1503,11 @@ html:has(.app[data-tabs]) {
   display: flex;
   flex-direction: column;
 }
+/* Inside the dialog's padding: a tap there is on the dialog itself, which closes it. */
 .menu-item {
-  width: calc(100% + 32px);
+  width: 100%;
   min-height: calc(var(--touch) + var(--border));
-  margin: 0 -16px;
-  padding: 0 16px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
   border-top: var(--border) solid var(--line);
