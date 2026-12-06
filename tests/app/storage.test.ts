@@ -4,7 +4,8 @@ import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession } from "../../src/engine/types.ts";
 import { sessionKey } from "../../src/app/backup.ts";
 import { openStore } from "../../src/app/storage.ts";
-import { logSet, startWorkout, toLoggedSession } from "../../src/app/workout.ts";
+import { logSet, startWorkout, toLoggedSession, UnreadableWorkout } from "../../src/app/workout.ts";
+import savedV1 from "../fixtures/in-progress-v1.json";
 import { day, ex, same, session } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 
@@ -43,6 +44,44 @@ describe("storage", () => {
 
     await store.clearInProgress();
     expect(await store.loadInProgress()).toBeNull();
+  });
+
+  /** Writes `record` as the workout in progress straight to the database, as an older or newer app would have. */
+  const storeRaw = async (idb: IDBFactory, record: unknown) => {
+    await openStore(idb);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = idb.open("bend");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const raw = () =>
+      new Promise<unknown>((resolve, reject) => {
+        const get = db.transaction("state").objectStore("state").get("inProgress");
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => reject(get.error);
+      });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("state", "readwrite");
+      tx.objectStore("state").put(record, "inProgress");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return raw;
+  };
+
+  test("a version 1 workout loads as version 2 with every set it logged", async () => {
+    const idb = new IDBFactory();
+    await storeRaw(idb, savedV1);
+    const loaded = await (await openStore(idb)).loadInProgress();
+    expect(loaded).toMatchObject({ version: 2, dropped: [], logged: savedV1.logged, order: savedV1.order, plan: savedV1.plan, tags: ["rough-night"] });
+  });
+
+  test("a workout this app cannot read rejects the load and stays stored as it was", async () => {
+    const idb = new IDBFactory();
+    const newer = { ...savedV1, version: 3 };
+    const raw = await storeRaw(idb, newer);
+    await expect((await openStore(idb)).loadInProgress()).rejects.toBeInstanceOf(UnreadableWorkout);
+    expect(await raw()).toEqual(newer);
   });
 
   test("finishing adds the session and clears the workout in progress together", async () => {

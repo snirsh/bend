@@ -3,7 +3,7 @@ import { sessionKey } from "./backup.ts";
 import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
-import type { InProgress } from "./workout.ts";
+import { readInProgress, type InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
 const SESSIONS = "sessions";
@@ -28,6 +28,7 @@ export type Store = {
    * the history in historyOrder and moves the cursor forward to `cursor`.
    */
   addFetched(page: FetchedPage): Promise<void>;
+  /** The workout in progress, a version 1 record read as version 2. Rejects with UnreadableWorkout, leaving the record stored, when it cannot be read. */
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
@@ -158,11 +159,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const last: unknown = await done(state.get(HISTORY_CURSOR));
         state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
       }),
-    loadInProgress: () =>
-      transact(db, [STATE], "readonly", async (tx) => {
-        const value = await done(tx.objectStore(STATE).get(IN_PROGRESS) as IDBRequest<InProgress | undefined>);
-        return value ?? null;
-      }),
+    loadInProgress: () => transact(db, [STATE], "readonly", async (tx) => readInProgress(await done(tx.objectStore(STATE).get(IN_PROGRESS)))),
     saveInProgress: (workout) =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).put(workout, IN_PROGRESS);

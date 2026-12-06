@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "prescription": {
+    "date": "2026-01-07",
+    "letter": "B",
+    "mode": "normal",
+    "exercises": [
+      { "exerciseId": "goblet-squat", "name": "Goblet squat", "repRange": { "min": 8, "max": 12 }, "targetSets": 2, "targetReps": 8, "weight": 26 },
+      { "exerciseId": "push-up", "name": "Push-up", "repRange": { "min": 8, "max": 12 }, "targetSets": 2, "targetReps": 10, "weight": 10 },
+      { "exerciseId": "dumbbell-row", "name": "Dumbbell row", "repRange": { "min": 8, "max": 12 }, "targetSets": 2, "targetReps": 11, "weight": 20 }
+    ]
+  },
+  "plan": {
+    "catalog": [
+      { "id": "goblet-squat", "name": "Goblet squat", "equipment": "dumbbell", "category": "compound", "repRange": { "min": 8, "max": 12 }, "sets": 2 },
+      { "id": "push-up", "name": "Push-up", "equipment": "dumbbell", "category": "compound", "repRange": { "min": 8, "max": 12 }, "sets": 2 },
+      { "id": "dumbbell-row", "name": "Dumbbell row", "equipment": "dumbbell", "category": "compound", "repRange": { "min": 8, "max": 12 }, "sets": 2 }
+    ],
+    "days": {
+      "A": {
+        "letter": "A",
+        "blocks": [
+          { "kind": "straight", "exercise": "goblet-squat" },
+          { "kind": "straight", "exercise": "push-up" },
+          { "kind": "straight", "exercise": "dumbbell-row" }
+        ]
+      },
+      "B": {
+        "letter": "B",
+        "blocks": [
+          { "kind": "straight", "exercise": "goblet-squat" },
+          { "kind": "straight", "exercise": "push-up" },
+          { "kind": "straight", "exercise": "dumbbell-row" }
+        ]
+      },
+      "C": {
+        "letter": "C",
+        "blocks": [
+          { "kind": "straight", "exercise": "goblet-squat" },
+          { "kind": "straight", "exercise": "push-up" },
+          { "kind": "straight", "exercise": "dumbbell-row" }
+        ]
+      }
+    },
+    "bridgeSwaps": []
+  },
+  "order": [
+    { "exerciseId": "goblet-squat", "setIndex": 0, "block": 0 },
+    { "exerciseId": "goblet-squat", "setIndex": 1, "block": 0 },
+    { "exerciseId": "push-up", "setIndex": 0, "block": 1 },
+    { "exerciseId": "push-up", "setIndex": 1, "block": 1 },
+    { "exerciseId": "dumbbell-row", "setIndex": 0, "block": 2 },
+    { "exerciseId": "dumbbell-row", "setIndex": 1, "block": 2 }
+  ],
+  "logged": [
+    { "weight": 26, "reps": 8, "rir": 2 },
+    { "weight": 26, "reps": 7, "rir": 1 },
+    { "weight": 10, "reps": 10, "rir": 2 }
+  ],
+  "tags": ["rough-night"]
+}
