@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { movementCues, type MovementCue } from "../src/app/cues.ts";
+import { devFixtureCues } from "../src/app/dev-fixture.ts";
 import { catalog } from "../src/plan/plan.ts";
 import {
   expectVisibleFocus,
@@ -115,8 +116,12 @@ test("Tab inside the open dialog never focuses anything outside it", async ({ pa
   }
 });
 
-/** Opens the app with a workout in progress today on one exercise, one of its two sets logged, so a load resumes it. */
-const resumeOn = async (page: Page, id: string, name: string) => {
+/**
+ * Opens the app with a workout in progress today on one exercise, or a superset with `pair`, one set logged, so a load
+ * resumes it on the next set.
+ */
+const resumeOn = async (page: Page, id: string, name: string, pair?: { id: string; name: string }) => {
+  const moves = pair ? [{ id, name }, pair] : [{ id, name }];
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const workout = {
@@ -125,9 +130,9 @@ const resumeOn = async (page: Page, id: string, name: string) => {
       date: localDate(),
       letter: "A",
       mode: "normal",
-      exercises: [{ exerciseId: id, name, targetSets: 2, repRange: { min: 8, max: 12 }, targetReps: 8, weight: 40 }],
+      exercises: moves.map((m) => ({ exerciseId: m.id, name: m.name, targetSets: 2, repRange: { min: 8, max: 12 }, targetReps: 8, weight: 40 })),
     },
-    order: [0, 1].map((setIndex) => ({ exerciseId: id, setIndex, block: 0 })),
+    order: [0, 1].flatMap((setIndex) => moves.map((m) => ({ exerciseId: m.id, setIndex, block: 0 }))),
     logged: [{ weight: 40, reps: 8, rir: 2 }],
     tags: [],
   };
@@ -149,7 +154,7 @@ const resumeOn = async (page: Page, id: string, name: string) => {
     workout,
   );
   await page.reload();
-  const heading = page.getByRole("heading", { level: 2, name: `${name} · set 2 of 2`, exact: true });
+  const heading = page.getByRole("heading", { level: 2, name: pair ? `${pair.name} · set 1 of 2` : `${name} · set 2 of 2`, exact: true });
   await expect(heading).toBeVisible();
   return heading;
 };
@@ -198,6 +203,17 @@ test("at 320 × 640 the longest catalog name with its Cues collapsed still leave
   await page.setViewportSize({ width: 320, height: 640 });
   await resumeOn(page, longest.id, longest.name);
   await expect(cuesToggle(page)).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await logSetButton(page).evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(640);
+});
+
+test("at 320 × 640 a superset of the two longest names wraps its title and still leaves Log set on screen", async ({ page }) => {
+  // The dev fixture renames its own moves, so the longest names come from the rest of the catalog.
+  const [a, b] = catalog.filter((e) => !(e.id in devFixtureCues)).sort((x, y) => y.name.length - x.name.length);
+  if (!a || !b) throw new Error("the catalog needs two moves outside the dev fixture");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await resumeOn(page, a.id, a.name, { id: b.id, name: b.name });
+  expect((await page.getByRole("heading", { level: 1 }).boundingBox())?.height ?? 0, "the title wraps to two lines").toBeGreaterThan(40);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect(await logSetButton(page).evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(640);
 });
