@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from "react";
+import { land, shownFor, type Landed } from "../reads.ts";
+import { fetchFeed, sendAnswer, type Auth } from "../server.ts";
+import { parseFeedNotes, parsePlanApprovals, type PlanApproval, type TrainerNote } from "../trainer-notes.ts";
+
+export type Verdict = "accept" | "reject";
+
+/** Where Snir's answer to a plan-approval question stands: none yet, on its way, refused or lost, or stored with its verdict. */
+export type AnswerState = "open" | "sending" | "failed" | Verdict;
+
+export type ShownApproval = { readonly approval: PlanApproval; readonly state: AnswerState };
+
+type Feed = { readonly notes: readonly TrainerNote[]; readonly approvals: readonly PlanApproval[] };
+
+/** This sign-in's answers, one per question: the latest attempt. */
+type Answers = { readonly auth: Auth; readonly byQuestion: Readonly<Record<string, ShownApproval>> };
+
+const NONE: Feed = { notes: [], approvals: [] };
+
+const parseFeed = (body: unknown): Feed => ({ notes: parseFeedNotes(body), approvals: parsePlanApprovals(body) });
+
+const isVerdict = (state: AnswerState): state is Verdict => state === "accept" || state === "reject";
+
+/**
+ * The trainer's latest notes and open plan-approval questions, kept in memory only and shown only while signed in. They are
+ * read when the app turns signed in while online, again each time the device comes back online, so a read lost to a dropped
+ * connection is not the last word, and again after Snir answers. `land` decides which answer lands. Nothing waits on it.
+ *
+ * Answers live here, not in the card, so leaving This Week while one is on its way keeps it on its way: a second answer to
+ * the same question waits until the first settles. A stored answer keeps its question on screen with its verdict for this
+ * sign-in, though the next read no longer lists it. A reply that settles under another sign-in changes nothing, and a 401
+ * under this one calls `onSignedOut`.
+ */
+export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
+  const [state, setState] = useState<Landed<Feed> | null>(null);
+  const [answers, setAnswers] = useState<Answers | null>(null);
+  const reread = useRef(() => {});
+  // Read when a reply settles, after the render it was sent from.
+  const latest = useRef({ auth, onSignedOut });
+  latest.current = { auth, onSignedOut };
+  // The sign-in each question's answer is on its way under. Checked before a render could disable the buttons.
+  const pending = useRef(new Map<string, Auth>());
+  useEffect(() => {
+    if (auth.kind !== "signed-in") return;
+    let live = true;
+    let reads = 0;
+    const read = () => {
+      if (!navigator.onLine) return;
+      const mine = ++reads;
+      void fetchFeed().then((body) => live && setState((now) => land(now, auth, mine, body, parseFeed)));
+    };
+    reread.current = read;
+    read();
+    window.addEventListener("online", read);
+    return () => {
+      live = false;
+      reread.current = () => {};
+      window.removeEventListener("online", read);
+    };
+  }, [auth]);
+
+  const answer = async (approval: PlanApproval, verdict: Verdict): Promise<void> => {
+    const id = approval.questionId;
+    if (pending.current.get(id) === auth) return;
+    pending.current.set(id, auth);
+    const record = (now: AnswerState) => setAnswers((was) => ({ auth, byQuestion: { ...(was?.auth === auth ? was.byQuestion : {}), [id]: { approval, state: now } } }));
+    record("sending");
+    const status = await sendAnswer(id, verdict).catch(() => 0);
+    if (pending.current.get(id) === auth) pending.current.delete(id);
+    if (latest.current.auth !== auth) return;
+    if (status === 401) latest.current.onSignedOut();
+    record(status === 200 ? verdict : "failed");
+    if (status === 200) reread.current();
+  };
+
+  const feed = shownFor(state, auth) ?? NONE;
+  const mine = answers?.auth === auth ? answers.byQuestion : {};
+  const answered = Object.values(mine).filter((a) => isVerdict(a.state));
+  const open = feed.approvals
+    .filter((a) => !answered.some((d) => d.approval.questionId === a.questionId))
+    .map((approval) => ({ approval, state: mine[approval.questionId]?.state ?? "open" }));
+  return { notes: feed.notes, approvals: [...answered, ...open], answer };
+};
