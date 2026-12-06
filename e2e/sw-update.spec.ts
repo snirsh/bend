@@ -183,6 +183,7 @@ test("a new build mid-workout waits until This Week to reload, and the workout s
 
   await logPrefilled(page);
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(2);
+  await expect(page.locator('.pill[data-state="done"]').nth(1)).toContainText(/ (hit|miss)$/);
   expect(await marked(page), "no reload mid-workout").toBe(true);
 
   await page.getByRole("button", { name: "Menu" }).click();

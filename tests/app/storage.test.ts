@@ -123,3 +123,24 @@ describe("storage", () => {
     expect(await reopened.loadInProgress()).toEqual(started);
   });
 });
+
+describe("writes started without waiting", () => {
+  test("land in the order they start: the stored workout is the last one, and a finish started after them leaves none", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const started = workout();
+    const one = logSet(started, { weight: 60, reps: 8, rir: 2 });
+    const two = logSet(one, { weight: 60, reps: 7, rir: 1 });
+    const writes = [store.saveInProgress(started), store.saveInProgress(one), store.saveInProgress(two)];
+    await Promise.all(writes);
+    expect(await (await openStore(idb)).loadInProgress()).toEqual(two);
+
+    const three = logSet(two, { weight: 60, reps: 6, rir: 0 });
+    const session = toLoggedSession(three);
+    if (!session) throw new Error("expected a session");
+    await Promise.all([store.saveInProgress(three), store.finishSession(session)]);
+    const reopened = await openStore(idb);
+    expect(await reopened.loadInProgress()).toBeNull();
+    expect(await reopened.loadHistory()).toEqual([session]);
+  });
+});

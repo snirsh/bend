@@ -75,7 +75,7 @@ test("when the fonts arrive after the first paint, no box on the logging screen 
   // Chromium reports only shifts of 3 px or more, so the boxes are compared exactly.
   const boxes = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll(".title, .loop-row, .set-card, .now-title, .big-field, .big-num, .rir-seg, .set-card .btn, .strip, .switch-row, .timer, .time")].map(
+      [...document.querySelectorAll(".title, .loop-row, .set-card, .now-title, .big-field, .big-num, .rir-seg, .set-card .btn, .day, .switch-row, .timer, .time")].map(
         (e) => {
           const r = e.getBoundingClientRect();
           return `${e.className} ${r.x},${r.y} ${r.width}×${r.height}`;

@@ -1,5 +1,5 @@
 import { INCREMENTS_KG } from "./config.ts";
-import type { Exercise, LoggedSession, LoggedSet, RepRange } from "./types.ts";
+import type { Exercise, LoggedSession, LoggedSet, Mode, PrescribedExercise, RepRange } from "./types.ts";
 
 const MAX_RIR_TO_PROGRESS = 2;
 const MISSES_TO_STEP_DOWN = 2;
@@ -17,9 +17,12 @@ export const atLeastOneStep = (kg: number, from: number, increment: number): num
 
 const heaviest = (sets: readonly LoggedSet[]): number => Math.max(...sets.map((s) => s.weight));
 
+/** A set that, with every other set of the session like it, moves the weight up. */
+const tops = (s: LoggedSet, max: number): boolean => s.reps >= max && s.rir <= MAX_RIR_TO_PROGRESS;
+
 const outcome = (sets: readonly LoggedSet[], { min, max }: RepRange): Outcome => {
   if (sets.some((s) => s.reps < min)) return { kind: "miss" };
-  if (sets.every((s) => s.reps >= max && s.rir <= MAX_RIR_TO_PROGRESS)) return { kind: "progress" };
+  if (sets.every((s) => tops(s, max))) return { kind: "progress" };
   return { kind: "in-range", weakestReps: Math.min(...sets.map((s) => s.reps)) };
 };
 
@@ -41,6 +44,15 @@ const fold = (exercise: Exercise, state: State, sets: readonly LoggedSet[]): Sta
     }
   }
 };
+
+/**
+ * Whether a set reached its target: the target reps or more at the prescribed weight or heavier. In a normal session, the
+ * only kind progression counts, a target at the top of the range is the one that moves the weight up, so the set must also
+ * top it as `outcome` asks. With no weight prescribed yet only the weight comparison is skipped: the reps and that RIR rule
+ * still apply.
+ */
+export const hitsTarget = (set: LoggedSet, { weight, targetReps, repRange }: Pick<PrescribedExercise, "weight" | "targetReps" | "repRange">, mode: Mode): boolean =>
+  set.weight >= (weight ?? 0) && set.reps >= targetReps && (mode !== "normal" || targetReps < repRange.max || tops(set, repRange.max));
 
 export const progression = (exercise: Exercise, history: readonly CountedSession[]): Progression => {
   const logs = history.flatMap(({ session, counted }) => {

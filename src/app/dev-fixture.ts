@@ -28,8 +28,6 @@ export const devFixturePlan: Plan = {
 export type Cue = {
   /** Shown in titles, e.g. "Squat + Row". */
   readonly label: string;
-  /** Shown on the set ticker, e.g. "Sq 1". */
-  readonly tag: string;
   readonly cue: string;
   /** The longer hint behind the cue card's info button. */
   readonly hint: string;
@@ -39,19 +37,16 @@ export type Cue = {
 export const devFixtureCues: Readonly<Partial<Record<ExerciseId, Cue>>> = {
   [squat]: {
     label: "Squat",
-    tag: "Sq",
     cue: "Feet under the bar. Sit between the heels. Drive the floor away.",
     hint: "Brace before you unlock the bar and keep the brace through the whole rep. Knees track over the toes.",
   },
   [row]: {
     label: "Row",
-    tag: "Row",
     cue: "Chest tall. Pull the elbows past the body. Pause a beat at the ribs.",
     hint: "Keep the chest on the pad the whole set. If it lifts off, the weight is too heavy for the reps.",
   },
   [bench]: {
     label: "Bench",
-    tag: "Bench",
     cue: "Shoulder blades pinned. Bar to the lower chest. Press back over the eyes.",
     hint: "Feet planted and still. Touch the chest softly every rep, no bounce.",
   },

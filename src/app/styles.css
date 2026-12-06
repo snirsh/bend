@@ -553,33 +553,67 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-/* Set ticker */
-.strip {
-  display: flex;
+/* Day list: each move with its target, then a chip per set. Every chip is there from the start at a fixed size, so logging a set moves nothing. */
+.day {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+/* Fixed line boxes, centered, so the swap from the fallback faces to Geist does not resize a row. */
+.day > li {
+  display: grid;
+  grid-template-columns: 1fr fit-content(60%);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: var(--border) solid var(--line);
+}
+.day > li:first-child {
+  border-top: 0;
+}
+.day-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+  line-height: 20px;
+  letter-spacing: -0.02em;
+}
+.day > li[data-state="done"] .day-name {
+  color: var(--muted);
+}
+.day > li > .last {
+  font-size: var(--text-sm);
+  line-height: 20px;
+  white-space: normal;
+  text-align: right;
+}
+.day-sets {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }
-.strip::-webkit-scrollbar {
-  display: none;
-}
 .pill {
-  position: relative;
-  flex: 0 0 calc((100% - 12px) / 3);
-  min-height: 36px;
+  height: 40px;
   border: var(--border) solid var(--line);
   border-radius: var(--radius-pill);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  font-family: var(--mono);
   font-size: var(--text-xs);
+  line-height: 14px;
   color: var(--muted);
-  background: var(--surface);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.pill[data-state="done"] {
+  background: var(--bg);
+  color: var(--fg);
 }
 .pill[data-state="here"] {
   border-color: var(--accent);
@@ -587,7 +621,12 @@ button:disabled {
 }
 .pill[data-state="upcoming"] {
   border-style: dashed;
-  background: none;
+}
+.hit {
+  color: var(--rest);
+}
+.hit[data-hit] {
+  color: var(--accent);
 }
 
 /* Rough night */
@@ -936,6 +975,17 @@ button:disabled {
 .saved li {
   display: grid;
   grid-template-columns: 1fr fit-content(60%);
+}
+.saved .next {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.saved .next .last {
+  color: var(--fg);
 }
 .saved .last {
   font-size: var(--text-sm);

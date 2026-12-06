@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   dayTitle,
+  doneSets,
   holdWrites,
   importBackup,
   localDate,
@@ -45,7 +46,7 @@ test("prefills from last time, steps by the equipment increment, and advances in
   await logSetButton(page).click();
 
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
-  await expect(page.locator('.pill[data-state="done"]').first()).toContainText("Sq 1 · 82.5×9");
+  await expect(doneSets(page, "Smith squat").first()).toContainText("82.5×9");
   await expect(restTime(page)).toHaveText(/^(2:00|1:59)$/);
   await expect(page.locator('[data-timer="rest"]')).toHaveAttribute("data-state", "run");
   await expect(weightInput(page)).toHaveValue("60");
@@ -169,7 +170,7 @@ test("a typed weight is logged as typed, not snapped to the stepper grid", async
   await expect(weightInput(page)).toHaveValue("62.5");
   await weightInput(page).fill("61.25");
   await logSetButton(page).click();
-  await expect(page.locator('.pill[data-state="done"]').first()).toContainText("Sq 1 · 61.25×8");
+  await expect(doneSets(page, "Smith squat").first()).toContainText("61.25×8");
 });
 
 test("a fast double tap on Log set logs one set", async ({ page }) => {
@@ -202,23 +203,31 @@ test("a workout left unfinished on an earlier day is saved under that day and to
   expect(history[1]!.date).toBe(localDate(0, new Date(then)));
 });
 
-test("a failed save is reported, not hidden", async ({ page }) => {
+test("a failed save is reported, and the next change saves the set it missed", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
   await openWorkout(page);
   await page.evaluate(() => {
+    const w = window as unknown as { transaction: IDBDatabase["transaction"] };
+    w.transaction = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = () => {
       throw new DOMException("Connection to Indexed Database server lost", "UnknownError");
     };
   });
   await logSetButton(page).click();
   await expect(page.getByRole("alert")).toContainText("not saved");
-  // Nothing that failed to save is shown as logged.
-  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Squat · set 1 of 3" })).toBeVisible();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
+
+  await page.evaluate(() => {
+    IDBDatabase.prototype.transaction = (window as unknown as { transaction: IDBDatabase["transaction"] }).transaction;
+  });
+  await logPrefilled(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect((await savedWorkout(page))?.logged.length).toBe(2);
 });
 
-test("a set is shown as logged only once its write commits; a reload while pending keeps the last saved state", async ({ page }) => {
+test("a set shows as logged at once while its write is pending; a reload before it commits keeps the last saved state", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
   await openWorkout(page);
@@ -240,9 +249,8 @@ test("a set is shown as logged only once its write commits; a reload while pendi
   );
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
   await page.getByRole("button", { name: "Log set" }).click();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
-  await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Squat · set 2 of 3" })).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
@@ -257,7 +265,7 @@ test("an import that lands while the first set is still saving keeps both the se
   await weightInput(page).fill("40");
   await page.getByRole("radio", { name: "2", exact: true }).click();
   await logSetButton(page).click();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
   await importBackup(page, mockupHistory());
   await releaseWrites(page);
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
@@ -269,20 +277,21 @@ test("an import that lands while the first set is still saving keeps both the se
   expect((await savedWorkout(page))?.logged.length).toBe(1);
 });
 
-test("Finish early waits while a set is still saving, then saves every set", async ({ page }) => {
+test("Finish early while a set is still saving saves every set and leaves no workout behind", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
   await openWorkout(page);
   await logPrefilled(page);
   await holdWrites(page, "state");
   await logSetButton(page).click();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(2);
   await page.getByRole("button", { name: "Menu" }).click();
-  await expect(page.getByRole("button", { name: /^Finish early/ })).toBeDisabled();
-  await releaseWrites(page);
   await page.getByRole("button", { name: "Finish early" }).click();
   await page.getByRole("button", { name: "Tap again to save 2 sets and finish" }).click();
+  await releaseWrites(page);
   await expect(page.getByText("2 sets · 2 moves")).toBeVisible();
+  expect(await savedWorkout(page)).toBeNull();
+  expect((await savedHistory(page)).at(-1)?.exercises.map((e) => e.sets.length)).toEqual([1, 1]);
 });
 
 test("a Rough night toggle that starts after Finish early does not bring the workout back", async ({ page }) => {
