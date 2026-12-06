@@ -24,7 +24,6 @@
   --column: 430px;
   --touch: 44px;
   --tabbar: 57px;
-  --radius: 14px;
   --radius-card: 16px;
   --radius-pill: 999px;
   --border: 1px;
@@ -1041,13 +1040,24 @@ html:has(.app[data-tabs]) {
     color: var(--fg);
   }
 }
-/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb and the checked RIR and switch. */
+/* Forced colors drop background fills, which would erase the dots, the current tab's underline, the switch thumb, the week bars, and the checked RIR, switch and lift. */
 @media (forced-colors: active) {
   .dot,
   .tab[aria-current]::after,
-  .switch-thumb {
+  .switch-thumb,
+  .wk-bar {
     forced-color-adjust: none;
     background: CanvasText;
+  }
+  .weeks li[data-current] .wk-bar {
+    background: none;
+    border-color: CanvasText;
+  }
+  .lift input:checked + .lift-dot {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    box-shadow: inset 0 0 0 3px Canvas;
   }
   .rir-seg [data-checked],
   .switch[data-checked]::before {
@@ -1664,8 +1674,8 @@ html:has(.app[data-tabs]) {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
   background: var(--surface);
   color: var(--fg);
 }
