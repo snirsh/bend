@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { parseBackup, sessionKey, toBackup } from "../../src/app/backup.ts";
-import { fromServer, pullHistory, UNKNOWN_RIR, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
+import { fromServer, pullHistory, REREAD, UNKNOWN_RIR, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
 import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
@@ -200,23 +200,56 @@ describe("fromServer", () => {
 });
 
 describe("pullHistory", () => {
-  const rows = [synced(1, a), sheet(2, day(1), "Intro", [sheetSet(1, "bench", 1, 70, 8)]), synced(3, b), synced(4, c)];
+  // Seqs well above REREAD, so each read's starting point shows.
+  const rows = [synced(101, a), sheet(102, day(1), "Intro", [sheetSet(1, "bench", 1, 70, 8)]), synced(103, b), synced(104, c)];
 
   test("reads every page, stores what maps, and keeps the cursor at the last seq", async () => {
     const store = await storeWith();
     const { asked, fetchPage } = server(rows, 2);
     expect(await pullHistory(store, fetchPage, TODAY)).toEqual(complete([a, b, c]));
-    expect(asked).toEqual([0, 2]);
-    expect(await snapshot(store)).toEqual({ history: [a, b, c], synced: new Set([a, b, c].map(sessionKey)), cursor: 4 });
+    expect(asked).toEqual([0, 102]);
+    expect(await snapshot(store)).toEqual({ history: [a, b, c], synced: new Set([a, b, c].map(sessionKey)), cursor: 104 });
   });
 
-  test("a later run asks only after the cursor, even after the app reopens", async () => {
+  test("a later run starts REREAD seqs before the cursor, even after the app reopens", async () => {
     const idb = new IDBFactory();
     const first = server(rows.slice(0, 2));
     await pullHistory(await openStore(idb), first.fetchPage, TODAY);
     const later = server(rows);
     expect(await pullHistory(await openStore(idb), later.fetchPage, TODAY)).toEqual(complete([a, b, c]));
-    expect(later.asked).toEqual([2]);
+    expect(later.asked).toEqual([102 - REREAD]);
+  });
+
+  test("a session that commits after a higher seq was read is found by the next read", async () => {
+    const late = [synced(105, b)];
+    const store = await storeWith();
+    await pullHistory(store, server(late).fetchPage, TODAY);
+    // Seq 104 was given out first but committed after 105 was read.
+    late.unshift(synced(104, a));
+    expect(await pullHistory(store, server(late).fetchPage, TODAY)).toEqual(complete([a, b]));
+  });
+
+  test("a session one sync's worth of seqs below the cursor that commits late is still found", async () => {
+    // Another device's sync of 25 sessions took seqs 125-149 and commits after this device read 150.
+    const late = [synced(150, b)];
+    const store = await storeWith();
+    await pullHistory(store, server(late).fetchPage, TODAY);
+    late.unshift(synced(125, a));
+    expect(await pullHistory(store, server(late).fetchPage, TODAY)).toEqual(complete([a, b]));
+  });
+
+  test("a row stored before is not mapped again, so a different reading of it later adds nothing", async () => {
+    const store = await storeWith();
+    await pullHistory(store, server([sheet(101, day(1), "A", [sheetSet(1, "bench", 1, 60, 8)])]).fetchPage, TODAY);
+    // The same seq read again maps to another session, as it would after a change to the rules.
+    const reread = server([sheet(101, day(1), "A", [sheetSet(1, "bench", 1, 62.5, 8)])]);
+    expect(await pullHistory(store, reread.fetchPage, TODAY)).toEqual(complete([session(day(1), "A", [ex(ids.bench, [{ weight: 60, reps: 8, rir: UNKNOWN_RIR }])])]));
+  });
+
+  test("a stored session that reads as ahead after the clock moves back does not hold the read", async () => {
+    const store = await storeWith();
+    await pullHistory(store, server([synced(101, { ...a, date: TODAY })]).fetchPage, TODAY);
+    expect(await pullHistory(store, server([synced(101, { ...a, date: TODAY })]).fetchPage, day(29))).toEqual(complete([{ ...a, date: TODAY }]));
   });
 
   test("a session logged here and synced comes back as the same session, and is not stored twice", async () => {
@@ -272,21 +305,21 @@ describe("pullHistory", () => {
     let calls = 0;
     const flaky = (after: number) => (calls++ === 1 ? Promise.resolve(null) : server(rows, 2).fetchPage(after));
     expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a] });
-    expect(await store.loadHistoryCursor()).toBe(2);
+    expect(await store.loadHistoryCursor()).toBe(102);
     const rest = server(rows, 2);
     expect(await pullHistory(store, rest.fetchPage, TODAY)).toEqual(complete([a, b, c]));
-    expect(rest.asked).toEqual([2]);
+    expect(rest.asked).toEqual([102 - REREAD, 102]);
   });
 
   test("a session dated a day or two ahead holds the cursor before it, and leaves the read partial until its day", async () => {
-    const ahead = [synced(1, a), synced(2, { ...b, date: day(31) }), synced(3, c)];
+    const ahead = [synced(101, a), synced(102, { ...b, date: day(31) }), synced(103, c)];
     const store = await storeWith();
     const early = server(ahead);
     expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a] });
-    expect(await store.loadHistoryCursor()).toBe(1);
+    expect(await store.loadHistoryCursor()).toBe(101);
     const later = server(ahead);
     expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, c, { ...b, date: day(31) }]));
-    expect(later.asked).toEqual([1]);
+    expect(later.asked).toEqual([101 - REREAD]);
   });
 
   test("a session dated further ahead is left out and the cursor moves past it", async () => {
@@ -326,6 +359,22 @@ describe("a round trip through the server", () => {
     expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
     expect((await nothingSent(store)).sent).toEqual([]);
     expect(await pullHistory(store, read, TODAY)).toEqual(complete(all));
+  });
+});
+
+describe("app sessions past the spreadsheet bounds", () => {
+  test("a synced session with a very long exercise id or 201 sets reads back onto a new device with the same sessionKey", async () => {
+    const server = await provisioned();
+    const tab = server.browser();
+    await register(tab, softAuthenticator());
+    const longId = session(day(5), "A", [ex(exerciseId("x".repeat(5000)), same(1, 50, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))]);
+    const manySets = session(day(6), "B", [ex(ids.squat, same(201, 80, 8, 2))]);
+    expect((await tab.post("/api/sessions", toBackup([longId, manySets], "2026-01-30T12:00:00.000Z"))).status).toBe(200);
+
+    const fresh = await storeWith();
+    const pulled = await pullHistory(fresh, (after) => tab.get(`/api/sessions?after=${after}`), TODAY);
+    expect(pulled).toEqual(complete([longId, manySets]));
+    expect((await fresh.loadHistory()).map(sessionKey)).toEqual([longId, manySets].map(sessionKey));
   });
 });
 
@@ -372,6 +421,30 @@ describe("same-date order", () => {
     expect(await here.loadHistory()).toEqual([A, B]);
   });
 
+  test("when two server rows map to one session, the lowest seq places it, whatever order the pages arrive in", async () => {
+    const inOrder = await storeWith();
+    await inOrder.addFetched(
+      [
+        { session: A, seq: 3 },
+        { session: B, seq: 4 },
+      ],
+      4,
+    );
+    await inOrder.addFetched([{ session: A, seq: 9 }], 9);
+    // Another tab's stale page lands last here.
+    const stale = await storeWith();
+    await stale.addFetched(
+      [
+        { session: B, seq: 4 },
+        { session: A, seq: 9 },
+      ],
+      9,
+    );
+    await stale.addFetched([{ session: A, seq: 3 }], 4);
+    expect(await inOrder.loadHistory()).toEqual([A, B]);
+    expect(await stale.loadHistory()).toEqual([A, B]);
+  });
+
   test("the order lasts across reopening and later reads", async () => {
     const idb = new IDBFactory();
     const first = await openStore(idb);
@@ -416,10 +489,10 @@ describe("syncRunner with history", () => {
 
   test("a run reads what is new, then sends what is pending, and the next run asks only after the cursor", async () => {
     const store = await storeWith([a]);
-    const sync = runner(store, signedIn, server([synced(1, b)]).fetchPage);
+    const sync = runner(store, signedIn, server([synced(101, b)]).fetchPage);
     await sync.run();
     await sync.run();
-    expect(sync.events).toEqual(["fetch 0", "send 1", "fetch 1"]);
+    expect(sync.events).toEqual(["fetch 0", "send 1", `fetch ${101 - REREAD}`]);
     expect(sync.pulled).toEqual([
       [a, b],
       [a, b],
@@ -506,14 +579,14 @@ describe("syncRunner with history", () => {
 
   test("a read that stops after a page keeps that page and sends nothing until a read completes", async () => {
     const store = await storeWith([c]);
-    const rows = [synced(1, a), synced(2, b)];
+    const rows = [synced(101, a), synced(102, b)];
     let calls = 0;
     const sync = runner(store, signedIn, (after) => (calls++ === 1 ? Promise.reject(new TypeError("Failed to fetch")) : server(rows, 1).fetchPage(after)));
     await sync.run();
-    expect(sync.events).toEqual(["fetch 0", "fetch 1"]);
+    expect(sync.events).toEqual(["fetch 0", "fetch 101"]);
     expect(sync.pulled).toEqual([[a, c]]);
     await sync.run();
-    expect(sync.events).toEqual(["fetch 0", "fetch 1", "fetch 1", "send 1"]);
+    expect(sync.events).toEqual(["fetch 0", "fetch 101", `fetch ${101 - REREAD}`, "fetch 101", "send 1"]);
   });
 });
 

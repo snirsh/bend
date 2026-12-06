@@ -182,7 +182,7 @@ describe("GET /api/sessions", () => {
     });
   });
 
-  test("a session past a bound is sent with no sets, never cut down; a long name is only shortened", async () => {
+  test("a spreadsheet session past a bound is sent with no sets, never cut down; an app session is sent whole", async () => {
     const { tab, pg } = await signedIn();
     const long = "x".repeat(5000);
     const set = (order: number, id: string, weight: string) => `(${order}, '${id}', '${id}', 1, ${weight}::numeric, null::text, 10, null::int, true)`;
@@ -196,7 +196,7 @@ describe("GET /api/sessions", () => {
       Array.from({ length: 201 }, (_, i) => `(1, 'leg-press', 'Leg press', ${i + 1}, 100::numeric, null::text, 10, null::int, true)`).join(", "),
     );
     await sheetSession(pg, "named", "2026-11-22", "C", `(1, 'leg-press', '${long}', 1, 100::numeric, null::text, 10, null::int, true)`);
-    // A synced session with an id far past any catalog id, beside an ordinary one: POST accepts it.
+    // A synced session with an id far past any catalog id, beside an ordinary one: POST accepts it, so it reads back whole.
     const odd = session(day(326), "A", [ex(exerciseId(long), same(1, 50, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))]);
     expect((await tab.post("/api/sessions", file([odd]))).status).toBe(200);
 
@@ -207,10 +207,41 @@ describe("GET /api/sessions", () => {
       [2, true],
       [3, true],
       [4, false],
-      [5, true],
+      [5, false],
     ]);
     expect(body.sessions[3].sets).toEqual([
       { exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "x".repeat(200), setNo: 1, weight: 100, weightBasis: null, reps: 10, rir: null, done: true },
+    ]);
+    expect(body.sessions[4]).toEqual({
+      seq: 5,
+      date: odd.date,
+      label: "A",
+      letter: "A",
+      source: "sync",
+      tags: [],
+      // The id comes back whole; only the name, which no key holds, is shortened.
+      sets: appSets(odd).map((set) => ({ ...set, exerciseName: set.exerciseName.slice(0, 200) })),
+    });
+  });
+
+  test("a session with more than 10 tags is sent with no sets and no tags", async () => {
+    const { tab, pg } = await signedIn();
+    for (const [ref, count] of [
+      ["ten", 10],
+      ["eleven", 11],
+    ] as const) {
+      await pg.exec(`
+        with s as (
+          insert into sessions (source, source_ref, date, label, letter, tags)
+          values ('import_xlsx', '${ref}', '2026-11-20', 'A', 'A', array_fill('rough-night'::text, array[${count}])) returning id
+        )
+        insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, reps, done)
+        select s.id, 1, 'leg-press', 'Leg press', 1, 100, 10, true from s`);
+    }
+    const { body } = await tab.get("/api/sessions");
+    expect(body.sessions.map((s: { tags: string[]; sets: unknown[] | null }) => [s.tags.length, s.sets === null])).toEqual([
+      [10, false],
+      [0, true],
     ]);
   });
 

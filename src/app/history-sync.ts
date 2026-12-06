@@ -89,7 +89,10 @@ export const fromServer = (raw: unknown, today: CalendarDate): LoggedSession | n
   return { date, letter: raw.letter, exercises, tags: raw.tags.filter(isTag) };
 };
 
-/** True for a session dated after today by at most AHEAD_DAYS: the cursor waits before it. */
+/**
+ * True for a session dated after today by at most AHEAD_DAYS: the cursor waits before it. One dated further ahead is left
+ * out and the cursor moves past it, though a later read inside the REREAD window can still find it once its day comes.
+ */
 const isAhead = (raw: unknown, today: CalendarDate): boolean => {
   const date = isRecord(raw) ? dateOrNull(raw.date) : undefined;
   if (!date) return false;
@@ -120,7 +123,15 @@ export type Fetched = { readonly session: LoggedSession; readonly seq: number };
 /** At 50 sessions a page, 2,500 sessions a run. The next run goes on from the cursor. */
 const MAX_PAGES = 50;
 
-export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "addFetched">;
+/**
+ * Each read starts this many seqs before the cursor. Seqs are given out at insert but can commit out of order, so a session
+ * can become visible after one with a higher seq was read. One POST /api/sessions statement takes up to 25 seqs, so this
+ * covers two syncs from different devices committing out of order. A spreadsheet import, one large statement, that commits
+ * while a device reads is not covered. Rows this device already stored are skipped, so they are never mapped again.
+ */
+export const REREAD = 50;
+
+export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "loadReadSeqs" | "addFetched">;
 
 /** One GET /api/sessions request: the status and, for a 200, the body. */
 export type PageAnswer = { readonly status: number; readonly body: unknown };
@@ -136,14 +147,15 @@ export type Pull =
   | { readonly kind: "signed-out" };
 
 /**
- * Reads the sessions the server has after this device's cursor, page by page, and stores each page with its cursor in one
+ * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its cursor in one
  * transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page. The read is complete
  * at the last page. A session a little ahead of today (isAhead), which the cursor waits before, a failure after a stored
  * page, or the page cap leaves it partial, and a failure before any page is failed. `fetchPage` rejects or resolves null when
  * there is no answer.
  */
 export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
-  let after = await store.loadHistoryCursor();
+  let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
+  const known = await store.loadReadSeqs();
   let read = false;
   const stopped = async (): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory() } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES; pages++) {
@@ -152,9 +164,12 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped();
     read = true;
-    const waiting = page.rows.findIndex(({ raw }) => isAhead(raw, today));
-    const ready = waiting < 0 ? page.rows : page.rows.slice(0, waiting);
-    const cursor = ready.at(-1)?.seq;
+    // A row stored before is not mapped or dated again, so a later change to the rules or the clock cannot add it twice.
+    const fresh = page.rows.filter(({ seq }) => !known.has(seq));
+    const waiting = fresh.find(({ raw }) => isAhead(raw, today))?.seq;
+    const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
+    const ready = fresh.filter(before);
+    const cursor = page.rows.filter(before).at(-1)?.seq;
     if (cursor !== undefined) {
       await store.addFetched(
         ready.flatMap(({ raw, seq }): Fetched[] => {
@@ -165,7 +180,7 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
       );
     }
     // The sessions after one that waits are not read yet, so the read is not complete.
-    if (waiting >= 0) return stopped();
+    if (waiting !== undefined) return stopped();
     if (page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }

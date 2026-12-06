@@ -16,6 +16,8 @@ export type Store = {
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   /** The seq of the last server session this device has read, 0 before the first. */
   loadHistoryCursor(): Promise<number>;
+  /** The seqs of the server sessions this device has stored. */
+  loadReadSeqs(): Promise<ReadonlySet<number>>;
   /**
    * Adds the sessions read from the server that are not already stored, records each one's seq, marks every one synced and
    * moves the cursor forward to `cursor`, in one transaction: a session the server sent is never sent back to it. The history
@@ -101,6 +103,11 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const stored: unknown = await done(tx.objectStore(STATE).get(HISTORY_CURSOR));
         return typeof stored === "number" ? stored : 0;
       }),
+    loadReadSeqs: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const known: unknown = await done(tx.objectStore(STATE).get(SERVER_SEQS));
+        return new Set(isSeqs(known) ? Object.values(known) : []);
+      }),
     addFetched: (fetched, cursor) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
         const sessions = tx.objectStore(SESSIONS);
@@ -119,7 +126,12 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         state.put([...synced], SYNCED_KEYS);
         const known: unknown = await done(state.get(SERVER_SEQS));
         const seqs = new Map(isSeqs(known) ? Object.entries(known) : []);
-        for (const { session, seq } of fetched) seqs.set(sessionKey(session), seq);
+        // Two server rows can map to one session. It sits where the first is, so the lowest seq wins, whatever order the
+        // pages arrive in, even from a stale read in another tab.
+        for (const { session, seq } of fetched) {
+          const key = sessionKey(session);
+          seqs.set(key, Math.min(seqs.get(key) ?? seq, seq));
+        }
         state.put(Object.fromEntries(seqs), SERVER_SEQS);
         // Rewritten only when the order changes; otherwise the new sessions go at the end.
         const appended = [...stored, ...added];
