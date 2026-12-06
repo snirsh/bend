@@ -865,6 +865,10 @@ button:disabled {
 .slot-status svg {
   margin-bottom: 2px;
 }
+.slot-day {
+  display: block;
+  font-weight: 450;
+}
 .slot[data-state="next"] {
   border-color: var(--accent);
 }
