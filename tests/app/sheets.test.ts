@@ -261,6 +261,18 @@ describe("spreadsheet sessions, read apart from the app's history", () => {
     const counted = server(many);
     await pullSheets(capped, counted.fetchPage);
     expect(counted.asked.length).toBeLessThanOrEqual(1 + RETRY_PAGES);
+    // Failed requests count too, so a run that fails at every unread row still stops at RETRY_PAGES of them.
+    const cursor = await capped.loadSheetCursor();
+    const refusing = server(many);
+    let attempts = 0;
+    const failingRetries = async (after: number) => {
+      attempts++;
+      return after < cursor - REREAD ? Promise.reject(new TypeError("Failed to fetch")) : refusing.fetchPage(after);
+    };
+    expect(await pullSheets(capped, failingRetries)).toBe("failed");
+    expect(attempts).toBe(1 + RETRY_PAGES);
+    // A retry never moves the spreadsheet cursor back.
+    expect(await capped.loadSheetCursor()).toBe(cursor);
   });
 
   test("the row tried least is tried first, so one that never reads does not keep the others from their turn", async () => {

@@ -77,8 +77,8 @@ export type SyncStatus =
   | { readonly kind: "offline" };
 
 /**
- * A wake (the app back into view, back from the back-forward cache, or focused) within this long of a run that read
- * everything and left nothing to send starts no run. After any other run it starts one.
+ * A wake (the app back into view, back from the back-forward cache, or focused) within this long of a run that read the
+ * app's whole history and left nothing to send starts no run. After any other run it starts one.
  */
 export const WAKE_EVERY_MS = 10_000;
 
@@ -152,12 +152,13 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           const read = pull.kind === "complete" || (pull.kind === "partial" && !pull.failed);
           const complete = pull.kind === "complete";
           if (!signedOut) report(read ? { kind: "ok", complete, sheets: status.kind === "ok" ? status.sheets : "loading" } : { kind: "failed" });
-          let sent = false;
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
-            sent = run.delivery === "stored" || run.delivery === "nothing";
+            // A clean run of the app's history quiets wakes. Spreadsheet sessions never decide it: Retry and every other
+            // trigger read them again.
+            if (run.delivery === "stored" || run.delivery === "nothing") quietUntil = deps.clock() + WAKE_EVERY_MS;
           }
           // Spreadsheet sessions come last, apart and best-effort: whatever happens to them, the history above is read and
           // sent, and only the spreadsheet part of the status says so.
@@ -169,7 +170,6 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
               // Stopped at its page cap: it goes on at once, and the screen says it is still loading.
               if (sheets === "more") again = true;
               report({ kind: "ok", complete, sheets: sheets === "more" ? "loading" : sheets });
-              if (complete && sent && sheets === "loaded") quietUntil = deps.clock() + WAKE_EVERY_MS;
             }
           }
           if (signedOut) {

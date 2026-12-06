@@ -390,13 +390,15 @@ describe("syncRunner status", () => {
     expect(await sync.store.loadHistory()).toEqual([c]);
   });
 
-  test("a spreadsheet row that does not read fails only the spreadsheet part, and a wake reads again", async () => {
+  test("a spreadsheet row that does not read fails only the spreadsheet part: wakes stay quiet, and Retry reads again", async () => {
     const bare = { seq: 1, source: "import_xlsx", key: null };
     const sync = await watched([page([bare]), page([bare]), page([bare]), page([bare])], {}, [c]);
     await sync.run();
     expect(sync.statuses.at(-1)).toEqual(ok(true, "failed"));
     expect(sync.sent).toEqual([[c]]);
     await sync.run("wake");
+    expect(sync.reads()).toBe(2);
+    await sync.run();
     expect(sync.reads()).toBe(4);
   });
 
