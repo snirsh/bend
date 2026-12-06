@@ -24,11 +24,11 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
           <Logged session={logged} />
         ) : (
           <>
-            <div className="pair">
+            <div className="title">
               <h1>Session not found</h1>
+              <div className="sub">This session is not on this device.</div>
             </div>
-            <p className="now empty">This session is not on this device.</p>
-            <button className="tbtn block" type="button" onClick={onBack}>
+            <button className="btn btn-secondary" type="button" onClick={onBack}>
               Back to Progress
             </button>
           </>
@@ -40,14 +40,14 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
 
 const Logged = ({ session }: { session: LoggedSession }) => (
   <>
-    <div className="pair">
+    <div className="title">
       <h1>Session {session.letter}</h1>
       <div className="sub">
         {dayIn(session.date, today())} · {plural(setCount(session), "set")} · {plural(session.exercises.length, "move")}
         {session.tags.includes("rough-night") ? " · rough night" : ""}
       </div>
     </div>
-    <div className="logged">
+    <div className="card">
       {session.exercises.map((exercise, i) => (
         <ExerciseLog key={i} exercise={exercise} />
       ))}

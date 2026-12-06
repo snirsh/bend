@@ -578,11 +578,6 @@ button:disabled {
   font-size: 12px;
   color: var(--muted);
 }
-.done-card p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
 .notes {
   list-style: none;
   margin: 8px 0 0;
@@ -1174,55 +1169,32 @@ html:has(.app[data-tabs]) {
   border-bottom: 0;
 }
 
-/* Progress */
-.prog h2 {
-  margin: 6px 0;
-}
-.prog + .prog {
-  margin-top: 8px;
-}
-.empty {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-}
+/* Progress: a card per section, its rows in the Today card's language. */
 .lifts {
-  margin: 0;
-  padding: 0;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
 }
-/* The radio stretches over its row, so the whole row is the 44 px target and carries the focus ring. */
+/* The radio stretches over its row and 8 px past each end, so the whole row is the 44 px target and its focus ring clears the text. */
 .lift {
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: var(--touch);
-  padding: 0 12px;
-  font-size: 14px;
-  letter-spacing: -0.015em;
+  min-height: calc(var(--touch) + var(--border));
+  border-top: var(--border) solid var(--line);
+  font-size: var(--text-md);
+  letter-spacing: -0.02em;
   cursor: pointer;
-}
-.lift-detail + .lift,
-.lift + .lift {
-  min-height: calc(var(--touch) + 1px);
-  border-top: 1px solid var(--line);
 }
 .lift input {
   position: absolute;
-  inset: 0;
+  inset: 0 -8px;
   z-index: -1;
+  border-radius: 10px;
   cursor: pointer;
-}
-.lift:first-of-type input {
-  border-radius: var(--radius) var(--radius) 0 0;
-}
-.lift:last-child input {
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 .lift input:focus {
   outline: none;
@@ -1239,8 +1211,8 @@ html:has(.app[data-tabs]) {
   border-radius: 50%;
 }
 .lift input:checked + .lift-dot {
-  border-color: var(--fg);
-  background: var(--fg);
+  border-color: var(--accent);
+  background: var(--accent);
   box-shadow: inset 0 0 0 3px var(--surface);
 }
 @media (hover: hover) {
@@ -1257,12 +1229,13 @@ html:has(.app[data-tabs]) {
 .lift input:checked ~ .lift-name {
   font-weight: 600;
 }
-.lift .last {
+.lift .last,
+.history-row .last {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .lift-detail {
-  padding: 0 12px 12px 38px;
+  padding: 0 0 16px 26px;
 }
 .figure {
   margin: 0;
@@ -1273,16 +1246,19 @@ html:has(.app[data-tabs]) {
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
+.card-head + .figure {
+  margin-top: 12px;
+}
 .figure .unit {
   margin-left: 2px;
   font-family: var(--font);
-  font-size: 15px;
+  font-size: var(--text-md);
   letter-spacing: -0.02em;
   color: var(--muted);
 }
 .figure-sub {
   margin: 2px 0 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .spark {
@@ -1300,7 +1276,7 @@ html:has(.app[data-tabs]) {
   stroke-linecap: round;
 }
 .spark-end {
-  stroke: var(--fg);
+  stroke: var(--accent);
   stroke-width: 8px;
   stroke-linecap: round;
 }
@@ -1312,12 +1288,12 @@ html:has(.app[data-tabs]) {
 .weeks,
 .weeks-empty {
   height: 102px;
-  margin: 0;
+  margin: 12px 0 0;
 }
 .weeks-empty {
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .weeks {
@@ -1341,7 +1317,7 @@ html:has(.app[data-tabs]) {
   gap: 4px;
   min-width: 0;
 }
-/* The surface behind the number breaks the minimum line where it crosses. */
+/* The card fill behind the number breaks the minimum line where it crosses. */
 .wk-count {
   padding: 0 2px;
   background: var(--surface);
@@ -1360,7 +1336,7 @@ html:has(.app[data-tabs]) {
 }
 .weeks li[data-current] .wk-bar {
   background: none;
-  border: 1.5px dashed var(--fg);
+  border: 1.5px dashed var(--accent);
   border-bottom: 0;
 }
 .wk-day {
@@ -1384,91 +1360,72 @@ html:has(.app[data-tabs]) {
 }
 .history {
   list-style: none;
-  margin: 0;
+  margin: 12px 0 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
-.history li + li {
-  border-top: 1px solid var(--line);
+.history li {
+  border-top: var(--border) solid var(--line);
 }
+/* The row reaches 8 px past the dividers, so its hover fill and focus ring clear the text. */
 .history-row {
-  width: 100%;
+  width: calc(100% + 16px);
   min-height: var(--touch);
+  margin: 0 -8px;
+  padding: 0 8px;
   display: grid;
   grid-template-columns: 7.25em minmax(0, 1fr) auto 10px;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
-  font-size: 14px;
-  letter-spacing: -0.015em;
+  border-radius: 10px;
+  font-size: var(--text-md);
+  letter-spacing: -0.02em;
   text-align: left;
   touch-action: manipulation;
-}
-.history li:first-child .history-row {
-  border-top-left-radius: calc(var(--radius) - 1px);
-  border-top-right-radius: calc(var(--radius) - 1px);
-}
-.history li:last-child .history-row {
-  border-bottom-left-radius: calc(var(--radius) - 1px);
-  border-bottom-right-radius: calc(var(--radius) - 1px);
 }
 .history-row:focus-visible {
   outline-offset: -2px;
 }
 @media (hover: hover) {
   .history-row:hover {
-    background: color-mix(in srgb, var(--chip) 60%, var(--surface));
+    background: var(--chip);
   }
 }
 .history-date {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.history-row .last {
-  font-size: 12px;
-}
 .history-row svg {
   width: 10px;
   height: 10px;
   color: var(--muted);
 }
-.more-btn {
-  margin-top: 8px;
-}
 
-.logged {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.logged-ex {
-  padding: 10px 12px 8px;
-}
+/* Session detail: one card, an exercise per block, its sets in a table. */
 .logged-ex + .logged-ex {
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: var(--border) solid var(--line);
 }
 .logged-ex h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .set-table {
   width: 100%;
-  margin-top: 4px;
+  margin-top: 8px;
   table-layout: fixed;
   border-collapse: collapse;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 .set-table th,
 .set-table td {
-  height: 26px;
+  height: 32px;
   padding: 0;
   text-align: right;
 }
@@ -1477,9 +1434,9 @@ html:has(.app[data-tabs]) {
   text-align: left;
 }
 .set-table thead th {
-  height: 22px;
+  height: 24px;
   font-family: var(--font);
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1489,13 +1446,14 @@ html:has(.app[data-tabs]) {
   font-weight: 500;
   color: var(--muted);
 }
-.set-table tbody tr + tr {
-  border-top: 1px solid var(--line);
+.set-table tbody tr {
+  border-top: var(--border) solid var(--line);
 }
 
 .plan-now {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  margin-top: 12px;
+  padding-bottom: 12px;
+  border-bottom: var(--border) solid var(--line);
 }
 .plan-now h3 {
   margin: 0;
@@ -1506,6 +1464,9 @@ html:has(.app[data-tabs]) {
   color: var(--fg);
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.plan-now + .notes {
+  margin-top: 12px;
 }
 .review-head {
   display: flex;
