@@ -46,9 +46,7 @@ export const TrainerNotes = ({ notes }: { notes: readonly TrainerNote[] }) => {
 
 const PENDING: Readonly<Record<Exclude<Slot["status"], "done">, string>> = { next: "Next", open: "Open", optional: "Optional", missed: "Missed" };
 
-const dayOf = (date: CalendarDate): string => `${DAYS[weekday(date)].slice(0, 3)} ${dayOfMonth(date)}`;
-
-const statusOf = (slot: Slot): string => (slot.status === "done" ? `Done · ${dayOf(slot.date)}` : PENDING[slot.status]);
+const statusOf = (slot: Slot): string => (slot.status === "done" ? `Done · ${DAYS[weekday(slot.date)].slice(0, 3)} ${dayOfMonth(slot.date)}` : PENDING[slot.status]);
 
 const chevron = (
   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
@@ -134,15 +132,7 @@ export const Week = ({ history, session, notes, returnSlot, onPreview, onProgres
                     {MARK[slot.status]}
                   </span>{" "}
                   <span className="slot-status">
-                    <span>
-                      {slot.status === "done" ? (
-                        <>
-                          <span className="slot-day">{dayOf(slot.date)}</span>Done
-                        </>
-                      ) : (
-                        PENDING[slot.status]
-                      )}
-                    </span>
+                    <span>{statusOf(slot)}</span>
                     {chevron}
                   </span>
                 </button>

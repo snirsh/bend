@@ -216,6 +216,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const tabs = phase.kind === "week" && !signInShown;
   const next = tabs ? nextPreview(phase.history, activePlan, DEFAULT_WEEK, today()) : null;
   const select = (tab: Tab) => {
+    // A tab opens its screen at the top, where its heading takes focus.
+    window.scrollTo(0, 0);
     if (tab === "today") setView({ kind: "week" });
     else if (tab === "history") setView({ kind: "progress" });
     else if (next) setView({ kind: "preview", ...next });

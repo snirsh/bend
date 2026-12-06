@@ -854,7 +854,8 @@ button:disabled {
 }
 .slot-status {
   align-items: flex-end;
-  font-size: 12px;
+  gap: 2px;
+  font-size: var(--text-xs);
   font-weight: 550;
   line-height: 14px;
   letter-spacing: -0.01em;
@@ -864,10 +865,6 @@ button:disabled {
 }
 .slot-status svg {
   margin-bottom: 2px;
-}
-.slot-day {
-  display: block;
-  font-weight: 450;
 }
 .slot[data-state="next"] {
   border-color: var(--accent);
@@ -970,7 +967,9 @@ button:disabled {
   letter-spacing: -0.02em;
   touch-action: manipulation;
 }
+/* The transparent border shows as the pill's edge in forced colors. */
 .btn-primary {
+  border: var(--border) solid transparent;
   background: var(--accent);
   color: var(--accent-ink);
 }
@@ -990,6 +989,10 @@ button:disabled {
 }
 
 /* Tab bar: fixed to the bottom of the 430 px app column. The column keeps room for it, so it covers nothing. */
+/* Focus and scrollIntoView stop short of the bar. */
+html:has(.app[data-tabs]) {
+  scroll-padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+}
 .app[data-tabs] {
   padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
 }
@@ -1040,6 +1043,14 @@ button:disabled {
 @media (hover: hover) {
   .tab:not([aria-current], :disabled):hover {
     color: var(--fg);
+  }
+}
+/* Forced colors drop background fills, which would erase the next dot and the current tab's underline. */
+@media (forced-colors: active) {
+  .dot,
+  .tab[aria-current]::after {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }
 

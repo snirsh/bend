@@ -30,12 +30,12 @@ Scheme-free tokens:
 | `--radius-card`                                                 | 16 px                    | Cards and tiles.                                                      |
 | `--radius-pill`                                                 | 999 px                   | Pill buttons and chips.                                               |
 | `--radius`                                                      | 14 px                    | Cards on screens not yet restyled.                                    |
-| `--border`                                                      | 1 px                     | Every border width.                                                   |
+| `--border`                                                      | 1 px                     | Card, tile, button and divider borders.                               |
 | `--touch`                                                       | 44 px                    | The smallest target for any control.                                  |
 | `--column`                                                      | 430 px                   | Width of the app column, which the tab bar lines up with.             |
 | `--tabbar`                                                      | 57 px                    | Height of the tab bar, kept free at the foot of the app column.       |
 
-Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
+Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text on This Week uses `--dim`, never opacity, so it keeps its contrast. The workout screen still dims its placeholder and disabled controls with opacity, which its restyle will replace.
 
 The move posters in `public/moves` are drawn with `--fg`, `--muted`, `--line` and `--surface`. After a change to any of them, run `bun run posters`, or the loop's first frame stops matching its poster.
 
@@ -61,7 +61,7 @@ This Week is the first screen built on these patterns. The other screens keep th
 
 **Note card.** `TrainerNotes`, on This Week, the preview and the workout. The heading, Trainer notes, is in `--lime`. Each note keeps its line breaks and shows the day it was written.
 
-**Tab bar.** `TabBar` (`src/app/ui/TabBar.tsx`) is a `<nav>` of three buttons, Today, Up next and History, fixed to the bottom of the 430 px app column above the safe area. The current tab is white with a short `--accent` underline and carries `aria-current="page"`. The others are `--muted`. The app column keeps the bar's height free at its foot, so the bar covers nothing. The bar comes after the footer in the page, so focus reaches it last, where it shows. It shows on This Week, the preview, Progress and a past session, and nowhere else: not in a workout, on the finished screen, on sign-in or setup, or when storage failed.
+**Tab bar.** `TabBar` (`src/app/ui/TabBar.tsx`) is a `<nav>` of three buttons, Today, Up next and History, fixed to the bottom of the 430 px app column above the safe area. The current tab is `--fg` with a short `--accent` underline and carries `aria-current="page"`. The others are `--muted`. The app column keeps the bar's height free at its foot, so the bar covers nothing. The bar comes after the footer in the page, so focus reaches it last, where it shows. It shows on This Week, the preview, Progress and a past session, and nowhere else: not in a workout, on the finished screen, on sign-in or setup, or when storage failed.
 
 | Tab     | Opens                                                                      | Current on                                                       |
 | ------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -73,4 +73,4 @@ Up next is the session Start opens. When the engine refuses the history, it is t
 
 **Buttons.** `.btn` is a full-width pill, 52 px tall. `.btn-primary` fills with `--accent` and writes in `--accent-ink`. `.btn-secondary` is outlined in `--line`. A screen shows at most one primary button.
 
-**Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles sit under `@media (hover: hover)`, and reduced motion turns off every transition.
+**Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles on This Week and the tab bar sit under `@media (hover: hover)`, and reduced motion turns off every transition. In forced colors the next dot and the current tab's underline draw in `CanvasText`, and the primary pill keeps a border.

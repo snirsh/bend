@@ -5,12 +5,17 @@ import {
   mockServer,
   openPreview,
   openWeek,
+  openProgress,
   openWorkout,
   PREVIEW_DAY,
   PREVIEW_SESSIONS,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
   sessionOn,
   tab,
   tabBar,
+  trainerFeed,
+  trainerNote,
   weekHeading,
 } from "./helpers.ts";
 
@@ -154,4 +159,79 @@ test("at 1280 px the bar lines up with the 430 px app column", async ({ page }) 
   expect(bar.x).toBe(column.x);
   expect(bar.width).toBe(column.width);
   expect(bar.y + bar.height).toBe(800);
+});
+
+/** The labels of focused controls the tab bar overlaps while Tab walks the page, the bar's own buttons aside. */
+const coveredWhileTabbing = async (page: Page, presses: number) => {
+  const covered = new Set<string>();
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press("Tab");
+    const name = await page.evaluate(() => {
+      const el = document.activeElement;
+      const bar = document.querySelector(".tabbar");
+      if (!(el instanceof HTMLElement) || !bar || el === document.body || bar.contains(el)) return null;
+      const box = el.getBoundingClientRect();
+      // Under 1 px is subpixel rounding at the foot of the page, not a covered control.
+      return box.bottom - bar.getBoundingClientRect().top >= 1 ? (el.getAttribute("aria-label") ?? el.textContent ?? "").trim() : null;
+    });
+    if (name) covered.add(name);
+  }
+  return [...covered];
+};
+
+for (const viewport of [
+  { width: 320, height: 568 },
+  { width: 390, height: 844 },
+  { width: 844, height: 390 },
+]) {
+  test(`at ${viewport.width}x${viewport.height}, Tab never leaves a focused control under the bar on This Week, a preview or Progress`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await mockServer(page, "signed-in", trainerFeed(trainerNote("n1", "2026-01-06", "Line one\nLine two\nLine three", { letter: "B" })));
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    expect(await coveredWhileTabbing(page, 20)).toEqual([]);
+    await openPreview(page, "Session B, Next");
+    expect(await coveredWhileTabbing(page, 20)).toEqual([]);
+    await tab(page, "History").click();
+    expect(await coveredWhileTabbing(page, 30)).toEqual([]);
+  });
+}
+
+test("back from an old session focuses its row clear of the bar", async ({ page }) => {
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  await openProgress(page);
+  const sessions = page.getByRole("region", { name: "Sessions", exact: true });
+  await sessions.getByRole("button", { name: "Show all 14 sessions" }).click();
+  const row = sessions.getByRole("button", { name: "Nov 17, 2025, Session A, 6 sets", exact: true });
+  await row.click();
+  await page.getByRole("button", { name: "Progress", exact: true }).click();
+  await expect(row).toBeFocused();
+  const [rowBox, barBox] = [await row.boundingBox(), await tabBar(page).boundingBox()];
+  expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+});
+
+test("a tab picked at the foot of a long screen opens the next one at its top, heading in view", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  const toFoot = () => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await toFoot();
+  await tab(page, "History").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeInViewport();
+  await toFoot();
+  await tab(page, "Today").click();
+  await expect(weekHeading(page)).toBeFocused();
+  await expect(weekHeading(page)).toBeInViewport();
+});
+
+test("in forced colors the next dot, the current tab's underline and the Start pill's edge still show", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  const seen = await page.evaluate(() => {
+    const canvas = getComputedStyle(document.body).backgroundColor;
+    const dot = getComputedStyle(document.querySelector('.slot[data-state="next"] .dot')!).backgroundColor;
+    const underline = getComputedStyle(document.querySelector('.tab[aria-current="page"]')!, "::after").backgroundColor;
+    const start = getComputedStyle(document.querySelector(".btn-primary")!);
+    return { dot: dot !== canvas, underline: underline !== canvas, edge: start.borderTopStyle !== "none" && start.borderTopColor !== canvas };
+  });
+  expect(seen).toEqual({ dot: true, underline: true, edge: true });
 });
