@@ -55,13 +55,13 @@ This Week is the first screen built on these patterns. The other screens keep th
 | `next`       | Dot   | Card fill, `--accent` border and status text. |
 | `open`       | None  | Dashed border, no fill: still to come.        |
 | `optional`   | None  | Dashed border, no fill: still to come.        |
-| `missed`     | Dash  | No fill, every part in `--dim`.               |
+| `missed`     | Dash  | No fill, text and marks in `--dim`.           |
 
 **Today card.** The card under the tiles. Its heading is the day: Training day with an `--accent` dot, Rest day, or Done for today. The next session's letter sits large on the right, then `Session B`, then its moves with `<Dose>` (`src/app/ui/Dose.tsx`), the same sets × reps the preview shows, from the same `previewDay`. Start follows `todaysStart`: the primary button on a training day with nothing logged, the secondary button on any other day, and no button when the plan day has no moves. When the engine refuses the history, its message replaces the card.
 
 **Note card.** `TrainerNotes`, on This Week, the preview and the workout. The heading, Trainer notes, is in `--lime`. Each note keeps its line breaks and shows the day it was written.
 
-**Tab bar.** `TabBar` (`src/app/ui/TabBar.tsx`) is a `<nav>` of three buttons, Today, Up next and History, fixed to the bottom of the 430 px app column above the safe area. The current tab is `--fg` with a short `--accent` underline and carries `aria-current="page"`. The others are `--muted`. The app column keeps the bar's height free at its foot, so the bar covers nothing. The bar comes after the footer in the page, so focus reaches it last, where it shows. It shows on This Week, the preview, Progress and a past session, and nowhere else: not in a workout, on the finished screen, on sign-in or setup, or when storage failed.
+**Tab bar.** `TabBar` (`src/app/ui/TabBar.tsx`) is a `<nav>` of three buttons, Today, Up next and History, fixed to the bottom of the 430 px app column above the safe area. The current tab is `--fg` with a short `--accent` underline and carries `aria-current="page"`. The others are `--muted`, and a disabled Up next is `--dim`. The app column keeps the bar's height free at its foot, so the bar covers nothing. The bar comes after the footer in the page, so focus reaches it last, where it shows. It shows on This Week, the preview, Progress and a past session, and nowhere else: not in a workout, on the finished screen, on sign-in or setup, or when storage failed.
 
 | Tab     | Opens                                                                      | Current on                                                       |
 | ------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
