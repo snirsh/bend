@@ -202,10 +202,10 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   // Before paint, so This Week never shows the old plan for a frame once a workout is done.
   // Every read is recorded, whatever the screen: keyed on `feed`, a new object per read, so the same answer read again,
   // null included, writes again after a failed write. What shows changes only between workouts, before paint.
-  const { active, latest, offerPlan, showLatest } = base;
+  const { active, latest, recordPlan, showLatest } = base;
   useEffect(() => {
-    if (feed.activePlan !== undefined) offerPlan(feed.activePlan);
-  }, [feed, offerPlan]);
+    if (feed.activePlan !== undefined) recordPlan(feed.activePlan);
+  }, [feed, recordPlan]);
   useLayoutEffect(() => {
     if (showsLatest(active, latest, screen)) showLatest();
   }, [active, latest, screen, showLatest]);

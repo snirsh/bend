@@ -147,11 +147,10 @@ test("a resumed workout keeps the plan it started from when the device has since
   await logPrefilled(page);
   await expect(page.getByText("kg · ±2", { exact: true })).toBeVisible();
 
-  // Another tab stores a newer revision that renames the move and steps it by 2.5 kg.
+  // Another tab stores a revision that renames the move and steps it by 2.5 kg.
   const other = {
     ...FIRST,
     id: "rev-3",
-    createdAt: "2026-01-05T12:00:00.000Z",
     plan: { ...FIRST.plan, catalog: FIRST.plan.catalog.map((e) => ({ ...e, name: `${e.name} (other)`, equipment: "barbell" })) },
   };
   await storePlan(page, other);
@@ -164,10 +163,10 @@ test("a resumed workout keeps the plan it started from when the device has since
   await page.getByRole("button", { name: /^Tap again to save/ }).click();
   await expect(page.locator(".saved li span").first()).toHaveText("Goblet squat");
 
-  // The newer stored plan applies after the workout. The feed's older answer does not replace it.
+  // After the workout, This Week runs on the feed's answer, which replaced what the other tab stored.
   await page.getByRole("button", { name: "Back to this week" }).click();
-  await expect(todayMoves(page)).toHaveText([/^Goblet squat \(other\)/, /^Push-up \(other\)/]);
-  expect(await savedPlanId(page)).toBe("rev-3");
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat2/, /^Push-up2/]);
+  expect(await savedPlanId(page)).toBe("rev-1");
 });
 
 test("a plan the feed withdrew stays gone: a write that failed is made by the next load, and an offline start then opens without it", async ({ page, context }) => {

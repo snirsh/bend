@@ -10,17 +10,9 @@ import { isRecord } from "./reads.ts";
  */
 export type ActivePlan = {
   readonly id: string;
-  /** ISO timestamp. With the id, it orders revisions as the server does (server/trainer.ts LATEST_ACTIVE). */
-  readonly createdAt: string;
   readonly trainingDays: WeekSettings["trainingDays"];
   readonly slotsPerWeek: PerWeek;
   readonly plan: RevisionPlan;
-};
-
-/** In one format, so two of them compare as strings. */
-const timestamp = (v: unknown, path: string): string => {
-  const ms = Date.parse(text(v, path));
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : bad(path, "must be an ISO timestamp");
 };
 
 const readActivePlan = (v: unknown): ActivePlan => {
@@ -28,7 +20,6 @@ const readActivePlan = (v: unknown): ActivePlan => {
   const { minSessionsPerWeek, ...engine } = object(v.plan, "plan", ["catalog", "days", "bridgeSwaps"], ["minSessionsPerWeek"]);
   return {
     id: text(v.id, "id"),
-    createdAt: timestamp(v.createdAt, "createdAt"),
     trainingDays: readTrainingDays(v.trainingDays, "trainingDays"),
     slotsPerWeek: integer(v.slotsPerWeek, "slotsPerWeek", 1, 5) as PerWeek,
     plan: {
@@ -58,46 +49,30 @@ export const parseFeedActivePlan = (body: unknown): ActivePlan | null | undefine
   return body.activePlan === null ? null : (parseActivePlan(body.activePlan) ?? undefined);
 };
 
-type RevisionKey = Pick<ActivePlan, "id" | "createdAt">;
-
-const newer = (a: RevisionKey, b: RevisionKey): boolean => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id);
-
-/** What the device stores: the newest plan a feed read gave, or none, after the newest revision a read withdrew. */
-export type StoredPlan = { readonly kind: "plan"; readonly plan: ActivePlan } | { readonly kind: "none"; readonly after: RevisionKey | null };
-
-/** A stored record as it was written, or null for none at all or one that does not parse. */
-export const parseStoredPlan = (v: unknown): StoredPlan | null => {
-  if (!isRecord(v)) return null;
-  if (v.kind === "plan") {
-    const plan = parseActivePlan(v.plan);
-    return plan && { kind: "plan", plan };
-  }
-  if (v.kind !== "none") return null;
-  if (v.after === null) return { kind: "none", after: null };
-  if (!isRecord(v.after) || typeof v.after.id !== "string" || typeof v.after.createdAt !== "string") return null;
-  const ms = Date.parse(v.after.createdAt);
-  return Number.isFinite(ms) ? { kind: "none", after: { id: v.after.id, createdAt: new Date(ms).toISOString() } } : null;
-};
-
-export const planOf = (stored: StoredPlan | null): ActivePlan | null => (stored?.kind === "plan" ? stored.plan : null);
-
 /**
- * What to store once a successful feed read says `answer`, given what is stored, or null to keep it. A plan replaces only an
- * older revision, so a tab with an older answer cannot undo a newer one. No plan withdraws whatever plan is stored, and
- * after that only a newer revision is stored again.
+ * What the device stores: the last successful feed read's answer. The server decides the active plan, so every successful
+ * read replaces it, and a tab with an older answer is put right by its own next read.
  */
-export const nextStored = (stored: StoredPlan | null, answer: ActivePlan | null): StoredPlan | null => {
-  if (answer === null) {
-    if (stored?.kind === "plan") return { kind: "none", after: { id: stored.plan.id, createdAt: stored.plan.createdAt } };
-    return stored ? null : { kind: "none", after: null };
+export type StoredPlan = { readonly kind: "plan"; readonly plan: ActivePlan } | { readonly kind: "none" };
+
+/** The plan in a stored record, or null for none, no record, or one that does not parse. */
+export const storedPlan = (v: unknown): ActivePlan | null => (isRecord(v) && v.kind === "plan" ? parseActivePlan(v.plan) : null);
+
+/**
+ * The plan a new workout starts on. It waits for `written`, the last feed answer's write, then reads what is stored, which
+ * is that answer or a later one another tab wrote. When the write or the read failed, it is `latest`, the last answer read.
+ */
+export const planToStart = async (written: Promise<boolean>, read: () => Promise<ActivePlan | null>, latest: ActivePlan | null): Promise<ActivePlan | null> => {
+  if (!(await written)) return latest;
+  try {
+    return await read();
+  } catch {
+    return latest;
   }
-  if (stored?.kind === "plan") return newer(answer, stored.plan) ? { kind: "plan", plan: answer } : null;
-  if (stored?.kind === "none" && stored.after && !newer(answer, stored.after)) return null;
-  return { kind: "plan", plan: answer };
 };
 
 /**
- * Whether `screen` shows `latest`, the newest plan the device knows, in place of `shown`. Like a new build (auto-update.ts),
+ * Whether `screen` shows `latest`, the last plan a feed read gave, in place of `shown`. Like a new build (auto-update.ts),
  * it shows at once between workouts and waits through a workout and its finished screen, so a workout never swaps its
  * moves. A revision is never edited, so the same id is the same plan.
  */
