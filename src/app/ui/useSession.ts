@@ -6,7 +6,7 @@ import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
 import { openStore, type Store } from "../storage.ts";
 import { today } from "../today.ts";
-import { planToStart, weekOf, type ActivePlan, type LastAnswer } from "../trainer-plan.ts";
+import { weekOf, type ActivePlan } from "../trainer-plan.ts";
 import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress } from "../workout.ts";
 
 /** The built-in split is empty, so until the trainer's plan arrives the dev fixture runs in development. */
@@ -58,6 +58,19 @@ export const finishLoggedSession = async (
 };
 
 const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
+
+/**
+ * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
+ * a plan a finished workout held back applies to it. When the engine refuses the history, This Week stays and shows why.
+ */
+export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
+  if (now.kind !== "week" && now.kind !== "finished") return now;
+  try {
+    return { kind: "active", history: now.history, workout: fresh(now.history, held?.plan ?? fallbackPlan) };
+  } catch {
+    return { kind: "week", history: now.history };
+  }
+};
 
 /**
  * Where the app is on load: a workout with sets logged today resumes, so a reload mid-set lands on the set; otherwise
@@ -113,7 +126,6 @@ export const useSession = () => {
       setStore(s);
       setActive(cached);
       setLatest(cached);
-      last.current = { plan: cached, written: Promise.resolve(true) };
       setEarlier(names);
       setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
     })().catch((e: unknown) => {
@@ -195,21 +207,11 @@ export const useSession = () => {
     if (plan) setEarlier((now) => new Map([...now, ...plan.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
   }, []);
 
-  // The last answer this tab read and its write, so a workout that starts while it is on its way waits for it.
-  const last = useRef<LastAnswer>({ plan: null, written: Promise.resolve(true) });
-
   /** Stores a successful feed read's answer, which shows between workouts. A failed write still uses it, and the next read writes again. */
   const recordPlan = useCallback(
     (answer: ActivePlan | null) => {
       if (!store) return;
-      const written = store.recordPlan(answer).then(
-        () => true,
-        (e: unknown) => {
-          console.warn("bend: the trainer's plan was not stored on this device.", e);
-          return false;
-        },
-      );
-      last.current = { plan: answer, written };
+      store.recordPlan(answer).catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e));
       learn(answer);
     },
     [store, learn],
@@ -218,27 +220,13 @@ export const useSession = () => {
   /** Shows the last answer. App calls it between workouts only. */
   const showLatest = useCallback(() => setActive(latest), [latest]);
 
-  /** Starts the next session on the plan stored last, by this tab or another (planToStart): a new workout is between workouts too. */
-  const startNext = useCallback(async () => {
-    if (!store || (phase.kind !== "week" && phase.kind !== "finished")) return;
-    const next = await planToStart(
-      () => last.current,
-      () => store.loadPlan(),
-    );
-    learn(next);
-    setActive(next);
-    // Onto the phase as it is now: a second tap while the plan was read has already started the workout.
-    setPhase((now) => {
-      if (now.kind !== "week" && now.kind !== "finished") return now;
-      savingNow.current = false;
-      try {
-        return { kind: "active", history: now.history, workout: fresh(now.history, next?.plan ?? fallbackPlan) };
-      } catch {
-        // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
-        return { kind: "week", history: now.history };
-      }
-    });
-  }, [store, phase.kind, learn]);
+  /** Starts the next session on the last answer, shown at the same time if a workout held it back. */
+  const startNext = useCallback(() => {
+    if (phase.kind !== "week" && phase.kind !== "finished") return;
+    savingNow.current = false;
+    setActive(latest);
+    setPhase(startPhase(phase, latest));
+  }, [phase, latest]);
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {

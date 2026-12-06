@@ -2,7 +2,9 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import type { Screen } from "../../src/app/auto-update.ts";
 import { openStore } from "../../src/app/storage.ts";
-import { parseFeedActivePlan, planToStart, showsLatest, weekOf, type ActivePlan, type LastAnswer } from "../../src/app/trainer-plan.ts";
+import { parseFeedActivePlan, showsLatest, weekOf, type ActivePlan } from "../../src/app/trainer-plan.ts";
+import { today } from "../../src/app/today.ts";
+import { startPhase, type Phase } from "../../src/app/ui/useSession.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 
 /** A generic two-move plan, as plan_revisions.plan holds it. */
@@ -203,75 +205,25 @@ describe("the plan stored on the device", () => {
   });
 });
 
-describe("planToStart", () => {
-  const answered = (plan: ActivePlan | null, written = Promise.resolve(true)): LastAnswer => ({ plan, written });
-
-  test("starts on an answer still being written", async () => {
-    const store = await openStore(new IDBFactory());
-    await store.recordPlan(first);
-    const last = answered(
-      second,
-      store.recordPlan(second).then(() => true),
-    );
-    expect(
-      await planToStart(
-        () => last,
-        () => store.loadPlan(),
-      ),
-    ).toEqual(second);
+describe("startPhase", () => {
+  const finished = (plan: ActivePlan): Phase => ({
+    kind: "finished",
+    history: [],
+    session: { date: today(), letter: "A", exercises: [], tags: [] },
+    plan: plan.plan,
   });
 
-  test("starts on a later answer another tab stored, a plan or none, not the one this tab last read", async () => {
-    const idb = new IDBFactory();
-    const [tab, otherTab] = [await openStore(idb), await openStore(idb)];
-    await tab.recordPlan(first);
-    const mine = answered(first);
-    await otherTab.recordPlan(second);
-    expect(
-      await planToStart(
-        () => mine,
-        () => tab.loadPlan(),
-      ),
-    ).toEqual(second);
-    await otherTab.recordPlan(null);
-    expect(
-      await planToStart(
-        () => mine,
-        () => tab.loadPlan(),
-      ),
-    ).toBeNull();
+  test("Start next session on Finished starts on the plan a finished workout held back, not the one it ran on", () => {
+    const started = startPhase(finished(first), second);
+    if (started.kind !== "active") throw new Error("the workout should start");
+    expect(started.workout.plan).toEqual(second.plan);
+    expect(started.workout.prescription.exercises.map((e) => e.name)).toEqual(["Split squat", "Push-up"]);
   });
 
-  test("starts on an answer that lands while the store is read, not the older one stored", async () => {
-    const store = await openStore(new IDBFactory());
-    await store.recordPlan(first);
-    let last = answered(first);
-    const read = async () => {
-      const stored = await store.loadPlan();
-      last = answered(second);
-      return stored;
-    };
-    expect(await planToStart(() => last, read)).toEqual(second);
-  });
-
-  test("starts on the last answer read when its write failed, or the stored plan cannot be read", async () => {
-    const idb = new IDBFactory();
-    const store = await openStore(idb);
-    await store.recordPlan(first);
-    expect(
-      await planToStart(
-        () => answered(second, Promise.resolve(false)),
-        () => store.loadPlan(),
-      ),
-    ).toEqual(second);
-    await putRaw(idb, { kind: "plan", plan: { id: "rev-9" } });
-    expect(
-      await quietly(() =>
-        planToStart(
-          () => answered(second),
-          () => store.loadPlan(),
-        ),
-      ),
-    ).toEqual(second);
+  test("with no trainer plan it starts on the built-in one, and it starts nothing during a workout", () => {
+    const started = startPhase({ kind: "week", history: [] }, null);
+    if (started.kind !== "active") throw new Error("the workout should start");
+    expect(started.workout.plan?.catalog).not.toContainEqual(first.plan.catalog[0]);
+    expect(startPhase(started, second)).toBe(started);
   });
 });

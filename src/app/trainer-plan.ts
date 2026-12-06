@@ -63,26 +63,6 @@ export const storedPlan = (v: unknown): ActivePlan | null => {
   return plan;
 };
 
-/** The last feed answer this tab read, and its write: true once stored, false when it failed. Replaced on every read. */
-export type LastAnswer = { readonly plan: ActivePlan | null; readonly written: Promise<boolean> };
-
-/**
- * The plan a new workout starts on. It waits for the last answer's write, then reads what is stored: that answer, or a later
- * one another tab wrote. It is the last answer itself when the write or the read failed, or when a newer answer landed
- * while the store was read.
- */
-export const planToStart = async (last: () => LastAnswer, read: () => Promise<ActivePlan | null>): Promise<ActivePlan | null> => {
-  const before = last();
-  if (!(await before.written)) return last().plan;
-  let stored: ActivePlan | null;
-  try {
-    stored = await read();
-  } catch {
-    return last().plan;
-  }
-  return last() === before ? stored : last().plan;
-};
-
 /**
  * Whether `screen` shows `latest`, the last plan a feed read gave, in place of `shown`. Like a new build (auto-update.ts),
  * it shows at once between workouts and waits through a workout and its finished screen, so a workout never swaps its
