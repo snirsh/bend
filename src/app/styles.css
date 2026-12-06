@@ -1637,6 +1637,7 @@ html:has(.app[data-tabs]) {
 .ex-name {
   padding: 14px 6px 4px;
   margin: -14px -6px -4px;
+  vertical-align: top;
   border-radius: 10px;
   text-decoration: underline dotted var(--muted);
   text-decoration-thickness: 2px;
