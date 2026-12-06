@@ -48,7 +48,8 @@ const fold = (exercise: Exercise, state: State, sets: readonly LoggedSet[]): Sta
 /**
  * Whether a set reached its target: the target reps or more at the prescribed weight or heavier. In a normal session, the
  * only kind progression counts, a target at the top of the range is the one that moves the weight up, so the set must also
- * top it as `outcome` asks. With no weight prescribed yet, reps alone decide.
+ * top it as `outcome` asks. With no weight prescribed yet only the weight comparison is skipped: the reps and that RIR rule
+ * still apply.
  */
 export const hitsTarget = (set: LoggedSet, { weight, targetReps, repRange }: Pick<PrescribedExercise, "weight" | "targetReps" | "repRange">, mode: Mode): boolean =>
   set.weight >= (weight ?? 0) && set.reps >= targetReps && (mode !== "normal" || targetReps < repRange.max || tops(set, repRange.max));

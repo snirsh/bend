@@ -449,7 +449,8 @@ export const savedSyncedKeys = (page: Page) =>
  */
 export const holdWrites = (page: Page, store: "state" | "sessions") =>
   page.evaluate((store) => {
-    const w = window as unknown as { releaseWrites?: boolean };
+    const w = window as unknown as { releaseWrites?: boolean; writesHeard?: number };
+    w.writesHeard = 0;
     const transaction = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
       const tx = transaction.apply(this, args);
@@ -464,13 +465,20 @@ export const holdWrites = (page: Page, store: "state" | "sessions") =>
           },
         });
         tx.addEventListener("complete", (e) => {
-          const deliver = () => (w.releaseWrites ? heard?.call(tx, e) : setTimeout(deliver, 10));
+          const deliver = () => {
+            if (!w.releaseWrites) return void setTimeout(deliver, 10);
+            heard?.call(tx, e);
+            w.writesHeard! += 1;
+          };
           deliver();
         });
       }
       return tx;
     } as IDBDatabase["transaction"];
   }, store);
+
+/** How many held writes the app has heard commit since `holdWrites`. */
+export const writesHeard = (page: Page) => page.evaluate(() => (window as unknown as { writesHeard?: number }).writesHeard ?? 0);
 
 export const releaseWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { releaseWrites?: boolean }).releaseWrites = true));
 

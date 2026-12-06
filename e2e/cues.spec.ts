@@ -16,6 +16,7 @@ import {
   repsInput,
   savedWorkout,
   weightInput,
+  writesHeard,
 } from "./helpers.ts";
 
 const HIP = "Reduce depth or range if you feel hip discomfort.";
@@ -248,7 +249,10 @@ test("the next set's dialog opens while the last set is still saving, and its wr
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await releaseWrites(page);
-  await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(1);
+  // The commit lands before the app hears of it, so wait for the app to hear it and render what follows.
+  await expect.poll(() => writesHeard(page)).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect((await savedWorkout(page))?.logged.length).toBe(1);
   await expect(dialog).toBeVisible();
 });
 

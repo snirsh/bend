@@ -4,7 +4,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { logSetButton, mockServer, openWorkout, planRevision, trainerFeed } from "./helpers.ts";
+import { logSetButton, mockServer, openWorkout, planRevision, savedHistory, trainerFeed } from "./helpers.ts";
 import { serverSessions, syncedSession } from "./server-history.ts";
 
 const OUT = process.env.PROOF_OUT ?? join(process.env.HOME ?? ".", "work/bend-trainer/shots/fast-workout");
@@ -27,6 +27,7 @@ for (const commitMs of [0, 150]) {
     await page.goto("/");
     expect(await page.locator('script[src*="@vite/client"]').count()).toBe(0);
     await expect(page.getByText("Goblet squat").first()).toBeVisible();
+    await expect.poll(async () => (await savedHistory(page)).length).toBe(1);
     await openWorkout(page);
     await expect(page.getByLabel("Weight", { exact: true })).toHaveValue("24");
     // Only the workout's own writes are slowed: the history read before it lands as usual.
