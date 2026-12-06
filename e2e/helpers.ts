@@ -362,6 +362,9 @@ export const weightInput = (page: Page) => page.getByLabel("Weight", { exact: tr
 export const repsInput = (page: Page) => page.getByLabel("Reps", { exact: true });
 export const logSetButton = (page: Page) => page.getByRole("button", { name: "Log set" });
 
+/** The sets shown done under `move` in the workout's day list. */
+export const doneSets = (page: Page, move: string) => page.locator(".day > li", { has: page.getByText(move, { exact: true }) }).locator('.pill[data-state="done"]');
+
 /** Logs the current set with whatever is prefilled, typing a weight when there is none. */
 export const logPrefilled = async (page: Page, fallbackWeight = 40) => {
   const done = page.locator('.pill[data-state="done"]');
@@ -371,8 +374,9 @@ export const logPrefilled = async (page: Page, fallbackWeight = 40) => {
   const rir = page.getByRole("radio", { checked: true });
   if ((await rir.count()) === 0) await page.getByRole("radio", { name: "2", exact: true }).click();
   await logSetButton(page).click();
-  // A set counts as logged once its write commits and the ticker shows it done.
+  // The set shows done at once. It counts as logged once its write has committed too, so a reload keeps it.
   await expect(done).toHaveCount(before + 1);
+  await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(before + 1);
 };
 
 /** Logs one set, then saves the session with Finish early from the menu. */
@@ -441,7 +445,7 @@ export const savedSyncedKeys = (page: Page) =>
 
 /**
  * The app's next readwrite transactions that include `store` commit, but the app hears so only once `releaseWrites` runs.
- * A write then stays pending on screen ("Saving…") while other work runs beside it. This includes a finish, which writes sessions and state together.
+ * A write then stays pending while other work runs beside it. This includes a finish, which writes sessions and state together.
  */
 export const holdWrites = (page: Page, store: "state" | "sessions") =>
   page.evaluate((store) => {

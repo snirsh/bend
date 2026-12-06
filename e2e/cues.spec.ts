@@ -3,6 +3,7 @@ import { movementCues, type MovementCue } from "../src/app/cues.ts";
 import { devFixtureCues } from "../src/app/dev-fixture.ts";
 import { catalog } from "../src/plan/plan.ts";
 import {
+  doneSets,
   expectVisibleFocus,
   holdWrites,
   importBackup,
@@ -13,6 +14,7 @@ import {
   openWorkout,
   releaseWrites,
   repsInput,
+  savedWorkout,
   weightInput,
 } from "./helpers.ts";
 
@@ -235,17 +237,19 @@ test("a text selection dragged out of the dialog onto the backdrop keeps it open
   await expect(nameButton(page, "Squat")).toBeFocused();
 });
 
-test("the name cannot open the dialog while a set is saving, so the next set never removes an open dialog", async ({ page }) => {
+test("the next set's dialog opens while the last set is still saving, and its write committing leaves the dialog open", async ({ page }) => {
   await page.goto("/");
   await importBackup(page, mockupHistory());
   await openWorkout(page);
   await holdWrites(page, "state");
   await logSetButton(page).click();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
-  await expect(nameButton(page, "Squat")).toBeDisabled();
-  await releaseWrites(page);
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
-  await expect(nameButton(page, "Row")).toBeEnabled();
+  await nameButton(page, "Row").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await releaseWrites(page);
+  await expect.poll(async () => (await savedWorkout(page))?.logged.length).toBe(1);
+  await expect(dialog).toBeVisible();
 });
 
 test("every row of the Cues toggle's 44 px box takes the tap, down to its bottom edge", async ({ page }) => {
@@ -332,7 +336,7 @@ test("keyboard only: the name opens the dialog, Escape returns to the name, Ente
   await expect(logSetButton(page)).toBeFocused();
   await expectVisibleFocus(page);
   await page.keyboard.press("Enter");
-  await expect(page.locator('.pill[data-state="done"]').first()).toContainText("Sq 1 · 82.5×8");
+  await expect(doneSets(page, "Smith squat").first()).toContainText("82.5×8");
   await expect(page.getByRole("heading", { level: 2, name: "Row · set 1 of 3", exact: true })).toBeVisible();
 });
 

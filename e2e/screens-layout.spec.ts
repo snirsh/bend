@@ -1,4 +1,5 @@
-// At 320 × 640, on Progress, a past session, the preview, sign-in, setup, the menu and the all-sets-logged workout:
+// At 320 × 640, on Progress, a past session, the preview, sign-in, setup, the menu, the workout mid-session and all sets logged,
+// and the finished screen:
 // nothing scrolls sideways, every visible control is a 44 × 44 px target, and nothing shifts once the screen is on view.
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -100,6 +101,21 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     await openWorkout(page);
     for (let i = 0; i < 9; i++) await logPrefilled(page);
     await expect(page.getByRole("heading", { level: 1, name: "All sets logged" })).toBeVisible();
+  },
+  "mid-session": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    for (let i = 0; i < 3; i++) await logPrefilled(page);
+    await expect(page.locator('.pill[data-state="here"]')).toBeVisible();
+  },
+  finished: async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    for (let i = 0; i < 9; i++) await logPrefilled(page);
+    await page.getByRole("button", { name: "Finish session" }).click();
+    await expect(page.getByText(/^Next time/).first()).toBeVisible();
   },
 };
 

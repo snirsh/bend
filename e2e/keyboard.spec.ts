@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   CHECKINS,
+  doneSets,
   expectVisibleFocus,
   importBackup,
   mockServer,
   mockupHistory,
-  openProgress,
   openPreview,
+  openProgress,
   openWeek,
   openWorkout,
   PREVIEW_DAY,
@@ -112,7 +113,7 @@ test("one set logged with the keyboard only, with a visible focus ring at every 
   await expectVisibleFocus(page);
   await page.keyboard.press("Enter");
 
-  await expect(page.locator('.pill[data-state="done"]').first()).toContainText("Sq 1 · 82.5×9");
+  await expect(doneSets(page, "Smith squat").first()).toContainText("82.5×9");
   await expect(page.getByRole("heading", { name: "Row · set 1 of 3" })).toBeVisible();
   await expect(restTime(page)).toHaveText(/^(2:00|1:59)$/);
 });

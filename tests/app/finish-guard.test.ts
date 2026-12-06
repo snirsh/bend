@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import type { LoggedSession } from "../../src/engine/types.ts";
-import { finishLoggedSession, historyWithSession, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { changeWorkout, finishLoggedSession, historyWithSession, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { logSet, startWorkout, type InProgress } from "../../src/app/workout.ts";
+import { nextSession } from "../../src/engine/prescribe.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
-import { ids } from "../fixtures/plan.ts";
+import { fixturePlan, ids } from "../fixtures/plan.ts";
 
 const logged = session(day(0), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
 
@@ -59,4 +61,33 @@ test("after a finish, the way back keeps the order the finish read, not an older
   // home(): back to This Week from the finished screen.
   const week: Phase = { kind: "week", history: result.history };
   expect(withPulledHistory(week, pulled.current)).toEqual({ kind: "week", history: [b, a, finished] });
+});
+
+test("a change shows at once: the phase comes back with it while its write has not committed", () => {
+  const workout = startWorkout(nextSession([], fixturePlan, day(0)), fixturePlan);
+  const now: Phase = { kind: "active", history: [], workout };
+  const writes: InProgress[] = [];
+  const next = changeWorkout(
+    now,
+    (w) => logSet(w, { weight: 60, reps: 8, rir: 2 }),
+    (w) => {
+      writes.push(w);
+      return new Promise(() => undefined);
+    },
+  );
+  expect(next.kind === "active" && next.workout.logged).toEqual([{ weight: 60, reps: 8, rir: 2 }]);
+  expect(writes).toEqual([next.kind === "active" ? next.workout : workout]);
+});
+
+test("with no workout on screen a change does nothing and writes nothing", () => {
+  const week: Phase = { kind: "week", history: [] };
+  let writes = 0;
+  expect(
+    changeWorkout(
+      week,
+      (w) => w,
+      () => (writes += 1),
+    ),
+  ).toBe(week);
+  expect(writes).toBe(0);
 });

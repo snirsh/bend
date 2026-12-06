@@ -23,7 +23,7 @@ const open = async (page: Page) => {
   await importBackup(page, mockupHistory(new Date(`${WEDNESDAY}T12:00:00`)));
 };
 
-/** Logs the current set with `rir` picked, then waits for the ticker to show it done. */
+/** Logs the current set with `rir` picked, then waits for its set to show done. */
 const logWithRir = async (page: Page, rir: string) => {
   const done = page.locator('.pill[data-state="done"]');
   const before = await done.count();
