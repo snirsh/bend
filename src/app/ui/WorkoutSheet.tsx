@@ -1,11 +1,12 @@
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
-import { prescribeExercise } from "../../engine/prescribe.ts";
+import { prescribeExercise } from "../../engine/prescribe-exercise.ts";
 import type { ExerciseId, LoggedSession, Plan, PrescribedExercise } from "../../engine/types.ts";
 import { addSet, editLast, hasAddedToDo, isStarted, lastLogged, move, putBack, removeAddedSet, reorderable, skip, swap, undoLast } from "../workout-edit.ts";
 import { dayMoves, MAX_LOGGED_RIR, type InProgress } from "../workout.ts";
+import { SWAP } from "./App.tsx";
 import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
 
@@ -21,8 +22,8 @@ type Props = {
   readonly move: ExerciseId;
   /** Shows the change at once and saves it in the background, as Log set does. */
   readonly onChange: (change: Change) => boolean;
-  /** Called once the sheet has closed, with the move whose "more" button takes focus back. */
-  readonly onClose: (focus: ExerciseId) => void;
+  /** Called once the sheet has closed, with what its change did for a screen reader to say, or "" for none. */
+  readonly onClose: (done: string) => void;
 };
 
 type View = "actions" | "edit" | "swap" | "reorder";
@@ -37,25 +38,31 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
   const title = useId();
   const [view, setView] = useState<View>("actions");
   const content = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const previous = useRef<View | null>(null);
+  const done = useRef("");
+  useLayoutEffect(() => {
     dialog.current?.showModal();
   }, []);
-  // A new view starts at its first control, so a keyboard or screen reader user lands in it.
-  useEffect(() => {
-    const first = content.current?.querySelector<HTMLElement>("input") ?? content.current?.querySelector<HTMLElement>("button:not([aria-disabled])");
-    first?.focus();
+  // A new view starts at its first control, so a keyboard or screen reader user lands in it. Back to the actions, focus is
+  // on the button that opened the view. Either way the controls under the finger changed.
+  useLayoutEffect(() => {
+    dispatchEvent(new Event(SWAP));
+    const back = view === "actions" && previous.current ? content.current?.querySelector<HTMLElement>(`[data-view="${previous.current}"]`) : null;
+    (back ?? content.current?.querySelector<HTMLElement>("input") ?? content.current?.querySelector<HTMLElement>("button:not([aria-disabled])"))?.focus();
+    previous.current = view;
   }, [view]);
   const close = () => dialog.current?.close();
-  /** Makes the change and closes the sheet. */
-  const apply = (change: Change) => {
+  /** Makes the change, closes the sheet, and has `said` read out. */
+  const apply = (change: Change, said: string) => {
     onChange(change);
+    done.current = said;
     close();
   };
   const row = dayMoves(workout).find((m) => m.exercise.exerciseId === id);
   const name = row?.exercise.name ?? id;
 
   let body: ReactNode;
-  if (view === "edit") body = <EditLast workout={workout} plan={plan} onSave={apply} onBack={() => setView("actions")} />;
+  if (view === "edit") body = <EditLast workout={workout} plan={plan} onSave={(change) => apply(change, "Last set saved.")} onBack={() => setView("actions")} />;
   else if (view === "swap") {
     body = (
       <SwapPicker
@@ -65,7 +72,7 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
         from={id}
         onPick={(to) => {
           focus.current = to.exerciseId;
-          apply((w) => swap(w, id, to));
+          apply((w) => swap(w, id, to), `${to.name} in place of ${name}.`);
         }}
         onBack={() => setView("actions")}
       />
@@ -81,40 +88,40 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
         <div className="menu-actions">
           {last && (
             <>
-              <button className="menu-item" type="button" onClick={() => setView("edit")}>
+              <button className="menu-item" type="button" data-view="edit" onClick={() => setView("edit")}>
                 Edit last set<span className="last">{`${kg(last.weight)} kg × ${last.reps} · RIR ${last.rir === MAX_LOGGED_RIR ? `${last.rir}+` : last.rir}`}</span>
               </button>
-              <button className="menu-item" type="button" onClick={() => apply(undoLast)}>
+              <button className="menu-item" type="button" onClick={() => apply(undoLast, "Last set taken back.")}>
                 Undo last set
               </button>
             </>
           )}
           {skipped ? (
-            <button className="menu-item" type="button" onClick={() => apply((w) => putBack(w, id))}>
+            <button className="menu-item" type="button" onClick={() => apply((w) => putBack(w, id), `${name} put back, last.`)}>
               Put {name} back
             </button>
           ) : (
             <>
-              <button className="menu-item" type="button" onClick={() => apply((w) => addSet(w, id))}>
+              <button className="menu-item" type="button" onClick={() => apply((w) => addSet(w, id), `Set added to ${name}.`)}>
                 Add a set
               </button>
               {hasAddedToDo(workout, id) && (
-                <button className="menu-item" type="button" onClick={() => apply((w) => removeAddedSet(w, id))}>
+                <button className="menu-item" type="button" onClick={() => apply((w) => removeAddedSet(w, id), `Added set taken off ${name}.`)}>
                   Remove the added set
                 </button>
               )}
               {!started && (
-                <button className="menu-item" type="button" onClick={() => setView("swap")}>
+                <button className="menu-item" type="button" data-view="swap" onClick={() => setView("swap")}>
                   Swap for another move
                 </button>
               )}
               {reorderable(workout).length > 1 && (
-                <button className="menu-item" type="button" onClick={() => setView("reorder")}>
+                <button className="menu-item" type="button" data-view="reorder" onClick={() => setView("reorder")}>
                   Reorder moves
                 </button>
               )}
-              {!started && (
-                <button className="menu-item" type="button" onClick={() => apply((w) => skip(w, id))}>
+              {skip(workout, id) !== workout && (
+                <button className="menu-item" type="button" onClick={() => apply((w) => skip(w, id), `${name} skipped.`)}>
                   Skip {name}
                 </button>
               )}
@@ -130,7 +137,15 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
       className="sheet"
       ref={dialog}
       aria-labelledby={title}
-      onClose={() => onClose(focus.current)}
+      onClose={() => {
+        dispatchEvent(new Event(SWAP));
+        onClose(done.current);
+        // The dialog gives focus back to the "more" button that opened it, unless a swap took that button away: then the
+        // new move's button takes it, once the screen shows the swap.
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-more="${CSS.escape(focus.current)}"]`)?.focus();
+        });
+      }}
       onPointerDown={(e) => (pressedBackdrop.current = e.target === e.currentTarget)}
       onClick={(e) => pressedBackdrop.current && e.target === e.currentTarget && close()}
     >
@@ -236,22 +251,26 @@ const EditLast = ({ workout, plan, onSave, onBack }: { workout: InProgress; plan
   );
 };
 
-type Choice = { readonly target: PrescribedExercise; readonly suggested: boolean };
+/** A move to swap in, with its chip: the day's own move to go back to, or the plan's bridge swap. */
+type Choice = { readonly target: PrescribedExercise; readonly chip: "planned" | "plan swap" | null };
 
 /** The plan's other moves, its bridge swaps for this one first, each with the target its own history gives it. */
 const choices = (workout: InProgress, history: readonly LoggedSession[], plan: Plan, from: ExerciseId): Choice[] => {
-  const inWorkout = new Set(workout.prescription.exercises.map((e) => e.exerciseId));
-  const suggested = new Set(plan.bridgeSwaps.flatMap((s) => (s.from === from ? [s.to] : s.to === from ? [s.from] : [])));
+  // A move swapped in can go back to the day's own move.
+  const original = workout.dropped.find((d) => d.kind === "swapped" && d.to === from)?.exerciseId;
+  const inWorkout = new Set(workout.prescription.exercises.flatMap((e) => (e.exerciseId === original ? [] : [e.exerciseId])));
+  const bridged = new Set(plan.bridgeSwaps.flatMap((s) => (s.from === from ? [s.to] : s.to === from ? [s.from] : [])));
+  const chip = (id: ExerciseId): Choice["chip"] => (id === original ? "planned" : bridged.has(id) ? "plan swap" : null);
   return plan.catalog
     .filter((e) => !inWorkout.has(e.id))
     .flatMap((e) => {
       try {
-        return [{ target: prescribeExercise(history, plan, workout.prescription.date, e.id), suggested: suggested.has(e.id) }];
+        return [{ target: prescribeExercise(history, plan, workout.prescription.date, e.id), chip: chip(e.id) }];
       } catch {
         return [];
       }
     })
-    .sort((a, b) => Number(b.suggested) - Number(a.suggested));
+    .sort((a, b) => Number(b.chip !== null) - Number(a.chip !== null));
 };
 
 const SwapPicker = (props: {
@@ -262,7 +281,9 @@ const SwapPicker = (props: {
   onPick: (to: PrescribedExercise) => void;
   onBack: () => void;
 }) => {
-  const list = choices(props.workout, props.history, props.plan, props.from);
+  const { workout, history, plan, from } = props;
+  // Prescribing every catalog move is the costly part, and the rest timer renders the screen each second.
+  const list = useMemo(() => choices(workout, history, plan, from), [workout, history, plan, from]);
   return (
     <>
       <p className="sheet-sub">For today only. The move you swap out records nothing.</p>
@@ -270,11 +291,11 @@ const SwapPicker = (props: {
         <p className="sheet-sub">Every move in the plan is already in this workout.</p>
       ) : (
         <ul className="menu-actions" aria-label="Moves to swap in">
-          {list.map(({ target, suggested }) => (
+          {list.map(({ target, chip }) => (
             <li key={target.exerciseId}>
               <button className="menu-item" type="button" onClick={() => props.onPick(target)}>
                 {target.name}
-                {suggested && <span className="chip">plan swap</span>}
+                {chip && <span className="chip">{chip}</span>}
                 <Target dose={target} />
               </button>
             </li>

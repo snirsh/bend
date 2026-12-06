@@ -1,18 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession, LoggedSet } from "../../src/engine/types.ts";
-import {
-  dayMoves,
-  type InProgress,
-  logSet,
-  MAX_LOGGED_RIR,
-  readInProgress,
-  setRoughNight,
-  startWorkout,
-  toLoggedSession,
-  UnreadableWorkout,
-  upNext,
-} from "../../src/app/workout.ts";
+import { dayMoves, type InProgress, logSet, MAX_LOGGED_RIR, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
+import { readInProgress, UnreadableWorkout } from "../../src/app/saved-workout.ts";
 import savedV1 from "../fixtures/in-progress-v1.json";
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
@@ -294,6 +284,12 @@ describe("save versions", () => {
     ["a slot with no exercise", { ...v1(), order: [{ setIndex: 0, block: 0 }] }],
     ["no prescription", { ...v1(), prescription: null }],
     ["version 2 with no dropped moves", { ...v1(), version: 2 }],
+    ["version 2 with a dropped move of no known kind", { ...v1(), version: 2, dropped: [{ kind: "lost", exerciseId: "push-up" }] }],
+    ["no date", { ...v1(), prescription: { ...(v1().prescription as object), date: undefined } }],
+    ["no session letter", { ...v1(), prescription: { ...(v1().prescription as object), letter: "D" } }],
+    ["a move with no target", { ...v1(), prescription: { ...(v1().prescription as object), exercises: [{ exerciseId: "goblet-squat" }] } }],
+    ["a slot for a move not prescribed", { ...v1(), order: [{ exerciseId: "lunge", setIndex: 0, block: 0 }], logged: [] }],
+    ["an unknown tag", { ...v1(), tags: ["sore"] }],
   ])("a record with %s is refused, never read as no workout", (_label, record) => {
     expect(() => readInProgress(record)).toThrow(UnreadableWorkout);
   });

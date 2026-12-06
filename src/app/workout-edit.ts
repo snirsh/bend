@@ -28,9 +28,13 @@ export const editLast = (s: InProgress, set: LoggedSet): InProgress => {
   return s.logged.length === 0 ? s : { ...s, logged: [...s.logged.slice(0, -1), set] };
 };
 
-/** Takes a move with no set logged out of the workout. It records nothing, so the session leaves it out. */
+/**
+ * Takes a move with no set logged out of the workout. It records nothing, so the session leaves it out. The last move left
+ * stays while nothing is logged: a workout with nothing to do and nothing logged is left with Back instead.
+ */
 export const skip = (s: InProgress, id: ExerciseId): InProgress => {
   if (isStarted(s, id) || !toDo(s).some((o) => o.exerciseId === id)) return s;
+  if (s.logged.length === 0 && toDo(s).every((o) => o.exerciseId === id)) return s;
   return { ...s, order: s.order.filter((o, i) => i < s.logged.length || o.exerciseId !== id), dropped: [...s.dropped, { kind: "skipped", exerciseId: id }] };
 };
 
@@ -96,16 +100,25 @@ export const move = (s: InProgress, id: ExerciseId, by: -1 | 1): InProgress => {
 
 /**
  * Swaps a move with no set logged for `to`, prescribed from its own history. `to` takes the move's sets in its place, as
- * many as the move had, and logs under its own id; the move records nothing. A move already in the workout cannot come in.
+ * many as the move had, and logs under its own id; the move records nothing. A move swapped in is swapped again in place
+ * of the day's own move, and swapping back to that move restores it. A move already in the workout cannot come in.
  */
 export const swap = (s: InProgress, id: ExerciseId, to: PrescribedExercise): InProgress => {
   const from = target(s, id);
-  if (!from || isStarted(s, id) || target(s, to.exerciseId) || !toDo(s).some((o) => o.exerciseId === id)) return s;
+  if (!from || to.exerciseId === id || isStarted(s, id) || !toDo(s).some((o) => o.exerciseId === id)) return s;
+  const earlier = s.dropped.find((d) => d.kind === "swapped" && d.to === id);
+  const original = earlier?.exerciseId ?? id;
+  if (to.exerciseId !== original && target(s, to.exerciseId)) return s;
+  const order = s.order.map((o, i) => (i >= s.logged.length && o.exerciseId === id ? { ...o, exerciseId: to.exerciseId } : o));
+  // The move swapped in before, which never logged a set, leaves the workout.
+  const exercises = earlier ? s.prescription.exercises.filter((e) => e.exerciseId !== id) : s.prescription.exercises;
+  const dropped = s.dropped.filter((d) => d !== earlier);
+  if (to.exerciseId === original) return { ...s, prescription: { ...s.prescription, exercises }, order, dropped };
   const { substitutedFrom: _bridge, ...incoming } = to;
   return {
     ...s,
-    prescription: { ...s.prescription, exercises: [...s.prescription.exercises, { ...incoming, targetSets: from.targetSets }] },
-    order: s.order.map((o, i) => (i >= s.logged.length && o.exerciseId === id ? { ...o, exerciseId: to.exerciseId } : o)),
-    dropped: [...s.dropped, { kind: "swapped", exerciseId: id, to: to.exerciseId }],
+    prescription: { ...s.prescription, exercises: [...exercises, { ...incoming, targetSets: from.targetSets }] },
+    order,
+    dropped: [...dropped, { kind: "swapped", exerciseId: original, to: to.exerciseId }],
   };
 };

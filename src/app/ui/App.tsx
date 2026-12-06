@@ -16,6 +16,7 @@ import { dayMoves, upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
+import { Dots } from "./Menu.tsx";
 import { Preview } from "./Preview.tsx";
 import { Progress } from "./Progress.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
@@ -104,6 +105,8 @@ const useRefreshOnShow = () => {
 const CARRY_MS = 500;
 const CARRY_PX = 30;
 const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
+/** The event a sheet sends when it swaps the controls under the finger. */
+export const SWAP = "bend:swap";
 
 /**
  * The second tap of a double tap belongs to the screen the first tap left, and lands on whatever took the old control's
@@ -119,6 +122,8 @@ const useDropCarriedTap = (screen: string) => {
     swaps.current += 1;
   }, [screen]);
   useEffect(() => {
+    // A sheet that opens, changes view or closes swaps what is under the finger as a new screen does (WorkoutSheet).
+    const swapped = () => void (swaps.current += 1);
     let last = { releasedAt: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
     let held = false;
     let clicked = 0;
@@ -142,8 +147,10 @@ const useDropCarriedTap = (screen: string) => {
     };
     window.addEventListener("pointerdown", press, true);
     window.addEventListener("pointerup", release, true);
+    window.addEventListener(SWAP, swapped);
     for (const type of MOUSE_EVENTS) window.addEventListener(type, mouse, true);
     return () => {
+      window.removeEventListener(SWAP, swapped);
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("pointerup", release, true);
       for (const type of MOUSE_EVENTS) window.removeEventListener(type, mouse, true);
@@ -364,25 +371,11 @@ const Active = ({
   const pairTitle = blockIds.map((id) => cueFor(id, nameIn(workout, id)).label).join(" + ");
   const resting = timers.views.rest.kind === "running" && !timers.views.rest.done;
   const current = next ? cueFor(next.exercise.exerciseId, next.exercise.name) : null;
-  // The move whose "more" sheet is open, and the move whose "more" button takes focus back once it closes.
-  const [sheet, setSheet] = useState<ExerciseId | null>(null);
-  const [WorkoutSheet, setWorkoutSheet] = useState<{ readonly Sheet: Sheet } | null>(null);
-  const focusAfter = useRef<ExerciseId | null>(null);
-  const openSheet = (id: ExerciseId) =>
-    void loadSheet().then(
-      (m) => {
-        setWorkoutSheet((now) => now ?? { Sheet: m.WorkoutSheet });
-        setSheet(id);
-      },
-      (error: unknown) => console.warn("bend: the workout's more sheet did not load.", error),
-    );
-  useEffect(() => {
-    const id = focusAfter.current;
-    if (sheet !== null || id === null) return;
-    focusAfter.current = null;
-    // The dialog gives focus back to the button that opened it, unless a swap took that button away.
-    if (document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-more="${CSS.escape(id)}"]`)?.focus();
-  });
+  // The "more" sheet open on a move, once its chunk has loaded.
+  const [sheet, setSheet] = useState<{ readonly Sheet: Sheet; readonly move: ExerciseId } | null>(null);
+  const openSheet = (move: ExerciseId) => void loadSheet().then((m) => setSheet({ Sheet: m.WorkoutSheet, move }));
+  // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it.
+  const [said, setSaid] = useState("");
   const sub = !current
     ? ""
     : blockIds.length > 1
@@ -403,16 +396,16 @@ const Active = ({
               <div className="sub">{sub}</div>
             </div>
             <LoopAndCue exercise={next.exercise} cue={current} />
-            <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} plan={session.plan} label={current.label} mode={mode} onLog={onLog} />
+            {/* A set added or taken back changes only the count in the title: the values typed stay. */}
+            <SetStage
+              key={`${workout.logged.length}:${JSON.stringify([next.slot, next.weight, next.reps, next.last])}`}
+              next={next}
+              plan={session.plan}
+              label={current.label}
+              mode={mode}
+              onLog={onLog}
+            />
           </>
-        ) : workout.logged.length === 0 ? (
-          <section className="card" aria-labelledby="all-logged">
-            <span className="card-head">Session {letter}</span>
-            <h1 className="today-title" id="all-logged">
-              Every move skipped
-            </h1>
-            <p className="card-empty">Put a move back from its “more” button, or go back to this week.</p>
-          </section>
         ) : (
           <section className="card" aria-labelledby="all-logged">
             <span className="card-head">Session {letter}</span>
@@ -426,19 +419,22 @@ const Active = ({
           </section>
         )}
         <DayList workout={workout} onMore={openSheet} />
-        {sheet !== null && WorkoutSheet && (
-          <WorkoutSheet.Sheet
+        {sheet && (
+          <sheet.Sheet
             workout={workout}
             history={history}
             plan={session.plan}
-            move={sheet}
+            move={sheet.move}
             onChange={session.edit}
-            onClose={(id) => {
-              focusAfter.current = id;
+            onClose={(done) => {
               setSheet(null);
+              setSaid(done);
             }}
           />
         )}
+        <p className="sr" role="status">
+          {said}
+        </p>
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
         {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
@@ -597,13 +593,13 @@ const DayList = ({ workout, onMore }: { workout: InProgress; onMore: (id: Exerci
                 data-more={exercise.exerciseId}
                 aria-label={`More for ${exercise.name}`}
                 aria-haspopup="dialog"
-                onClick={() => onMore(exercise.exerciseId)}
+                onClick={(e) => {
+                  // Safari leaves a tapped button unfocused. Focused first, it is where the sheet gives focus back.
+                  e.currentTarget.focus();
+                  onMore(exercise.exerciseId);
+                }}
               >
-                <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
-                  <circle cx="3.5" cy="9" r="1.5" />
-                  <circle cx="9" cy="9" r="1.5" />
-                  <circle cx="14.5" cy="9" r="1.5" />
-                </svg>
+                <Dots />
               </button>
               {!skipped && (
                 <ol className="day-sets" aria-label={`${exercise.name} sets`}>

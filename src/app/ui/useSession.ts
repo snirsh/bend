@@ -102,6 +102,13 @@ export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress,
 
 const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
 
+/** Whether the workout is still as it started: nothing logged, tagged or changed. */
+const untouched = (w: InProgress): boolean =>
+  w.logged.length === 0 &&
+  w.tags.length === 0 &&
+  w.dropped.length === 0 &&
+  JSON.stringify(startWorkout(w.prescription, w.plan ?? fallbackPlan).order) === JSON.stringify(w.order);
+
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
  * a plan a finished workout held back applies to it. When the engine refuses the history, This Week stays and shows why.
@@ -264,7 +271,7 @@ export const useSession = () => {
   /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
-      if (phase.kind === "active") store?.clearInProgress().catch((e: unknown) => console.warn("bend: the workout left with nothing logged stayed stored.", e));
+      if (phase.kind === "active") store?.clearInProgress().catch((e: unknown) => console.warn("bend: the workout left stayed stored.", e));
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
   }, [phase, store]);
@@ -289,11 +296,11 @@ export const useSession = () => {
         await store.addSessions(added);
         const history = await store.loadHistory();
         pulled.current = history;
-        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
-        // nothing logged is prescribed again.
+        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout the lifter
+        // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
         setPhase((now) => {
           if (now.kind === "loading" || now.kind === "failed") return now;
-          if (now.kind !== "active" || now.workout.logged.length > 0) return { ...now, history };
+          if (now.kind !== "active" || !untouched(now.workout)) return { ...now, history };
           try {
             return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
           } catch {

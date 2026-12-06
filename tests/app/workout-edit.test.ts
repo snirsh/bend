@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { nextSession, prescribeDay, prescribeExercise } from "../../src/engine/index.ts";
+import { nextSession, prescribeDay } from "../../src/engine/index.ts";
+import { prescribeExercise } from "../../src/engine/prescribe-exercise.ts";
 import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../src/engine/types.ts";
 import { addSet, editLast, move, putBack, removeAddedSet, reorderable, skip, swap, undoLast } from "../../src/app/workout-edit.ts";
 import { dayMoves, type InProgress, logSet, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
@@ -94,10 +95,13 @@ describe("skip", () => {
     expect(skip(s, ids.squat)).toBe(s);
   });
 
-  test("with every move skipped there is nothing up next and nothing to save", () => {
-    const s = skip(skip(skip(start(), ids.bench), ids.row), ids.rdl);
-    expect(upNext(s, [])).toBeNull();
-    expect(toLoggedSession(s)).toBeNull();
+  test("the last move left cannot be skipped while nothing is logged, and can once a set is", () => {
+    const two = skip(skip(start(), ids.bench), ids.row);
+    expect(skip(two, ids.rdl)).toBe(two);
+    const logged = logSet(skip(start(), ids.row), set(60, 8, 2));
+    const done = skip(logAll(logged, set(60, 8, 2), set(60, 8, 2)), ids.rdl);
+    expect(upNext(done, [])).toBeNull();
+    expect(sessionOf(done).exercises.map((e) => e.exerciseId)).toEqual([ids.bench]);
   });
 
   test("a skipped move put back runs last as straight sets", () => {
@@ -190,6 +194,20 @@ describe("swap", () => {
   test("the session logs the new move's id and records nothing for the old one", () => {
     const s = logAll(swapIn(skip(start(), ids.row), [], ids.bench, ids.squat), set(80, 8, 2));
     expect(sessionOf(s).exercises).toEqual([{ exerciseId: ids.squat, sets: [set(80, 8, 2)] }]);
+  });
+
+  test("swapping back to the day's own move undoes the swap", () => {
+    const s = start();
+    const back = swapIn(swapIn(s, [], ids.rdl, ids.squat), [], ids.squat, ids.rdl);
+    expect(back).toEqual(s);
+  });
+
+  test("a move swapped in and swapped again leaves the workout: the new move stands in for the day's own", () => {
+    const s = swapIn(swapIn(start(), [], ids.rdl, ids.squat), [], ids.squat, ids.curl);
+    expect(s.prescription.exercises.map((e) => e.exerciseId)).toEqual([ids.bench, ids.row, ids.rdl, ids.curl]);
+    expect(s.dropped).toEqual([{ kind: "swapped", exerciseId: ids.rdl, to: ids.curl }]);
+    expect(dayMoves(s).at(-1)).toMatchObject({ exercise: { exerciseId: ids.curl, targetSets: 3 }, replaces: { exerciseId: ids.rdl } });
+    expect(slots(s).slice(-3)).toEqual(["curl1", "curl2", "curl3"]);
   });
 
   test("a superset partner swapped keeps the interleave", () => {

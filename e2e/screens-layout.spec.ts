@@ -120,6 +120,13 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     for (let i = 0; i < 9; i++) await logPrefilled(page);
     await expect(page.getByRole("heading", { level: 1, name: "All sets logged" })).toBeVisible();
   },
+  "cue detail sheet": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    await page.locator(".set-card .ex-name").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  },
   "workout more sheet": (page) => gymSheet(page, "Goblet squat"),
   "workout edit last set": (page) => gymSheet(page, "Goblet squat", "Edit last set"),
   "workout swap picker": (page) => gymSheet(page, "Push-up", "Swap for another move"),
@@ -181,6 +188,12 @@ for (const [name, reach] of Object.entries(screens)) {
 
     const scroll = await page.evaluate(() => ({ width: document.scrollingElement!.scrollWidth, client: document.scrollingElement!.clientWidth }));
     expect(scroll.width).toBeLessThanOrEqual(scroll.client);
+    // An open dialog scrolls on its own.
+    const dialog = await page.evaluate(() => {
+      const open = document.querySelector("dialog[open]");
+      return open ? { width: open.scrollWidth, client: open.clientWidth } : null;
+    });
+    if (dialog) expect(dialog.width).toBeLessThanOrEqual(dialog.client);
 
     // A component's own hidden form input is aria-hidden and out of the tab order: the control is the element beside it.
     const controls = page.locator("button:visible, input:visible, a:visible, label:visible:has(> input[type=radio])").and(page.locator(':not([aria-hidden="true"])'));

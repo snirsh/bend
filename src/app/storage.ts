@@ -3,7 +3,7 @@ import { sessionKey } from "./backup.ts";
 import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
-import { readInProgress, type InProgress } from "./workout.ts";
+import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
 const SESSIONS = "sessions";
@@ -159,7 +159,10 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const last: unknown = await done(state.get(HISTORY_CURSOR));
         state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
       }),
-    loadInProgress: () => transact(db, [STATE], "readonly", async (tx) => readInProgress(await done(tx.objectStore(STATE).get(IN_PROGRESS)))),
+    loadInProgress: async () => {
+      const stored: unknown = await transact(db, [STATE], "readonly", (tx) => done(tx.objectStore(STATE).get(IN_PROGRESS)));
+      return stored === undefined ? null : (await import("./saved-workout.ts")).readInProgress(stored);
+    },
     saveInProgress: (workout) =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).put(workout, IN_PROGRESS);

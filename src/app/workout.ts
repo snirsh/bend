@@ -1,7 +1,6 @@
 import type { ExerciseId, LoggedSession, LoggedSet, Plan, PrescribedExercise, Prescription, SessionTag } from "../engine/types.ts";
 import { hitsTarget } from "../engine/progression.ts";
 import { setProblem } from "../engine/validate.ts";
-import { isRecord } from "./reads.ts";
 
 export type SetSlot = {
   readonly exerciseId: ExerciseId;
@@ -148,42 +147,4 @@ export const toLoggedSession = (s: InProgress): LoggedSession | null => {
   const ids = [...new Set(s.order.slice(0, s.logged.length).map((o) => o.exerciseId))];
   if (ids.length === 0) return null;
   return { date: s.prescription.date, letter: s.prescription.letter, exercises: ids.map((exerciseId) => ({ exerciseId, sets: loggedFor(s, exerciseId) })), tags: s.tags };
-};
-
-/** The saved workout record is from a newer app or is damaged. It stays stored as it is, so no logged set is lost. */
-export class UnreadableWorkout extends Error {
-  override readonly name = "UnreadableWorkout";
-}
-
-const isSlot = (v: unknown): v is SetSlot => isRecord(v) && typeof v.exerciseId === "string" && Number.isInteger(v.setIndex) && Number.isInteger(v.block);
-const isSet = (v: unknown): v is LoggedSet => isRecord(v) && setProblem(v as LoggedSet) === null;
-
-/**
- * The workout in progress in a stored record, or null when none is stored. A version 1 record, saved before moves could be
- * skipped or swapped, reads as version 2 with nothing dropped, keeping its sets, plan and tags. Throws UnreadableWorkout for
- * any other version or a record whose sets cannot be read, and the record stays stored.
- */
-export const readInProgress = (v: unknown): InProgress | null => {
-  if (v === undefined || v === null) return null;
-  const damaged = new UnreadableWorkout("The saved workout is damaged and cannot be resumed. It is kept on this device as it was.");
-  if (!isRecord(v)) throw damaged;
-  const { version } = v;
-  if (version !== 1 && version !== 2)
-    throw new UnreadableWorkout(`The saved workout has save version ${String(version)}, and this app reads 1 and 2. Update the app to resume it.`);
-  if (
-    !isRecord(v.prescription) ||
-    !Array.isArray(v.prescription.exercises) ||
-    !Array.isArray(v.order) ||
-    !v.order.every(isSlot) ||
-    !Array.isArray(v.logged) ||
-    !v.logged.every(isSet) ||
-    v.logged.length > v.order.length ||
-    !Array.isArray(v.tags) ||
-    (version === 2 && !Array.isArray(v.dropped))
-  ) {
-    throw damaged;
-  }
-  // Shape checked above as far as the app reads it; the rest was written by this app.
-  const workout = v as unknown as InProgress;
-  return version === 1 ? { ...workout, version: 2, dropped: [] } : workout;
 };

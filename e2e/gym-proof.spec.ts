@@ -3,12 +3,14 @@ import savedV1 from "../tests/fixtures/in-progress-v1.json" with { type: "json" 
 import {
   GYM_DAY,
   gymPlan,
+  importBackup,
   logSetButton,
   mockServer,
   openWorkout,
   planRevision,
   repsInput,
   savedHistory,
+  savedPlanId,
   savedWorkout,
   swappableFeed,
   trainerFeed,
@@ -247,6 +249,35 @@ test("swap: the new move logs under its own id with targets from its own history
   expect(today?.exercises.map((e) => e.exerciseId)).toEqual(["split-squat", "push-up", "inverted-row"]);
 });
 
+test("a swap goes back to the day's own move, which keeps its own target", async ({ page }) => {
+  await begin(page);
+  await more(page, "Dumbbell row").click();
+  await page.getByRole("button", { name: "Swap for another move" }).click();
+  await sheet(page)
+    .getByRole("button", { name: /^Inverted row/ })
+    .click();
+  await more(page, "Inverted row").click();
+  await page.getByRole("button", { name: "Swap for another move" }).click();
+  const back = sheet(page).getByRole("button", { name: /^Dumbbell row/ });
+  await expect(back).toContainText("planned");
+  await back.click();
+  await expect(rows(page)).toHaveText([/^Goblet squat/, /^Push-up/, /^Dumbbell row/]);
+  await expect(move(page, "Dumbbell row")).toContainText("20 kg × 11 × 2");
+  await expect(move(page, "Dumbbell row")).not.toContainText("in place of");
+  await expect(more(page, "Dumbbell row")).toBeFocused();
+});
+
+test("an import before the first set keeps a skip, and the reload resumes the same workout", async ({ page }) => {
+  await begin(page);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(1);
+  await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T12:00:00.000Z", sessions: [] });
+  await expect(move(page, "Push-up")).toHaveAttribute("data-state", "skipped");
+  await page.reload();
+  await expect(move(page, "Push-up")).toHaveAttribute("data-state", "skipped");
+});
+
 test("a plan that arrives after a skip and a swap leaves the workout as the lifter changed it", async ({ page, context }) => {
   const answer = await begin(page);
   await logAs(page, 26, 12);
@@ -258,14 +289,99 @@ test("a plan that arrives after a skip and a swap leaves the workout as the lift
     .getByRole("button", { name: /^Inverted row/ })
     .click();
 
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(2);
+
   answer({ ...trainerFeed(), activePlan: OTHER });
-  const read = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/trainer/feed");
   await context.setOffline(true);
   await context.setOffline(false);
-  await read;
+  // The device has taken the new plan, and the workout is still the one the lifter changed.
+  await expect.poll(() => savedPlanId(page)).toBe("rev-other");
+  await expect(rows(page)).toHaveText([/^Goblet squat/, /^Inverted row/, /^Push-up/]);
+  const reread = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/trainer/feed");
   await page.reload();
+  await reread;
   await expect(rows(page)).toHaveText([/^Goblet squat/, /^Inverted row/, /^Push-up/]);
   await expect(page.getByText("Lunge")).toHaveCount(0);
+});
+
+test("a double tap acts once: the second tap is not carried onto the next view or the screen under the sheet", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  const doubleTap = async (name: string) => {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    if (!box) throw new Error(`no ${name} button`);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    // The second tap of a double tap, as the browser counts it.
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  };
+  await more(page, "Dumbbell row").click();
+  await doubleTap("Swap for another move");
+  await expect(sheet(page).getByRole("list", { name: "Moves to swap in" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(sheet(page)).toBeVisible();
+  expect((await saved(page)).dropped).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await more(page, "Goblet squat").click();
+  await doubleTap("Undo last set");
+  await expect(sheet(page)).toBeHidden();
+  await expect(done(page)).toHaveCount(0);
+  await expect(repsInput(page)).not.toBeFocused();
+});
+
+test("a screen reader hears what each change did, and focus comes back to the control that led there", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  const status = page.locator("main > p.sr[role=status]");
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Swap for another move" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("button", { name: "Swap for another move" })).toBeFocused();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect(status).toHaveText("Push-up skipped.");
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(status).toHaveText("Set added to Goblet squat.");
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Undo last set" }).click();
+  await expect(status).toHaveText("Last set taken back.");
+  await expect(more(page, "Goblet squat")).toBeFocused();
+
+  // Close and a tap on the backdrop close the sheet and change nothing.
+  await more(page, "Dumbbell row").click();
+  await sheet(page).getByRole("button", { name: "Close" }).click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(more(page, "Dumbbell row")).toBeFocused();
+  await more(page, "Dumbbell row").click();
+  await page.mouse.click(4, 4);
+  await expect(sheet(page)).toBeHidden();
+});
+
+test("a weight typed on the set card stays when a set is added to that move", async ({ page }) => {
+  await begin(page);
+  await weightInput(page).fill("27");
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(upNext(page)).toHaveText("Goblet squat · set 1 of 3");
+  await expect(weightInput(page)).toHaveValue("27");
+});
+
+test("a workout changed before its first set resumes on reload, and Back drops it", async ({ page }) => {
+  await begin(page);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(1);
+  await page.reload();
+  await expect(move(page, "Push-up")).toHaveAttribute("data-state", "skipped");
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  await expect.poll(() => savedWorkout(page)).toBeNull();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
 });
 
 test("a workout saved by the version 1 app resumes with every set, its plan and its history, and saves as version 2", async ({ page }) => {
