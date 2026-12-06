@@ -351,6 +351,18 @@ describe("syncRunner status", () => {
     expect(waiting.statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: false }]);
   });
 
+  test("a held read, then one that reaches the end, says so: ok and not complete, then complete", async () => {
+    const ahead = { seq: 2, source: "sync", key: JSON.parse(sessionKey({ ...a, date: plusDays(today(), 1) })) };
+    const first = { seq: 1, source: "sync", key: JSON.parse(sessionKey(b)) };
+    const sync = await watched([
+      { status: 200, body: { sessions: [first, ahead], next: null } },
+      { status: 200, body: { sessions: [first], next: null } },
+    ]);
+    await sync.run();
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: false }, { kind: "ok", complete: true }]);
+  });
+
   test("a read that leaves a spreadsheet session unread is failed, still sends, and a wake reads again", async () => {
     const store = await storeWith([c]);
     const statuses: SyncStatus[] = [];

@@ -147,12 +147,18 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
           const read = pull.kind === "complete" || (pull.kind === "partial" && !pull.failed);
-          if (!signedOut) report(read && !pull.sheetsPending ? { kind: "ok", complete: pull.kind === "complete" } : { kind: "failed" });
+          if (!signedOut) {
+            // A backfill that stopped at its page cap goes on at once, and the screen keeps loading until it ends.
+            if (read && pull.sheets === "more") again = true;
+            report(
+              !read || pull.sheets === "missing" ? { kind: "failed" } : pull.sheets === "more" ? { kind: "loading" } : { kind: "ok", complete: pull.kind === "complete" },
+            );
+          }
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
-            if (!pull.sheetsPending && (run.delivery === "stored" || run.delivery === "nothing")) quietUntil = deps.clock() + WAKE_EVERY_MS;
+            if (pull.sheets === "loaded" && (run.delivery === "stored" || run.delivery === "nothing")) quietUntil = deps.clock() + WAKE_EVERY_MS;
           }
           if (signedOut) {
             if (deps.now().auth === auth) {

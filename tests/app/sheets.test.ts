@@ -5,7 +5,7 @@ import { pullHistory, readSheet, REREAD, type FetchedPage, type PageAnswer } fro
 import { liftTrends, weekCounts } from "../../src/app/progress.ts";
 import { findSheet, liftSessions, sessionRows, sheetKey, sheetLifts } from "../../src/app/sessions.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
-import { syncPending } from "../../src/app/sync.ts";
+import { syncPending, syncRunner, type SyncStatus } from "../../src/app/sync.ts";
 import { nextSession, prescribeDay } from "../../src/engine/index.ts";
 import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
@@ -141,7 +141,7 @@ describe("pullHistory with spreadsheet rows", () => {
 
   test("stores spreadsheet sessions apart from the app's, which alone are history, synced and sent", async () => {
     const store = await openStore(new IDBFactory());
-    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheetsPending: false });
+    expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheets: "loaded" });
     expect((await store.loadSheets()).map((s) => [s.seq, s.date, s.letter])).toEqual([
       [101, day(1), "A"],
       [102, day(3), null],
@@ -183,7 +183,7 @@ describe("pullHistory with spreadsheet rows", () => {
     expect(await store.loadSheets()).toEqual([]);
 
     const after = server(rows);
-    expect(await pullHistory(store, after.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheetsPending: false });
+    expect(await pullHistory(store, after.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a, b], sheets: "loaded" });
     // The backfill reads from the start for spreadsheet rows only, then the read goes on from the cursor as before.
     expect(after.asked).toEqual([0, 105 - REREAD]);
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104]);
@@ -208,13 +208,13 @@ describe("pullHistory with spreadsheet rows", () => {
   test("a spreadsheet row whose sheet does not read is kept to read again, and a later run that reads it stores it", async () => {
     const store = await openStore(new IDBFactory());
     const later = [sheet(101, rowDay), sheet(102, { date: "no" }), synced(103, a), sheet(104, benchDay)];
-    expect(await pullHistory(store, server(later).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheetsPending: true });
+    expect(await pullHistory(store, server(later).fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheets: "missing" });
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 104]);
     expect(await store.loadUnreadSheets()).toEqual(new Set([102]));
     expect(await store.loadReadSeqs()).toEqual(new Set([101, 103, 104]));
 
     const fixed = server([sheet(101, rowDay), sheet(102, gobletDay), synced(103, a), sheet(104, benchDay)]);
-    expect(await pullHistory(store, fixed.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheetsPending: false });
+    expect(await pullHistory(store, fixed.fetchPage, TODAY)).toEqual({ kind: "complete", history: [a], sheets: "loaded" });
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([101, 102, 104]);
     expect(await store.loadUnreadSheets()).toEqual(new Set());
   });
@@ -262,6 +262,69 @@ describe("pullHistory with spreadsheet rows", () => {
     await store.addFetched(page({ unread: [5] }));
     expect(await store.loadUnreadSheets()).toEqual(new Set());
     expect((await store.loadSheets()).map((s) => s.seq)).toEqual([5]);
+  });
+
+  describe("a long backfill", () => {
+    // 120 rows, every third an app session, the rest spreadsheet rows; served one row a page, so a backfill of 50 pages
+    // covers 50 rows.
+    const long = Array.from({ length: 120 }, (_, i) =>
+      i % 3 === 0 ? synced(i + 1, session(day(i % 28), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))])) : sheet(i + 1, sheetBody(day(i % 28), null)),
+    );
+    const sheetSeqs = long.filter((r) => r.source === "import_xlsx").map((r) => r.seq);
+    const onePerPage =
+      (failAt?: number) =>
+      async (after: number): Promise<PageAnswer> => {
+        if (after === failAt) throw new TypeError("Failed to fetch");
+        const next = long.filter((r) => r.seq > after);
+        return { status: 200, body: reply(next.slice(0, 1), next.length > 1) };
+      };
+    /** A device as #29 left it: every row read and the cursor at the last, with no spreadsheet sessions. */
+    const device29 = async () => {
+      const idb = new IDBFactory();
+      await pullHistory(await openStore(idb), server(long.map((r) => (r.source === "import_xlsx" ? bareSheet(r.seq) : r))).fetchPage, TODAY);
+      for (const key of ["sheetCursor", "sheetSessions", "sheetUnread"]) await forget(idb, key);
+      return openStore(idb);
+    };
+
+    test("goes on run by run past one run's page cap, and stores every sheet once", async () => {
+      const store = await device29();
+      const outcomes: unknown[] = [];
+      const cursors: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const pull = await pullHistory(store, onePerPage(), TODAY);
+        outcomes.push(pull.kind === "complete" ? pull.sheets : pull.kind);
+        cursors.push(await store.loadSheetCursor());
+      }
+      expect(outcomes).toEqual(["more", "more", "loaded"]);
+      expect(cursors).toEqual([50, 100, 120]);
+      expect((await store.loadSheets()).map((s) => s.seq)).toEqual(sheetSeqs);
+      expect(await store.loadHistory()).toHaveLength(40);
+    });
+
+    test("a failed request for spreadsheet rows leaves them missing, while the read of app sessions completes", async () => {
+      const store = await device29();
+      const pull = await pullHistory(store, onePerPage(0), TODAY);
+      expect(pull.kind === "complete" && pull.sheets).toBe("missing");
+      expect(await store.loadSheetCursor()).toBe(0);
+    });
+
+    test("the runner keeps loading through a capped backfill and goes on until every sheet is stored", async () => {
+      const store = await device29();
+      const statuses: SyncStatus[] = [];
+      const run = syncRunner({
+        now: () => ({ store, auth: { kind: "signed-in" }, online: true }),
+        send: async () => 200,
+        fetchPage: onePerPage(),
+        learn: () => undefined,
+        pulled: () => undefined,
+        onSignedOut: () => undefined,
+        status: (st) => void statuses.push(st),
+        clock: () => 0,
+      });
+      await run();
+      expect(statuses).toEqual([{ kind: "loading" }, { kind: "ok", complete: true }]);
+      expect((await store.loadSheets()).map((s) => s.seq)).toEqual(sheetSeqs);
+    });
   });
 
   test("spreadsheet sessions last across reopening the store", async () => {

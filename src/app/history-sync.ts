@@ -155,12 +155,15 @@ export type PageAnswer = { readonly status: number; readonly body: unknown };
 /**
  * How a read ended. Only a complete read lets the run send: a session the server has is then stored and marked synced on
  * this device, so no copy of it is sent back. A partial read `failed` when a request failed after a stored page, rather than
- * stopping to wait for a session dated ahead or at the page cap. `sheetsPending` says some spreadsheet sessions are not on
- * this device yet: the backfill has not reached the cursor, or a sheet did not read.
+ * stopping to wait for a session dated ahead or at the page cap. `sheets` says whether every spreadsheet session is on this
+ * device: "loaded"; "more" when the backfill stopped at its page cap and the next run goes on; "missing" when a request for
+ * spreadsheet rows failed or a sheet did not read.
  */
+export type Sheets = "loaded" | "more" | "missing";
+
 export type Pull =
-  | { readonly kind: "complete"; readonly history: readonly LoggedSession[]; readonly sheetsPending: boolean }
-  | { readonly kind: "partial"; readonly history: readonly LoggedSession[]; readonly failed: boolean; readonly sheetsPending: boolean }
+  | { readonly kind: "complete"; readonly history: readonly LoggedSession[]; readonly sheets: Sheets }
+  | { readonly kind: "partial"; readonly history: readonly LoggedSession[]; readonly failed: boolean; readonly sheets: Sheets }
   | { readonly kind: "failed" }
   | { readonly kind: "signed-out" };
 
@@ -196,6 +199,8 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
   };
   const sheetsOnly = (rows: readonly Row[], sheetCursor: number): FetchedPage => ({ fetched: [], read: [], cursor: 0, sheetCursor, ...sheetsOf(rows) });
 
+  // Read before the backfill, so a row it finds unread is not asked for again in the same run.
+  const unreadBefore = [...(await store.loadUnreadSheets())].sort((x, y) => x - y);
   let sheetCursor = await store.loadSheetCursor();
   let sheetsFailed = false;
   for (let pages = 0; sheetCursor < historyCursor && pages < MAX_PAGES; pages++) {
@@ -211,7 +216,7 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
   const backfilled = sheetCursor >= historyCursor;
 
   let retried = 0;
-  for (const seq of [...(await store.loadUnreadSheets())].sort((x, y) => x - y)) {
+  for (const seq of unreadBefore) {
     // From the forward start on, the read below covers it.
     if (seq <= retried || seq > forward || sheetsKnown.has(seq)) continue;
     const page = await get(seq - 1);
@@ -226,9 +231,9 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
 
   let after = forward;
   let read = false;
-  const sheetsPending = async () => sheetsFailed || !backfilled || (await store.loadUnreadSheets()).size > 0;
+  const sheets = async (): Promise<Sheets> => (sheetsFailed || (await store.loadUnreadSheets()).size > 0 ? "missing" : backfilled ? "loaded" : "more");
   const stopped = async (failed: boolean): Promise<Pull> =>
-    read ? { kind: "partial", history: await store.loadHistory(), failed, sheetsPending: await sheetsPending() } : { kind: "failed" };
+    read ? { kind: "partial", history: await store.loadHistory(), failed, sheets: await sheets() } : { kind: "failed" };
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
     const page = await get(after);
     if (page === "signed-out") return { kind: "signed-out" };
@@ -259,7 +264,7 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     }
     // The sessions after one that waits are not read yet, so the read is not complete.
     if (waiting !== undefined) return stopped(false);
-    if (page.next === null) return { kind: "complete", history: await store.loadHistory(), sheetsPending: await sheetsPending() };
+    if (page.next === null) return { kind: "complete", history: await store.loadHistory(), sheets: await sheets() };
     after = page.next;
   }
   return stopped(false);
