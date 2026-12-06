@@ -1,5 +1,6 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
+import { historyOrder, type Fetched } from "./history-sync.ts";
 import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
@@ -9,17 +10,18 @@ const IN_PROGRESS = "inProgress";
 const SYNCED_KEYS = "syncedKeys";
 
 export type Store = {
-  /** Every stored session, in the order it was added. */
+  /** Every stored session: in historyOrder as of the last addFetched, then in the order added. */
   loadHistory(): Promise<LoggedSession[]>;
   /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   /** The seq of the last server session this device has read, 0 before the first. */
   loadHistoryCursor(): Promise<number>;
   /**
-   * Appends the sessions read from the server that are not already stored, marks every one synced and moves the cursor
-   * forward to `cursor`, in one transaction: a session the server sent is never sent back to it.
+   * Adds the sessions read from the server that are not already stored, records each one's seq, marks every one synced and
+   * moves the cursor forward to `cursor`, in one transaction: a session the server sent is never sent back to it. The history
+   * is then stored in historyOrder.
    */
-  addFetched(sessions: readonly LoggedSession[], cursor: number): Promise<void>;
+  addFetched(fetched: readonly Fetched[], cursor: number): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
@@ -66,6 +68,10 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 
 const HISTORY_CURSOR = "historyCursor";
 
+const isSeqs = (v: unknown): v is Record<string, number> =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((n) => typeof n === "number");
+const SERVER_SEQS = "serverSeqs";
+
 export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise<Store> => {
   const request = idb.open(DB_NAME, 1);
   request.onupgradeneeded = () => {
@@ -101,18 +107,31 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const state = tx.objectStore(STATE);
         const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
         const seen = new Set(stored.map(sessionKey));
-        const keys: string[] = [];
-        for (const s of fetched) {
-          const key = sessionKey(s);
-          keys.push(key);
+        const added: LoggedSession[] = [];
+        for (const { session } of fetched) {
+          const key = sessionKey(session);
           if (seen.has(key)) continue;
           seen.add(key);
-          await done(sessions.add(s));
+          added.push(session);
         }
-        const synced = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
-        state.put([...new Set([...(synced ?? []), ...keys])], SYNCED_KEYS);
-        const before: unknown = await done(state.get(HISTORY_CURSOR));
-        state.put(Math.max(typeof before === "number" ? before : 0, cursor), HISTORY_CURSOR);
+        const before = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
+        const synced = new Set([...(before ?? []), ...fetched.map(({ session }) => sessionKey(session))]);
+        state.put([...synced], SYNCED_KEYS);
+        const known: unknown = await done(state.get(SERVER_SEQS));
+        const seqs = new Map(isSeqs(known) ? Object.entries(known) : []);
+        for (const { session, seq } of fetched) seqs.set(sessionKey(session), seq);
+        state.put(Object.fromEntries(seqs), SERVER_SEQS);
+        // Rewritten only when the order changes; otherwise the new sessions go at the end.
+        const appended = [...stored, ...added];
+        const ordered = historyOrder(appended, seqs, synced);
+        if (ordered.some((s, i) => s !== appended[i])) {
+          await done(sessions.clear());
+          for (const s of ordered) await done(sessions.add(s));
+        } else {
+          for (const s of added) await done(sessions.add(s));
+        }
+        const last: unknown = await done(state.get(HISTORY_CURSOR));
+        state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
       }),
     loadInProgress: () =>
       transact(db, [STATE], "readonly", async (tx) => {

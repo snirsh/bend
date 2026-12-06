@@ -1,6 +1,7 @@
 import { daysBetween } from "../engine/dates.ts";
 import { exerciseId, type CalendarDate, type LoggedExercise, type LoggedSession, type LoggedSet, type SessionLetter, type SessionTag } from "../engine/types.ts";
 import { setProblem } from "../engine/validate.ts";
+import { sessionKey } from "./backup.ts";
 import { plan } from "../plan/plan.ts";
 import { dateOrNull, isRecord } from "./reads.ts";
 import type { Store } from "./storage.ts";
@@ -96,23 +97,27 @@ const isAhead = (raw: unknown, today: CalendarDate): boolean => {
   return ahead > 0 && ahead <= AHEAD_DAYS;
 };
 
-type Page = { readonly sessions: readonly unknown[]; readonly seqs: readonly number[]; readonly next: number | null };
+type Row = { readonly raw: unknown; readonly seq: number };
+type Page = { readonly rows: readonly Row[]; readonly next: number | null };
 
 /** A reply whose seqs are not all above `after` and increasing, or whose `next` is not its last seq, is not read at all. */
 const readPage = (body: unknown, after: number): Page | null => {
   if (!isRecord(body) || !Array.isArray(body.sessions)) return null;
-  const seqs: number[] = [];
-  for (const session of body.sessions) {
-    const seq = isRecord(session) ? session.seq : undefined;
-    if (!isWhole(seq) || seq <= (seqs.at(-1) ?? after)) return null;
-    seqs.push(seq);
+  const rows: Row[] = [];
+  for (const raw of body.sessions) {
+    const seq = isRecord(raw) ? raw.seq : undefined;
+    if (!isWhole(seq) || seq <= (rows.at(-1)?.seq ?? after)) return null;
+    rows.push({ raw, seq });
   }
-  const last = seqs.at(-1);
-  if (body.next === null) return { sessions: body.sessions, seqs, next: null };
-  return last !== undefined && body.next === last ? { sessions: body.sessions, seqs, next: last } : null;
+  const last = rows.at(-1)?.seq;
+  if (body.next === null) return { rows, next: null };
+  return last !== undefined && body.next === last ? { rows, next: last } : null;
 };
 
-/** At 200 sessions a page, 10,000 sessions a run. The next run goes on from the cursor. */
+/** A session read from the server, with its seq there. */
+export type Fetched = { readonly session: LoggedSession; readonly seq: number };
+
+/** At 50 sessions a page, 2,500 sessions a run. The next run goes on from the cursor. */
 const MAX_PAGES = 50;
 
 export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "addFetched">;
@@ -133,8 +138,8 @@ export type Pull =
 /**
  * Reads the sessions the server has after this device's cursor, page by page, and stores each page with its cursor in one
  * transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page. The read is complete
- * at the last page, or at a session a little ahead of today (isAhead), which the cursor waits before. A failure after a
- * stored page, or the page cap, is partial, and a failure before any is failed. `fetchPage` rejects or resolves null when
+ * at the last page. A session a little ahead of today (isAhead), which the cursor waits before, a failure after a stored
+ * page, or the page cap leaves it partial, and a failure before any page is failed. `fetchPage` rejects or resolves null when
  * there is no answer.
  */
 export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
@@ -147,16 +152,38 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped();
     read = true;
-    const waiting = page.sessions.findIndex((raw) => isAhead(raw, today));
-    const ready = waiting < 0 ? page.sessions : page.sessions.slice(0, waiting);
-    const cursor = waiting < 0 ? page.seqs.at(-1) : page.seqs[waiting - 1];
-    if (cursor !== undefined)
+    const waiting = page.rows.findIndex(({ raw }) => isAhead(raw, today));
+    const ready = waiting < 0 ? page.rows : page.rows.slice(0, waiting);
+    const cursor = ready.at(-1)?.seq;
+    if (cursor !== undefined) {
       await store.addFetched(
-        ready.flatMap((raw) => fromServer(raw, today) ?? []),
+        ready.flatMap(({ raw, seq }): Fetched[] => {
+          const session = fromServer(raw, today);
+          return session ? [{ session, seq }] : [];
+        }),
         cursor,
       );
-    if (waiting >= 0 || page.next === null) return { kind: "complete", history: await store.loadHistory() };
+    }
+    // The sessions after one that waits are not read yet, so the read is not complete.
+    if (waiting >= 0) return stopped();
+    if (page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }
   return stopped();
 };
+
+/**
+ * History in the order every device keeps: by date, and on one date the sessions read from the server in seq order (`seqs`,
+ * by sessionKey), then sessions sent from here but not read back yet (in `synced`), then sessions only this device has, the
+ * last two in the order they were stored. Every sent session is read back on a later run and takes its seq place, so two
+ * devices with the same sessions end in the same order and pick the same next letter.
+ */
+export const historyOrder = (sessions: readonly LoggedSession[], seqs: ReadonlyMap<string, number>, synced: ReadonlySet<string>): LoggedSession[] =>
+  sessions
+    .map((session, i) => {
+      const key = sessionKey(session);
+      const seq = seqs.get(key);
+      return { session, i, seq: seq ?? 0, rank: seq !== undefined ? 0 : synced.has(key) ? 1 : 2 };
+    })
+    .sort((a, b) => (a.session.date < b.session.date ? -1 : a.session.date > b.session.date ? 1 : a.rank - b.rank || a.seq - b.seq || a.i - b.i))
+    .map(({ session }) => session);

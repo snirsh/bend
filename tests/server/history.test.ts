@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PGlite } from "@electric-sql/pglite";
 import { toBackup } from "../../src/app/backup.ts";
-import type { LoggedSession } from "../../src/engine/types.ts";
+import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
 import type { Db, Query, Row } from "../../server/db.ts";
 import { pgliteDb } from "../db/harness.ts";
 import { day, ex, rough, same, session, sets } from "../fixtures/history.ts";
@@ -182,26 +182,66 @@ describe("GET /api/sessions", () => {
     });
   });
 
-  test("bounds what one row can send: a weight float8 cannot hold, a long id or name, a session with too many sets", async () => {
+  test("a session past a bound is sent with no sets, never cut down; a long name is only shortened", async () => {
     const { tab, pg } = await signedIn();
     const long = "x".repeat(5000);
+    const set = (order: number, id: string, weight: string) => `(${order}, '${id}', '${id}', 1, ${weight}::numeric, null::text, 10, null::int, true)`;
+    await sheetSession(pg, "huge", "2026-11-20", "A", `${set(1, "leg-press", "1e400")}, ${set(2, "goblet-squat", "24")}`);
+    await sheetSession(pg, "tiny", "2026-11-20", "A", `${set(1, "leg-press", "1e-400")}, ${set(2, "goblet-squat", "24")}`);
     await sheetSession(
       pg,
-      "sheet-1",
-      "2026-11-20",
-      "A",
-      `(1, 'leg-press', 'Leg press', 1, 1e400::numeric, null, 10, null::int, true),
-       (1, 'leg-press', 'Leg press', 2, 1e-400::numeric, null, 10, null, true),
-       (2, '${long}', '${long}', 1, 50, null, 10, null, true)`,
+      "many",
+      "2026-11-21",
+      "B",
+      Array.from({ length: 201 }, (_, i) => `(1, 'leg-press', 'Leg press', ${i + 1}, 100::numeric, null::text, 10, null::int, true)`).join(", "),
     );
-    const rows = Array.from({ length: 201 }, (_, i) => `(1, 'leg-press', 'Leg press', ${i + 1}, 100::numeric, null::text, 10, null::int, true)`).join(", ");
-    await sheetSession(pg, "sheet-2", "2026-11-21", "B", rows);
+    await sheetSession(pg, "named", "2026-11-22", "C", `(1, 'leg-press', '${long}', 1, 100::numeric, null::text, 10, null::int, true)`);
+    // A synced session with an id far past any catalog id, beside an ordinary one: POST accepts it.
+    const odd = session(day(326), "A", [ex(exerciseId(long), same(1, 50, 10, 2)), ex(ids.bench, same(1, 60, 8, 2))]);
+    expect((await tab.post("/api/sessions", file([odd]))).status).toBe(200);
+
     const { status, body } = await tab.get("/api/sessions");
     expect(status).toBe(200);
-    const [first, second] = body.sessions;
-    expect(first.sets.map((s: { weight: unknown }) => s.weight)).toEqual([null, null, 50]);
-    expect(first.sets[2]).toMatchObject({ exerciseId: null, exerciseName: "x".repeat(200) });
-    expect(second).toMatchObject({ seq: 2, sets: null });
+    expect(body.sessions.map((s: { seq: number; sets: unknown }) => [s.seq, s.sets === null])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+      [4, false],
+      [5, true],
+    ]);
+    expect(body.sessions[3].sets).toEqual([
+      { exerciseOrder: 1, exerciseId: "leg-press", exerciseName: "x".repeat(200), setNo: 1, weight: 100, weightBasis: null, reps: 10, rir: null, done: true },
+    ]);
+  });
+
+  test("a page stops near 1 MB, always holds one session, and the pages together hold every session once", async () => {
+    const { tab, pg } = await signedIn();
+    const name = "n".repeat(200);
+    await pg.exec(`
+      do $$
+      declare
+        i int;
+      begin
+        for i in 1..60 loop
+          with s as (insert into sessions (source, source_ref, date, label, letter) values ('import_xlsx', 'big-' || i, '2026-11-20', 'A', 'A') returning id)
+          insert into session_sets (session_id, exercise_order, exercise_id, exercise_name, set_no, weight, reps, done)
+          select s.id, n, 'leg-press', '${name}', 1, 100, 10, true from s, generate_series(1, 150) n;
+        end loop;
+      end
+      $$`);
+    const seen: number[] = [];
+    let after = 0;
+    for (let pages = 0; pages < 20; pages++) {
+      const response = await tab.get(`/api/sessions?after=${after}&limit=200`);
+      expect(response.status).toBe(200);
+      expect(response.body.sessions.length).toBeGreaterThan(0);
+      expect(JSON.stringify(response.body).length).toBeLessThan(1_100_000);
+      seen.push(...response.body.sessions.map((s: { seq: number }) => s.seq));
+      if (response.body.next === null) break;
+      after = response.body.next;
+    }
+    expect(seen).toEqual(Array.from({ length: 60 }, (_, i) => i + 1));
+    expect((await tab.get("/api/sessions?limit=200")).body.sessions.length).toBeLessThan(60);
   });
 
   test("reads in one read-only snapshot and never writes", async () => {

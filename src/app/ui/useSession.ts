@@ -21,12 +21,23 @@ export const historyWithSession = (history: readonly LoggedSession[], session: L
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
 
 /**
- * The phase with the history a server read left stored. This Week and the finished screen show it and prescribe from it. A
- * workout in progress keeps the history it started with, so new history only changes the next prescription. Stored history
- * only grows, so a history no longer than the one shown is the same or older and changes nothing.
+ * The phase with the history a server read left stored. This Week and the finished screen show it and prescribe from it, in
+ * its order, followed by any session on screen that it lacks, such as one saved while a history read failed. A workout in
+ * progress keeps the history it started with, so new history only changes the next prescription. A read that gives the same
+ * sessions in the same order changes nothing.
  */
-export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase =>
-  (now.kind === "week" || now.kind === "finished") && history.length > now.history.length ? { ...now, history } : now;
+export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase => {
+  if (now.kind !== "week" && now.kind !== "finished") return now;
+  const pulled = new Set(history.map(sessionKey));
+  const merged = [...history, ...now.history.filter((s) => !pulled.has(sessionKey(s)))];
+  const same =
+    merged.length === now.history.length &&
+    merged.every((s, i) => {
+      const shown = now.history[i];
+      return shown !== undefined && sessionKey(s) === sessionKey(shown);
+    });
+  return same ? now : { ...now, history: merged };
+};
 
 export type Phase =
   | { readonly kind: "loading" }

@@ -2,14 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import { parseBackup, sessionKey, toBackup } from "../../src/app/backup.ts";
 import { fromServer, pullHistory, UNKNOWN_RIR, type PageAnswer, type Pull } from "../../src/app/history-sync.ts";
-import type { Auth } from "../../src/app/server.ts";
+import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
 import { withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { today } from "../../src/app/today.ts";
 import { startWorkout } from "../../src/app/workout.ts";
 import { nextSession, prescribeDay } from "../../src/engine/index.ts";
 import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
 import { plan } from "../../src/plan/plan.ts";
+import { plusDays } from "../../src/plan/week.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 import { reply, sheet, sheetSet, synced } from "../fixtures/server-history.ts";
@@ -222,6 +224,14 @@ describe("pullHistory", () => {
     expect(await pullHistory(store, server(rows).fetchPage, TODAY)).toEqual(complete([a, b, c]));
   });
 
+  test("a synced session dated today, read back, matches the copy here, is marked synced and is not sent again", async () => {
+    const todays = session(TODAY, "B", [ex(ids.squat, same(3, 82.5, 8, 1))]);
+    const store = await storeWith([todays]);
+    expect(await pullHistory(store, server([synced(1, todays)]).fetchPage, TODAY)).toEqual(complete([todays]));
+    expect(await store.loadSyncedKeys()).toEqual(new Set([sessionKey(todays)]));
+    expect((await nothingSent(store)).sent).toEqual([]);
+  });
+
   test("a session whose sync reply was lost is marked synced when it comes back, and is not sent again", async () => {
     const store = await storeWith([a]);
     await pullHistory(store, server([synced(1, a)]).fetchPage, TODAY);
@@ -268,14 +278,14 @@ describe("pullHistory", () => {
     expect(rest.asked).toEqual([2]);
   });
 
-  test("a session dated a day or two ahead holds the cursor before it until it is not in the future", async () => {
+  test("a session dated a day or two ahead holds the cursor before it, and leaves the read partial until its day", async () => {
     const ahead = [synced(1, a), synced(2, { ...b, date: day(31) }), synced(3, c)];
     const store = await storeWith();
     const early = server(ahead);
-    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual(complete([a]));
+    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a] });
     expect(await store.loadHistoryCursor()).toBe(1);
     const later = server(ahead);
-    expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, { ...b, date: day(31) }, c]));
+    expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, c, { ...b, date: day(31) }]));
     expect(later.asked).toEqual([1]);
   });
 
@@ -319,11 +329,64 @@ describe("a round trip through the server", () => {
   });
 });
 
+describe("same-date order", () => {
+  // Three sessions on one date: A and B from another device, C logged here.
+  const A = session(day(10), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
+  const B = session(day(10), "B", [ex(ids.squat, same(1, 80, 8, 2))]);
+  const C = session(day(10), "C", [ex(ids.rdl, same(1, 100, 6, 2))]);
+
+  test("sessions read from the server go before one only this device has, so both devices pick the same next letter", async () => {
+    const here = await storeWith([C]);
+    await pullHistory(here, server([synced(1, A), synced(2, B)]).fetchPage, TODAY);
+    expect(await here.loadHistory()).toEqual([A, B, C]);
+    // Once sent, C is seq 3 on the server, and a fresh device reads the same order.
+    const fresh = await storeWith();
+    await pullHistory(fresh, server([synced(1, A), synced(2, B), synced(3, C)]).fetchPage, TODAY);
+    expect(await fresh.loadHistory()).toEqual(await here.loadHistory());
+    expect(nextSession(await here.loadHistory(), fixturePlan, TODAY).letter).toBe(nextSession(await fresh.loadHistory(), fixturePlan, TODAY).letter);
+    expect(nextSession(await here.loadHistory(), fixturePlan, TODAY).letter).toBe("A");
+  });
+
+  test("a session the server already has keeps its place before ones read after it", async () => {
+    const here = await storeWith([C], [sessionKey(C)]);
+    await pullHistory(here, server([synced(1, C), synced(2, A), synced(3, B)]).fetchPage, TODAY);
+    expect(await here.loadHistory()).toEqual([C, A, B]);
+  });
+
+  test("a session stored here and read back takes its seq place, so a push race ends in the server's order", async () => {
+    // This device sent B after another device sent A, so the server holds A as seq 1 and B as seq 2.
+    const here = await storeWith([B], [sessionKey(B)]);
+    await pullHistory(here, server([synced(1, A), synced(2, B)]).fetchPage, TODAY);
+    expect(await here.loadHistory()).toEqual([A, B]);
+  });
+
+  test("a session whose sync reply was lost takes its seq place once read back", async () => {
+    const here = await storeWith([B]);
+    await pullHistory(here, server([synced(1, A), synced(2, B)]).fetchPage, TODAY);
+    expect(await here.loadHistory()).toEqual([A, B]);
+  });
+
+  test("a session sent from here but not read back yet goes after sessions read from the server", async () => {
+    const here = await storeWith([B], [sessionKey(B)]);
+    await pullHistory(here, server([synced(1, A)]).fetchPage, TODAY);
+    expect(await here.loadHistory()).toEqual([A, B]);
+  });
+
+  test("the order lasts across reopening and later reads", async () => {
+    const idb = new IDBFactory();
+    const first = await openStore(idb);
+    await first.addSessions([C]);
+    await pullHistory(first, server([synced(1, A)]).fetchPage, TODAY);
+    await pullHistory(await openStore(idb), server([synced(1, A), synced(2, B)]).fetchPage, TODAY);
+    expect(await (await openStore(idb)).loadHistory()).toEqual([A, B, C]);
+  });
+});
+
 describe("addFetched", () => {
   test("never moves the cursor back", async () => {
     const store = await storeWith();
-    await store.addFetched([a], 9);
-    await store.addFetched([b], 4);
+    await store.addFetched([{ session: a, seq: 9 }], 9);
+    await store.addFetched([{ session: b, seq: 4 }], 4);
     expect(await snapshot(store)).toEqual({ history: [a, b], synced: new Set([a, b].map(sessionKey)), cursor: 9 });
   });
 });
@@ -391,6 +454,19 @@ describe("syncRunner with history", () => {
     expect(await store.loadHistory()).toEqual([]);
   });
 
+  test("a read held at a session ahead of today sends nothing, so a copy of a session after it is not sent", async () => {
+    // The runner reads the device's date. seq 1 is dated tomorrow; seq 2 is a spreadsheet session from yesterday that this
+    // device holds from a backup.
+    const now = today();
+    const sheetRow = sheet(2, plusDays(now, -1), "A", [sheetSet(1, "bench", 1, 60, 8)]);
+    const copy = fromServer(sheetRow, now)!;
+    const store = await storeWith([copy]);
+    const sync = runner(store, signedIn, server([synced(1, { ...b, date: plusDays(now, 1) }), sheetRow]).fetchPage);
+    await sync.run();
+    expect(sync.events).toEqual(["fetch 0"]);
+    expect(await store.loadHistoryCursor()).toBe(0);
+  });
+
   test("a 401 on send signs out", async () => {
     const store = await storeWith([a]);
     const auth = signedIn();
@@ -435,7 +511,7 @@ describe("syncRunner with history", () => {
     const sync = runner(store, signedIn, (after) => (calls++ === 1 ? Promise.reject(new TypeError("Failed to fetch")) : server(rows, 1).fetchPage(after)));
     await sync.run();
     expect(sync.events).toEqual(["fetch 0", "fetch 1"]);
-    expect(sync.pulled).toEqual([[c, a]]);
+    expect(sync.pulled).toEqual([[a, c]]);
     await sync.run();
     expect(sync.events).toEqual(["fetch 0", "fetch 1", "fetch 1", "send 1"]);
   });
@@ -461,8 +537,36 @@ describe("withPulledHistory", () => {
     ["loading", { kind: "loading" }],
     ["failed", { kind: "failed", message: "no storage" }],
     ["the same history", { kind: "week", history }],
-    ["a longer history than the read", { kind: "week", history: [...history, a] }],
+    ["an older read that lacks a session on screen", { kind: "week", history: [...history, session(day(6), "A", [ex(ids.bench, same(1, 65, 8, 2))])] }],
   ])("%s is left as it is", (_, phase) => {
     expect(withPulledHistory(phase, [...history])).toBe(phase);
+  });
+
+  test("a read that only changes the order shows the new order", () => {
+    const phase: Phase = { kind: "week", history: [b, a] };
+    expect(withPulledHistory(phase, [a, b])).toEqual({ kind: "week", history: [a, b] });
+  });
+
+  test("a session on screen that the read lacks is kept after the read's history", () => {
+    const finished = session(day(6), "A", [ex(ids.bench, same(1, 62.5, 8, 2))]);
+    const phase: Phase = { kind: "finished", history: [finished], session: finished };
+    expect(withPulledHistory(phase, [a, b])).toEqual({ kind: "finished", history: [a, b, finished], session: finished });
+  });
+});
+
+describe("fetchHistoryPage", () => {
+  test("asks for 50 sessions a page", async () => {
+    const real = globalThis.fetch;
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify({ sessions: [], next: null }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      expect(await fetchHistoryPage(7)).toEqual({ status: 200, body: { sessions: [], next: null } });
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(asked).toEqual(["/api/sessions?after=7&limit=50"]);
   });
 });

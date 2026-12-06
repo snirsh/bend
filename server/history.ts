@@ -2,45 +2,62 @@ import type { Reply, SignedIn } from "./app.ts";
 import type { Query } from "./db.ts";
 import { snapshot } from "./trainer.ts";
 
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 // GET /api/sessions: every stored session, oldest first by seq, a page at a time, so the app can rebuild its history on a new
 // device and fetch only what is new after that. The app is single-lifter, so every session belongs to whoever is signed in.
 // The query runs in a read-only snapshot, builds its JSON in SQL like server/progress.ts, and bounds every row it sends.
 
 export const MAX_LIMIT = 200;
-/** A session with more sets than this is sent with `sets: null`: no workout logs that many, and the app drops it. */
+/** A page stops adding sessions past this many bytes of JSON, but always holds one, so no page is too big to pass. */
+export const MAX_PAGE_BYTES = 1_000_000;
 const MAX_SETS = 200;
-/** A longer exercise id is no catalog id: it is sent as null, and the app drops its sets. */
 const MAX_ID = 200;
 const MAX_TEXT = 200;
 /** The largest cursor a JSON number carries exactly. */
 const MAX_AFTER = Number.MAX_SAFE_INTEGER;
 
 /**
- * Sets in their logged order. A numeric weight that float8 cannot hold, such as 1e400 or 1e-400, would fail the whole reply,
- * so a weight outside 1e-6 to 1e6 kg is sent as null.
+ * A session's sets in their logged order, or null when the session is past a bound: more than MAX_SETS sets, an exercise id
+ * longer than MAX_ID, or a weight outside 1e-6 to 1e6 kg, which float8 may not hold (1e400 would fail the whole reply). A
+ * session is sent whole or with no sets, never cut down, so a synced session never comes back as a different one. The app
+ * leaves out a session with no sets.
  */
 const SETS = `
-  case when (select count(*) from session_sets x where x.session_id = s.id) > ${MAX_SETS} then null else coalesce((
+  case when exists (
+    select 1 from session_sets x where x.session_id = s.id
+      and (length(x.exercise_id) > ${MAX_ID} or x.weight < 1e-6 or x.weight > 1e6)
+  ) or (select count(*) from session_sets x where x.session_id = s.id) > ${MAX_SETS} then null else coalesce((
     select json_agg(json_build_object(
-      'exerciseOrder', x.exercise_order,
-      'exerciseId', case when length(x.exercise_id) <= ${MAX_ID} then x.exercise_id end,
-      'exerciseName', left(x.exercise_name, ${MAX_TEXT}),
-      'setNo', x.set_no,
-      'weight', case when x.weight >= 1e-6 and x.weight <= 1e6 then x.weight::float8 end,
-      'weightBasis', x.weight_basis, 'reps', x.reps, 'rir', x.rir, 'done', x.done
+      'exerciseOrder', x.exercise_order, 'exerciseId', x.exercise_id, 'exerciseName', left(x.exercise_name, ${MAX_TEXT}),
+      'setNo', x.set_no, 'weight', x.weight::float8, 'weightBasis', x.weight_basis, 'reps', x.reps, 'rir', x.rir, 'done', x.done
     ) order by x.exercise_order, x.set_no)
     from session_sets x where x.session_id = s.id
   ), '[]') end`;
 
-/** One more session than asked for, so the reply knows whether another page follows. */
+/**
+ * Up to `limit` sessions after `after` in seq order, stopping before the one that takes the page past MAX_PAGE_BYTES, and
+ * whether more follow. It reads one more session than it may send, to know.
+ */
 const page = (after: number, limit: number): Query => ({
   text: `
-    select coalesce(json_agg(json_build_object(
-      'seq', s.seq, 'date', s.date, 'label', left(s.label, ${MAX_TEXT}), 'letter', s.letter, 'source', s.source, 'tags', s.tags,
-      'sets', ${SETS}
-    ) order by s.seq), '[]') as value
-    from (select id, seq, date, label, letter, source, tags from sessions where seq > $1::bigint order by seq limit $2::int) s`,
-  params: [after, limit + 1],
+    with candidates as (
+      select s.seq, json_build_object(
+        'seq', s.seq, 'date', s.date, 'label', left(s.label, ${MAX_TEXT}), 'letter', s.letter, 'source', s.source, 'tags', s.tags,
+        'sets', ${SETS}
+      ) as session
+      from (select id, seq, date, label, letter, source, tags from sessions where seq > $1::bigint order by seq limit $2::int + 1) s
+    ),
+    sized as (
+      select seq, session, row_number() over (order by seq) as n, sum(octet_length(session::text)) over (order by seq) as bytes
+      from candidates
+    ),
+    kept as (select seq, session from sized where n <= $2::int and (n = 1 or bytes <= ${MAX_PAGE_BYTES}))
+    select json_build_object(
+      'sessions', coalesce((select json_agg(session order by seq) from kept), '[]'),
+      'more', (select count(*) from candidates) > (select count(*) from kept)
+    ) as value`,
+  params: [after, limit],
 });
 
 const DIGITS = /^(0|[1-9][0-9]{0,15})$/;
@@ -67,16 +84,15 @@ const paging = (url: URL): Paging | string => {
 };
 
 /**
- * `?after=<seq>&limit=<n>`: up to `limit` sessions with a seq above `after`, in seq order (the insertion order). `next` is the
- * seq to ask after for the following page, or null when this page is the last.
+ * `?after=<seq>&limit=<n>`: up to `limit` sessions with a seq above `after`, in seq order (the insertion order), fewer when
+ * they would pass MAX_PAGE_BYTES. `next` is the seq to ask after for the following page, or null when this page is the last.
  */
 export const sessionHistory = async ({ db, request }: SignedIn): Promise<Reply> => {
   const asked = paging(new URL(request.url));
   if (typeof asked === "string") return { status: 400, body: { error: asked } };
-  const { rows } = await snapshot(db, { rows: page(asked.after, asked.limit) });
-  const all: readonly unknown[] = Array.isArray(rows) ? rows : [];
-  const sessions = all.slice(0, asked.limit);
+  const { page: read } = await snapshot(db, { page: page(asked.after, asked.limit) });
+  const sessions: readonly unknown[] = isRecord(read) && Array.isArray(read.sessions) ? read.sessions : [];
   const last = sessions.at(-1);
-  const next = all.length > asked.limit && typeof last === "object" && last !== null && "seq" in last ? last.seq : null;
+  const next = isRecord(read) && read.more === true && isRecord(last) ? last.seq : null;
   return { status: 200, body: { sessions, next } };
 };

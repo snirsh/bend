@@ -142,12 +142,15 @@ export const fetchFeed = (limit?: AbortSignal): Promise<unknown> => getJson("/ap
 
 export const fetchProgress = (limit?: AbortSignal): Promise<unknown> => getJson("/api/progress", limit);
 
+/** Sessions per history page, so each request stays small on a slow connection. */
+export const HISTORY_PAGE = 50;
+
 /**
  * One page of the server's sessions after seq `after` (server/history.ts): the status, and the body of a 200 or undefined.
  * A network failure, or no answer within the time limit, rejects.
  */
 export const fetchHistoryPage = async (after: number): Promise<{ readonly status: number; readonly body: unknown }> => {
-  const response = await fetch(`/api/sessions?after=${after}`, { credentials: "same-origin", signal: AbortSignal.timeout(REQUEST_MS) });
+  const response = await fetch(`/api/sessions?after=${after}&limit=${HISTORY_PAGE}`, { credentials: "same-origin", signal: AbortSignal.timeout(REQUEST_MS) });
   return { status: response.status, body: response.status === 200 ? await response.json().catch((): unknown => undefined) : undefined };
 };
 
