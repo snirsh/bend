@@ -163,7 +163,6 @@ test("Start workout opens the workout for the letter shown next", async ({ page 
   await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
 });
 
-/** Each move on the Today card: its name, its sets × reps, and what a screen reader hears for them. */
 const cardMoves = async (page: Page) => {
   const moves = todayCard(page).getByRole("listitem");
   return {

@@ -56,7 +56,6 @@ const chevron = (
   </svg>
 );
 
-/** The mark in a tile's corner. Open and optional have none. */
 const MARK: Readonly<Partial<Record<Slot["status"], ReactNode>>> = {
   done: (
     <svg className="slot-mark" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -135,7 +134,6 @@ export const Week = ({ history, session, notes, returnSlot, onPreview, onProgres
                     {MARK[slot.status]}
                   </span>{" "}
                   <span className="slot-status">
-                    {/* A done tile shows its day on a line of its own, so the status word stays beside the chevron in every tile. */}
                     <span>
                       {slot.status === "done" ? (
                         <>

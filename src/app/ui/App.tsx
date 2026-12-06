@@ -52,7 +52,7 @@ const useHeadingFocus = (screen: string) => {
     }
     const active = document.activeElement;
     // A tab keeps focus while the screen swaps beside it, so the new screen's heading takes it, as after any other swap.
-    if (active && active !== document.body && !active.closest("nav")) return;
+    if (active && active !== document.body && !active.closest(".tabbar")) return;
     // This Week's h1 is in its app bar.
     const heading = document.querySelector<HTMLElement>("h1, main h2");
     if (!heading) return;
@@ -61,12 +61,12 @@ const useHeadingFocus = (screen: string) => {
   }, [screen]);
 };
 
-/** Renders again at local midnight while the page is in view, and when it comes back into view, so a screen left open overnight shows the new day. */
 const msUntilMidnight = (now: Date): number => {
   const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   return next.getTime() - now.getTime();
 };
 
+/** Renders again at local midnight while the page is in view, and when it comes back into view, so a screen left open overnight shows the new day. */
 const useRefreshOnShow = () => {
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -156,7 +156,6 @@ type View =
   | { readonly kind: "progress"; readonly returnSession?: string }
   | { readonly kind: "session"; readonly key: string };
 
-/** The tab of the screen in view. Up next is current only on the next session's own preview, so another session's has none. */
 const tabOf = (view: View, next: NextPreview | null): Tab | null => {
   if (view.kind === "week") return "today";
   if (view.kind === "preview") return view.letter === next?.letter ? "next" : null;
@@ -201,9 +200,9 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   // Up next can swap one preview for another, which is a new screen for focus and taps.
-  const shown = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
-  useHeadingFocus(shown);
-  useDropCarriedTap(shown);
+  const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
+  useHeadingFocus(screenKey);
+  useDropCarriedTap(screenKey);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
   useEffect(() => {
     if (screen === view.kind) return;

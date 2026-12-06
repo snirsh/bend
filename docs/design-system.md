@@ -32,6 +32,8 @@ Scheme-free tokens:
 | `--radius`                                                      | 14 px                    | Cards on screens not yet restyled.                                    |
 | `--border`                                                      | 1 px                     | Every border width.                                                   |
 | `--touch`                                                       | 44 px                    | The smallest target for any control.                                  |
+| `--column`                                                      | 430 px                   | Width of the app column, which the tab bar lines up with.             |
+| `--tabbar`                                                      | 57 px                    | Height of the tab bar, kept free at the foot of the app column.       |
 
 Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
 

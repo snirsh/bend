@@ -11,9 +11,9 @@
   font-display: swap;
 }
 
-/* Tokens: docs/design-system.md lists each one with its contrast. */
 :root {
   color-scheme: dark;
+  --column: 430px;
   --touch: 44px;
   --tabbar: 57px;
   --radius: 14px;
@@ -120,7 +120,7 @@ button:disabled {
 }
 
 .app {
-  max-width: 430px;
+  max-width: var(--column);
   min-height: 100dvh;
   margin: 0 auto;
   display: flex;
@@ -1000,7 +1000,7 @@ button:disabled {
   position: fixed;
   inset: auto 0 0;
   z-index: 5;
-  max-width: 430px;
+  max-width: var(--column);
   margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

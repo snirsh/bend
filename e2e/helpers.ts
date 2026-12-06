@@ -281,13 +281,11 @@ export const openPreview = async (page: Page, slot: string) => {
 /** This Week's Today card heading, the day truth: Training day, Rest day or Done for today. */
 export const dayTitle = (page: Page) => page.getByRole("heading", { level: 2, name: /^(Training day|Rest day|Done for today)$/ });
 
-/** This Week's h1, in its app bar. */
 export const weekHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "This Week" });
 
 /** The Today card on This Week, named by its heading. */
 export const todayCard = (page: Page) => page.getByRole("region", { name: /^(Training day|Rest day|Done for today)$/ });
 
-/** The bottom tab bar, and one of its tabs. */
 export const tabBar = (page: Page) => page.getByRole("navigation", { name: "Main" });
 export const tab = (page: Page, name: "Today" | "Up next" | "History") => tabBar(page).getByRole("button", { name, exact: true });
 
