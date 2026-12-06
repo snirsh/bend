@@ -41,6 +41,8 @@ const begin = async (page: Page, feed = { ...trainerFeed(), activePlan: PLAN }) 
   // Read storage only once the app has opened it: an earlier read would create the database without its stores.
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect.poll(async () => (await savedHistory(page)).length).toBe(1);
+  // Today lists the plan's moves once the feed's answer is in, so the workout starts on it.
+  await expect(page.getByText("Goblet squat").first()).toBeVisible();
   await openWorkout(page);
   return answer;
 };
@@ -72,6 +74,7 @@ test("a never-logged move shows its reps and sets and asks for a weight", async 
   await page.clock.setFixedTime(WEDNESDAY);
   await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: PLAN });
   await page.goto("/");
+  await expect(page.getByText("Goblet squat").first()).toBeVisible();
   await openWorkout(page);
   await expect(move(page, "Goblet squat")).toContainText("8 × 2 · pick a weight");
   await expect(move(page, "Goblet squat")).toContainText("2 sets of 8 reps, weight to pick");
