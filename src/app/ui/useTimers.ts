@@ -69,7 +69,7 @@ export const useTimers = () => {
 
   useEffect(() => {
     refresh();
-    const events = ["pageshow", "pagehide", "focus"] as const;
+    const events = ["pageshow", "focus"] as const;
     for (const e of events) window.addEventListener(e, refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
