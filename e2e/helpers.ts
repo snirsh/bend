@@ -492,12 +492,16 @@ export const storePlan = (page: Page, plan: unknown) =>
     plan,
   );
 
-/** Until the page reloads, removing the stored trainer plan fails, as a write can fail on a full or broken disk. */
+/** Until `allowPlanDeletes` or a reload, removing the stored trainer plan fails, as a write can fail on a full or broken disk. */
 export const failPlanDeletes = (page: Page) =>
   page.evaluate(() => {
+    const w = window as unknown as { failPlanDeletes?: boolean };
+    w.failPlanDeletes = true;
     const remove = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
-      if (key === "activePlan") throw new DOMException("synthetic write failure", "UnknownError");
+      if (w.failPlanDeletes && key === "activePlan") throw new DOMException("synthetic write failure", "UnknownError");
       return remove.call(this, key);
     };
   });
+
+export const allowPlanDeletes = (page: Page) => page.evaluate(() => void ((window as unknown as { failPlanDeletes?: boolean }).failPlanDeletes = false));

@@ -220,12 +220,15 @@ export const useSession = () => {
       const id = next?.id ?? null;
       if (!store || writing.current?.id === id) return;
       if (next === null && storedId !== null) withdrawn.set(storedId);
+      // The trainer made the marked plan active again.
+      if (next !== null && withdrawn.get() === id) withdrawn.set(null);
       const mine = { id };
       writing.current = mine;
       store
         .savePlan(next)
         .then(() => {
-          withdrawn.set(null);
+          // A write queued after this one decides the marker.
+          if (writing.current === mine) withdrawn.set(null);
           setStoredId(id);
         })
         .catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e))

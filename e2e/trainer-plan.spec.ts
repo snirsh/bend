@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  allowPlanDeletes,
   failPlanDeletes,
   feedRead,
   logPrefilled,
@@ -190,4 +191,25 @@ test("a plan the feed withdrew stays gone: a failed removal is retried on the ne
   await page.reload();
   await expect.poll(() => savedPlanId(page)).toBeNull();
   await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
+});
+
+test("a withdrawn plan whose removal failed is removed by the next answer in the same session", async ({ page, context }) => {
+  await mockServer(page, "signed-in");
+  const answer = await swappableFeed(page, withPlan(FIRST));
+  await openWeek(page, MONDAY);
+  await expect.poll(() => savedPlanId(page)).toBe("rev-1");
+
+  await failPlanDeletes(page);
+  answer(trainerFeed(NOTE));
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect(page.getByText("New plan from next session.")).toBeVisible();
+  await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
+
+  await allowPlanDeletes(page);
+  const again = feedRead(page);
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await again;
+  await expect.poll(() => savedPlanId(page)).toBeNull();
 });

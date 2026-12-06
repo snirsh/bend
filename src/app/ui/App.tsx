@@ -169,7 +169,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
-  const { notes, activePlan: offered } = useTrainerFeed(auth);
+  const feed = useTrainerFeed(auth);
+  const { notes, activePlan: offered } = feed;
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
@@ -202,11 +203,12 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   // Before paint, so This Week never shows the old plan for a frame once a workout is done.
+  // Keyed on `feed`, a new object on every read, so the same answer read again, null included, retries a failed write.
   const { active, storedId, applyPlan } = base;
   useLayoutEffect(() => {
-    const update = planUpdate(active, storedId, offered, screen);
+    const update = planUpdate(active, storedId, feed.activePlan, screen);
     if (update) applyPlan(update.plan);
-  }, [active, storedId, offered, screen, applyPlan]);
+  }, [active, storedId, feed, screen, applyPlan]);
   // Up next can swap one preview for another, which is a new screen for focus and taps.
   const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
   useHeadingFocus(screenKey);
