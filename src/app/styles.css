@@ -1443,12 +1443,13 @@ html:has(.app[data-tabs]) {
 }
 
 /* Sign-in and passkey setup: the setup token sits in a --bg well, like the set card's fields. */
+/* --dim, not --line: the edge is all that marks an empty field, so it keeps 3:1 against both fills. */
 .field {
   width: 100%;
   height: 52px;
   margin-top: 8px;
   padding: 0 16px;
-  border: var(--border) solid var(--line);
+  border: var(--border) solid var(--dim);
   border-radius: var(--radius-card);
   background: var(--bg);
   font-family: var(--mono);
