@@ -992,7 +992,7 @@ button:disabled {
 }
 .saved li {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr fit-content(60%);
 }
 .saved .last {
   font-size: var(--text-sm);
