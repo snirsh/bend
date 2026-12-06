@@ -7,6 +7,7 @@ import {
   NO_READS,
   parseProgress,
   progressView,
+  reviewItems,
   reviewLog,
   series,
   stepReads,
@@ -308,6 +309,65 @@ describe("reviewLog", () => {
   test("with no revision marked current nothing is current, even an active one", () => {
     const log = reviewLog(progress({ revisions: [rawRevision({ status: "proposed" }), rawRevision({ id: "active", status: "active" })] }));
     expect(log.some((e) => e.kind === "revision" && e.current)).toBe(false);
+  });
+});
+
+describe("reviewItems", () => {
+  const log = (...revisions: unknown[]) => reviewLog(parseProgress(body({ revisions, weekNotes: [rawNote({ createdAt: "2026-01-07T09:00:00.000Z" })], checkins: [] })));
+  const REASON = "Add a third training day.\nKeep Thursday optional.";
+  const proposal = rawRevision({ id: "proposal", status: "proposed", reason: REASON, effectiveWeek: "2026-01-11", createdAt: "2026-01-04T12:00:00.000Z" });
+  const accepted = rawRevision({ id: "active", status: "active", reason: REASON, effectiveWeek: "2026-01-11", createdAt: "2026-01-05T12:00:00.000Z", current: true });
+  const shape = (items: ReturnType<typeof reviewItems>["items"]) =>
+    items.map((item) => (item.kind === "accepted" ? ["accepted", item.active.id, item.proposal.id] : [item.entry.id, item.repeat ? "line" : "text"]));
+
+  test("a proposal and its acceptance with the same reason are one line under the current plan, and the text shows once", () => {
+    const { current, items } = reviewItems(log(accepted, proposal));
+    expect(current).toBe(REASON);
+    expect(shape(items)).toEqual([
+      ["00000000-0000-4000-8000-000000000002", "text"],
+      ["accepted", "active", "proposal"],
+    ]);
+  });
+
+  test("the same text with other spacing at its ends is the same text", () => {
+    const { items } = reviewItems(log(accepted, { ...proposal, reason: `${REASON}\n` }));
+    expect(shape(items).at(-1)).toEqual(["accepted", "active", "proposal"]);
+  });
+
+  test("a revision with other text keeps its text, and an older one with the current text is a line without it", () => {
+    const older = rawRevision({ id: "older", status: "active", reason: REASON, createdAt: "2026-01-01T12:00:00.000Z" });
+    const other = rawRevision({ id: "other", status: "proposed", reason: "Swap the row for a pull-down.", createdAt: "2026-01-06T12:00:00.000Z" });
+    const { items } = reviewItems(log(other, accepted, proposal, older));
+    expect(shape(items)).toEqual([
+      ["00000000-0000-4000-8000-000000000002", "text"],
+      ["other", "text"],
+      ["accepted", "active", "proposal"],
+      ["older", "line"],
+    ]);
+  });
+
+  test("a current plan with no proposal of its text is a line without it", () => {
+    const { current, items } = reviewItems(log(accepted, { ...proposal, reason: "Something else." }));
+    expect(current).toBe(REASON);
+    expect(shape(items).slice(1)).toEqual([
+      ["active", "line"],
+      ["proposal", "text"],
+    ]);
+  });
+
+  test("a proposal made after the current plan, with its text, is not what it was accepted from", () => {
+    const later = { ...proposal, id: "later", createdAt: "2026-01-06T12:00:00.000Z" };
+    const { items } = reviewItems(log(later, accepted));
+    expect(shape(items).slice(1)).toEqual([
+      ["later", "line"],
+      ["active", "line"],
+    ]);
+  });
+
+  test("with no current plan, every entry shows its text", () => {
+    const { current, items } = reviewItems(log({ ...accepted, current: false }, proposal));
+    expect(current).toBeNull();
+    expect(shape(items).map(([, how]) => how)).toEqual(["text", "text", "text"]);
   });
 });
 

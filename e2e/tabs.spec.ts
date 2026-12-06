@@ -193,7 +193,7 @@ for (const viewport of [
     expect(await coveredWhileTabbing(page, 20)).toEqual([]);
     await tab(page, "History").click();
     // The review answers late and grows the page, so tab once it has settled.
-    await expect(page.getByRole("status")).toHaveText(/^The review could not load\./);
+    await expect(page.getByRole("region", { name: "Trainer review" }).getByRole("status")).toHaveText(/^The review could not load\./);
     expect(await coveredWhileTabbing(page, 30)).toEqual([]);
   });
 }

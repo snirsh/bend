@@ -1,4 +1,4 @@
-import type { CalendarDate, ExerciseId, LoggedSession, LoggedSet } from "../engine/types.ts";
+import type { CalendarDate, ExerciseId, LoggedSet } from "../engine/types.ts";
 import { byDate, plusDays, weekday, weekStart } from "../plan/week.ts";
 import { dateOrNull, isRecord, land, shownFor, type Landed } from "./reads.ts";
 import type { Auth } from "./server.ts";
@@ -19,12 +19,17 @@ export type LiftTrend = {
 
 const heavier = (a: Pick<TopSet, "weight" | "reps">, b: Pick<TopSet, "weight" | "reps">): boolean => a.weight > b.weight || (a.weight === b.weight && a.reps > b.reps);
 
+type Lifted = Pick<LoggedSet, "weight" | "reps">;
+
+/** A session as the lift trends read it: an app session, or a spreadsheet session (sessions.ts sheetLifts). */
+export type LiftSession = { readonly date: CalendarDate; readonly exercises: readonly { readonly exerciseId: ExerciseId; readonly sets: readonly Lifted[] }[] };
+
 /** The heaviest set, then the most reps, then the first logged. A set of 0 reps lifted nothing, so it never counts. */
-const topSet = (date: CalendarDate, sets: readonly LoggedSet[]): TopSet | null =>
+const topSet = (date: CalendarDate, sets: readonly Lifted[]): TopSet | null =>
   sets.reduce<TopSet | null>((top, s) => (s.reps > 0 && (top === null || heavier(s, top)) ? { date, weight: s.weight, reps: s.reps } : top), null);
 
 /** Each lift's top set per session. The most recently logged lift comes first, and lifts logged in the same session by id. */
-export const liftTrends = (history: readonly LoggedSession[]): readonly LiftTrend[] => {
+export const liftTrends = (history: readonly LiftSession[]): readonly LiftTrend[] => {
   const lifts = new Map<ExerciseId, { last: number; points: TopSet[] }>();
   byDate(history).forEach((session, i) => {
     for (const id of new Set(session.exercises.map((e) => e.exerciseId))) {
@@ -57,7 +62,7 @@ export const change = (trend: LiftTrend): { readonly weight: number; readonly re
 export type WeekCount = { readonly start: CalendarDate; readonly count: number; readonly current: boolean };
 
 /** Sessions per week, Sunday to Saturday, for the `weeks` weeks ending with the week of `today`, oldest first. Sessions after `today` are ignored. */
-export const weekCounts = (history: readonly LoggedSession[], today: CalendarDate, weeks = 8): readonly WeekCount[] => {
+export const weekCounts = (history: readonly { readonly date: CalendarDate }[], today: CalendarDate, weeks = 8): readonly WeekCount[] => {
   const first = plusDays(weekStart(today), -7 * (weeks - 1));
   const counts = new Map<CalendarDate, number>();
   for (const { date } of history) {
@@ -178,6 +183,32 @@ export const reviewLog = (progress: Progress): readonly ReviewEntry[] =>
     ...progress.revisions.map(({ createdAt, ...r }): ReviewEntry => ({ ...r, kind: "revision", at: createdAt })),
     ...progress.weekNotes.map(({ createdAt, ...n }): ReviewEntry => ({ ...n, kind: "week-note", at: createdAt })),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+const sameText = (a: string, b: string) => a.trim() === b.trim();
+
+/**
+ * What the review lists under the current plan, newest first. A revision whose reason is the current plan's is a line
+ * without its text (`repeat`), as the text shows once above it. The current plan and the newest proposal before it with the
+ * same reason, the proposal it was accepted from, are one line ("accepted"). Every other entry shows as reviewLog has it.
+ */
+export type ReviewItem =
+  | { readonly kind: "entry"; readonly entry: ReviewEntry; readonly repeat: boolean }
+  | { readonly kind: "accepted"; readonly active: Extract<ReviewEntry, { kind: "revision" }>; readonly proposal: Extract<ReviewEntry, { kind: "revision" }> };
+
+export const reviewItems = (log: readonly ReviewEntry[]): { readonly current: string | null; readonly items: readonly ReviewItem[] } => {
+  const current = log.find((e) => e.kind === "revision" && e.current);
+  if (current?.kind !== "revision") return { current: null, items: log.map((entry) => ({ kind: "entry", entry, repeat: false })) };
+  const at = log.indexOf(current);
+  const proposal = log.find(
+    (e, i): e is Extract<ReviewEntry, { kind: "revision" }> => i > at && e.kind === "revision" && e.status === "proposed" && sameText(e.reason, current.reason),
+  );
+  const items = log.flatMap((entry): ReviewItem[] => {
+    if (entry === proposal) return [];
+    if (entry === current && proposal) return [{ kind: "accepted", active: current, proposal }];
+    return [{ kind: "entry", entry, repeat: entry.kind === "revision" && sameText(entry.reason, current.reason) }];
+  });
+  return { current: current.reason, items };
+};
 
 /** One check-in value per date, oldest first. A date's first row wins, the newest in server order, and a missing value is skipped. */
 export const series = (checkins: readonly Checkin[], key: "sleepHours" | "bodyweightKg"): readonly { readonly date: CalendarDate; readonly value: number }[] => {

@@ -1,9 +1,23 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarDate, ExerciseId, LoggedSession } from "../../engine/types.ts";
 import { weekMinimum, type WeekSettings } from "../../plan/week.ts";
-import { change, liftTrends, reviewLog, series, weekCounts, type LiftTrend, type ProgressView, type ReviewEntry, type TopSet } from "../progress.ts";
+import type { SheetSession } from "../history-sync.ts";
+import {
+  change,
+  liftTrends,
+  reviewItems,
+  reviewLog,
+  series,
+  weekCounts,
+  type LiftTrend,
+  type ProgressView,
+  type ReviewEntry,
+  type ReviewItem,
+  type TopSet,
+} from "../progress.ts";
 import type { Auth } from "../server.ts";
-import { sessionRows } from "../sessions.ts";
+import { sessionRows, sheetLifts, type SessionRow } from "../sessions.ts";
+import type { SyncStatus } from "../sync.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
@@ -11,8 +25,13 @@ import { useReturnFocus } from "./Week.tsx";
 
 type Props = {
   readonly history: readonly LoggedSession[];
+  /** The spreadsheet sessions stored here: shown with the history, never prescribed from. */
+  readonly sheets: readonly SheetSession[];
   readonly session: SessionApi;
   readonly auth: Auth;
+  /** How the last read of the server's history went. */
+  readonly status: SyncStatus;
+  readonly onRetry: () => void;
   /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
   readonly progress: ProgressView;
   readonly returnSession: string | undefined;
@@ -21,31 +40,97 @@ type Props = {
 };
 
 /**
- * Read-only. Lifts and sessions per week come from the history on this device, so they work offline and signed out. The
- * trainer review and check-ins come from the server and sit below them, so a late answer moves nothing above.
+ * Read-only. Lifts, sessions per week and the sessions list come from the history on this device and the spreadsheet
+ * sessions read from the server, so they work offline and signed out. The line under the title says where that history
+ * stands, so an empty list always comes with its reason. The trainer review and check-ins come from the server and sit
+ * below them, so a late answer moves nothing above.
  */
-export const Progress = ({ history, session, auth, progress, returnSession, onBack, onSession }: Props) => {
+export const Progress = ({ history, sheets, session, auth, status, onRetry, progress, returnSession, onBack, onSession }: Props) => {
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
   const sleep = series(checkins, "sleepHours");
+  // A move the app does not know keeps the name the spreadsheet gave it.
+  const sheetNames = new Map(sheets.flatMap((s) => s.exercises.flatMap((e) => (e.exerciseId ? [[e.exerciseId, e.name] as const] : []))));
+  const nameOf: NameOf = (id) => {
+    const name = session.nameOf(id);
+    return name === id ? (sheetNames.get(id) ?? name) : name;
+  };
+  const dated = [...history, ...sheets];
   return (
     <>
       <AppBar meta="progress" session={session} back={onBack} />
       <main className="main">
         <div className="title">
           <h1>Progress</h1>
-          <div className="sub">
-            {history.length} session{history.length === 1 ? "" : "s"} on this device
-          </div>
+          <HistoryLine auth={auth} status={status} total={dated.length} sheets={sheets.length} signIn={session.signIn} onRetry={onRetry} />
         </div>
-        <Lifts trends={liftTrends(history)} nameOf={session.nameOf} />
-        <Weeks history={history} week={session.week} />
-        <Sessions history={history} returnSession={returnSession} onOpen={onSession} />
+        <Lifts trends={liftTrends([...history, ...sheets.map(sheetLifts)])} nameOf={nameOf} />
+        <Weeks dated={dated} week={session.week} />
+        <Sessions rows={sessionRows(history, sheets)} returnSession={returnSession} onOpen={onSession} />
         <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
         {sleep.length > 0 && <Measure title="Sleep" unit="h" points={sleep} />}
       </main>
     </>
+  );
+};
+
+type Line = { readonly text: string; readonly action?: { readonly label: string; readonly run: () => void } | undefined };
+
+const LOADING: Line = { text: "Loading your history…" };
+
+/** What the history line says: never a bare count of 0 without why. */
+const historyLine = (auth: Auth, status: SyncStatus, total: number, sheets: number, signIn: (() => void) | null, onRetry: () => void): Line => {
+  switch (auth.kind) {
+    case "checking":
+      return LOADING;
+    case "local":
+      return { text: `${plural(total, "session")} on this device` };
+    case "signed-out":
+      return { text: "Signed out. Sign in to load your history.", action: signIn ? { label: "Sign in", run: signIn } : undefined };
+  }
+  switch (status.kind) {
+    case "ok":
+      return {
+        text: total === 0 ? "No sessions yet. Your history is up to date." : `${plural(total, "session")}${sheets > 0 ? ` · ${sheets} from your spreadsheet` : ""}`,
+      };
+    case "failed":
+      return { text: "Couldn’t load your history.", action: { label: "Retry", run: onRetry } };
+    case "offline":
+      return { text: "Offline. Showing what’s on this device." };
+    case "idle":
+    case "loading":
+    case "signed-out":
+      return LOADING;
+  }
+};
+
+/** One line that keeps its height, a button's, whatever it says, so nothing below moves when the history lands. */
+const HistoryLine = ({
+  auth,
+  status,
+  total,
+  sheets,
+  signIn,
+  onRetry,
+}: {
+  auth: Auth;
+  status: SyncStatus;
+  total: number;
+  sheets: number;
+  signIn: (() => void) | null;
+  onRetry: () => void;
+}) => {
+  const { text, action } = historyLine(auth, status, total, sheets, signIn, onRetry);
+  return (
+    <div className="history-line">
+      <p role="status">{text}</p>
+      {action && (
+        <button className="text-btn" type="button" onClick={action.run}>
+          {action.label}
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -155,9 +240,9 @@ const LiftDetail = ({ trend, nameOf }: { trend: LiftTrend; nameOf: NameOf }) => 
 };
 
 /** Sunday to Saturday, the last 8 weeks. Neutral on purpose: a short week is a fact, not a failure. */
-const Weeks = ({ history, week }: { history: readonly LoggedSession[]; week: WeekSettings }) => {
+const Weeks = ({ dated, week }: { dated: readonly { readonly date: CalendarDate }[]; week: WeekSettings }) => {
   const id = useId();
-  const weeks = weekCounts(history, today());
+  const weeks = weekCounts(dated, today());
   const minimum = weekMinimum(week);
   const scale = Math.max(week.slotsPerWeek, ...weeks.map((w) => w.count));
   return (
@@ -165,7 +250,7 @@ const Weeks = ({ history, week }: { history: readonly LoggedSession[]; week: Wee
       <h2 className="card-head" id={id}>
         Sessions per week
       </h2>
-      {history.length === 0 ? (
+      {dated.length === 0 ? (
         <p className="weeks-empty">No sessions yet.</p>
       ) : (
         <ol className="weeks" aria-label="Last 8 weeks" style={{ "--scale": scale, "--min": minimum } as CSSProperties}>
@@ -196,9 +281,10 @@ const Weeks = ({ history, week }: { history: readonly LoggedSession[]; week: Wee
 
 const SESSIONS_SHOWN = 10;
 
-const Sessions = ({ history, returnSession, onOpen }: { history: readonly LoggedSession[]; returnSession: string | undefined; onOpen: (key: string) => void }) => {
+const rowName = (row: SessionRow) => (row.letter ? `Session ${row.letter}` : "Session");
+
+const Sessions = ({ rows, returnSession, onOpen }: { rows: readonly SessionRow[]; returnSession: string | undefined; onOpen: (key: string) => void }) => {
   const id = useId();
-  const rows = sessionRows(history);
   const focused = returnSession === undefined ? -1 : rows.findIndex((row) => row.key === returnSession);
   const [all, setAll] = useState(focused >= SESSIONS_SHOWN);
   const list = useRef<HTMLOListElement>(null);
@@ -225,10 +311,15 @@ const Sessions = ({ history, returnSession, onOpen }: { history: readonly Logged
                 <button
                   className="history-row"
                   type="button"
-                  aria-label={`${dayIn(row.date, now)}, Session ${row.letter}, ${plural(row.sets, "set")}`}
+                  aria-label={`${dayIn(row.date, now)}, ${rowName(row)}${row.sheet ? ", Spreadsheet" : ""}, ${plural(row.sets, "set")}`}
                   onClick={(e) => e.detail <= 1 && onOpen(row.key)}
                 >
-                  <span className="history-date">{dayIn(row.date, now)}</span> <span>Session {row.letter}</span> <span className="last">{plural(row.sets, "set")}</span>
+                  <span className="history-date">{dayIn(row.date, now)}</span>{" "}
+                  <span>
+                    {rowName(row)}
+                    {row.sheet && <span className="history-src"> Spreadsheet</span>}
+                  </span>{" "}
+                  <span className="last">{plural(row.sets, "set")}</span>
                   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
                     <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
@@ -278,40 +369,53 @@ const reviewLine = (auth: Auth, view: ProgressView): string => {
   }
 };
 
-/** Plain text with its line breaks: React escapes it, so markup shows as written. */
+type Revision = Extract<ReviewEntry, { kind: "revision" }>;
+
+/** "Proposed Dec 4 · Trainer · accepted, active from Dec 6": the current plan and the proposal it was accepted from. */
+const acceptedLine = ({ active, proposal }: { active: Revision; proposal: Revision }): string =>
+  `Proposed ${localDay(proposal.at)} · ${WHO[proposal.author]} · accepted${active.effectiveWeek ? `, active from ${shortDate(active.effectiveWeek)}` : ""}`;
+
+const itemKey = (item: ReviewItem) => (item.kind === "accepted" ? `accepted:${item.active.id}` : `${item.entry.kind}:${item.entry.id}`);
+
+/**
+ * Plain text with its line breaks: React escapes it, so markup shows as written. The current plan's text shows once, at the
+ * top: a revision with the same text is a line without it (reviewItems).
+ */
 const Review = ({ auth, view }: { auth: Auth; view: ProgressView }) => {
   const id = useId();
-  const log = view.kind === "loaded" ? reviewLog(view.progress) : [];
-  const current = log.find((e) => e.kind === "revision" && e.current);
+  const { current, items } = reviewItems(view.kind === "loaded" ? reviewLog(view.progress) : []);
   return (
     <section className="card note-card" aria-labelledby={id}>
       <h2 className="card-head" id={id}>
         Trainer review
       </h2>
-      {log.length === 0 ? (
+      {items.length === 0 ? (
         <p className="card-empty" role="status">
           {reviewLine(auth, view)}
         </p>
       ) : (
         <>
-          {current?.kind === "revision" && (
+          {current !== null && (
             <div className="plan-now">
               <h3 className="kicker">Current plan</h3>
-              <p>{current.reason}</p>
+              <p>{current}</p>
             </div>
           )}
           <ul className="notes review">
-            {log.map((entry) => (
-              <li key={`${entry.kind}:${entry.id}`}>
-                <div className="review-head">
-                  <span className="kicker">{kicker(entry)}</span>
-                  <time className="last" dateTime={entry.at}>
-                    {localDay(entry.at)}
-                  </time>
-                </div>
-                <p>{entry.kind === "week-note" ? entry.body : entry.reason}</p>
-              </li>
-            ))}
+            {items.map((item) => {
+              const at = item.kind === "accepted" ? item.active.at : item.entry.at;
+              return (
+                <li key={itemKey(item)}>
+                  <div className="review-head">
+                    <span className="kicker">{item.kind === "accepted" ? acceptedLine(item) : kicker(item.entry)}</span>
+                    <time className="last" dateTime={at}>
+                      {localDay(at)}
+                    </time>
+                  </div>
+                  {item.kind === "entry" && !item.repeat && <p>{item.entry.kind === "week-note" ? item.entry.body : item.entry.reason}</p>}
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

@@ -61,6 +61,26 @@ export type SyncNow = {
   readonly online: boolean;
 };
 
+/**
+ * Where reading the server's history stands, for the screen to say so. "idle" before a run read anything; "loading" while a
+ * run reads and none has finished since the last failure; "ok" once a read finished, at `at` (the runner's clock), with every
+ * session the server has stored here; "signed-out" when the server answered 401; "failed" when no answer came or it could
+ * not be stored; "offline" when a run could not start for want of a network.
+ */
+export type SyncStatus =
+  | { readonly kind: "idle" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "ok"; readonly at: number }
+  | { readonly kind: "signed-out" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "offline" };
+
+/**
+ * A wake (the app back into view, back from the back-forward cache, or focused) within this long of a run that read
+ * everything and left nothing to send starts no run. After any other run it starts one.
+ */
+export const WAKE_EVERY_MS = 10_000;
+
 export type SyncDeps = {
   readonly now: () => SyncNow;
   readonly send: (sessions: readonly LoggedSession[]) => Promise<number>;
@@ -71,7 +91,14 @@ export type SyncDeps = {
   /** The stored history after each run that read from the server. */
   readonly pulled: (history: readonly LoggedSession[]) => void;
   readonly onSignedOut: () => void;
+  /** Each change of SyncStatus. */
+  readonly status: (status: SyncStatus) => void;
+  /** Milliseconds, for SyncStatus "ok" and the wake throttle. */
+  readonly clock: () => number;
 };
+
+/** What starts a run: "wake" is the app coming back into view or focus, which WAKE_EVERY_MS throttles; anything else always runs. */
+export type SyncTrigger = "wake" | "now";
 
 /**
  * One run at a time, only while signed in and online. A run reads what the server has that this device has not
@@ -79,36 +106,50 @@ export type SyncDeps = {
  * mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects: a storage
  * failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
  * run started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
- * request was in flight leaves the new sign-in alone, and the run goes again for it.
+ * request was in flight leaves the new sign-in alone, and the run goes again for it. Every outcome is reported as a
+ * SyncStatus, so a failure is never silent.
  */
-export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
+export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<void>) => {
   // `busy` is cleared in the loop's finally, which runs before `loop()` returns when the run ends without awaiting.
   let busy = false;
   let current: Promise<void> = Promise.resolve();
   let again = false;
+  let status: SyncStatus = { kind: "idle" };
+  let quietUntil = Number.NEGATIVE_INFINITY;
+  const report = (next: SyncStatus) => {
+    status = next;
+    deps.status(next);
+  };
   const loop = async () => {
     try {
       do {
         again = false;
+        quietUntil = Number.NEGATIVE_INFINITY;
         try {
           const { store, auth, online } = deps.now();
-          if (!store || auth.kind !== "signed-in" || !online) return;
+          if (!store || auth.kind !== "signed-in") return;
+          if (!online) return report({ kind: "offline" });
           const on = () => {
             const current = deps.now();
             return current.auth.kind === "signed-in" && current.online;
           };
+          // A read after one that finished keeps saying what is loaded, rather than loading again on every wake.
+          if (status.kind !== "ok") report({ kind: "loading" });
           // Read first, and send only after a complete read: every session the server has is then marked synced here, so a
           // copy of it that came in another way, such as a backup import, is never sent back. A failed or partial read waits
           // for the next trigger to send.
           const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
+          if (!signedOut) report(pull.kind === "complete" || (pull.kind === "partial" && !pull.failed) ? { kind: "ok", at: deps.clock() } : { kind: "failed" });
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
+            if (run.delivery === "stored" || run.delivery === "nothing") quietUntil = deps.clock() + WAKE_EVERY_MS;
           }
           if (signedOut) {
+            report({ kind: "signed-out" });
             if (deps.now().auth === auth) {
               deps.onSignedOut();
               return;
@@ -118,13 +159,15 @@ export const syncRunner = (deps: SyncDeps): (() => Promise<void>) => {
         } catch {
           // Storage failed and the sessions are still stored. A trigger that came during this run still runs; with none,
           // the next trigger tries again.
+          report({ kind: "failed" });
         }
       } while (again);
     } finally {
       busy = false;
     }
   };
-  return () => {
+  return (trigger = "now") => {
+    if (trigger === "wake" && deps.clock() < quietUntil) return current;
     if (busy) {
       again = true;
       return current;

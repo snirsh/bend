@@ -1,6 +1,6 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
-import { historyOrder, type FetchedPage } from "./history-sync.ts";
+import { historyOrder, type FetchedPage, type SheetSession } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
@@ -22,10 +22,14 @@ export type Store = {
   loadHistoryCursor(): Promise<number>;
   /** The seq of every server row this device has read, so a later read skips it. */
   loadReadSeqs(): Promise<ReadonlySet<number>>;
+  /** The spreadsheet sessions read from the server, in seq order. They are kept apart from the sessions loadHistory gives. */
+  loadSheets(): Promise<readonly SheetSession[]>;
+  /** The seq of the last server row read since spreadsheet sessions were stored, 0 before the first such read. */
+  loadSheetCursor(): Promise<number>;
   /**
    * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
    * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
-   * the history in historyOrder and moves the cursor forward to `cursor`.
+   * the history in historyOrder, adds the spreadsheet sessions not already stored, and moves both cursors forward to `cursor`.
    */
   addFetched(page: FetchedPage): Promise<void>;
   loadInProgress(): Promise<InProgress | null>;
@@ -81,6 +85,8 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
+const SHEETS = "sheetSessions";
+const SHEET_CURSOR = "sheetCursor";
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
 
@@ -96,6 +102,15 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
   const db = await done(request);
 
   const loadHistory = () => transact(db, [SESSIONS], "readonly", (tx) => done(tx.objectStore(SESSIONS).getAll() as IDBRequest<LoggedSession[]>));
+  const loadNumber = (key: string) =>
+    transact(db, [STATE], "readonly", async (tx) => {
+      const stored: unknown = await done(tx.objectStore(STATE).get(key));
+      return typeof stored === "number" ? stored : 0;
+    });
+  const sheetsIn = async (state: IDBObjectStore): Promise<SheetSession[]> => {
+    const stored: unknown = await done(state.get(SHEETS));
+    return Array.isArray(stored) ? (stored as SheetSession[]) : [];
+  };
 
   return {
     loadHistory,
@@ -111,17 +126,15 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
           await done(store.add(s));
         }
       }),
-    loadHistoryCursor: () =>
-      transact(db, [STATE], "readonly", async (tx) => {
-        const stored: unknown = await done(tx.objectStore(STATE).get(HISTORY_CURSOR));
-        return typeof stored === "number" ? stored : 0;
-      }),
+    loadHistoryCursor: () => loadNumber(HISTORY_CURSOR),
     loadReadSeqs: () =>
       transact(db, [STATE], "readonly", async (tx) => {
         const read: unknown = await done(tx.objectStore(STATE).get(READ_SEQS));
         return new Set(Array.isArray(read) ? read.filter((n): n is number => typeof n === "number") : []);
       }),
-    addFetched: ({ fetched, read, cursor }) =>
+    loadSheets: () => transact(db, [STATE], "readonly", (tx) => sheetsIn(tx.objectStore(STATE))),
+    loadSheetCursor: () => loadNumber(SHEET_CURSOR),
+    addFetched: ({ fetched, sheets, read, cursor }) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
         const sessions = tx.objectStore(SESSIONS);
         const state = tx.objectStore(STATE);
@@ -155,8 +168,16 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         } else {
           for (const s of ordered.slice(stored.length)) await done(sessions.add(s));
         }
-        const last: unknown = await done(state.get(HISTORY_CURSOR));
-        state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
+        const sheetsBefore = await sheetsIn(state);
+        const kept = new Set(sheetsBefore.map(({ seq }) => seq));
+        state.put(
+          [...sheetsBefore, ...sheets.filter(({ seq }) => !kept.has(seq))].sort((x, y) => x.seq - y.seq),
+          SHEETS,
+        );
+        for (const key of [HISTORY_CURSOR, SHEET_CURSOR]) {
+          const last: unknown = await done(state.get(key));
+          state.put(Math.max(typeof last === "number" ? last : 0, cursor), key);
+        }
       }),
     loadInProgress: () =>
       transact(db, [STATE], "readonly", async (tx) => {
