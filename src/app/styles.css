@@ -1505,6 +1505,10 @@ html:has(.app[data-tabs]) {
   border: var(--border) solid var(--rest);
   color: var(--rest);
 }
+/* Twice the usual gap keeps the destructive pill apart from Close. */
+.btn + .btn-danger {
+  margin-top: 16px;
+}
 .btn-danger:disabled {
   border-color: var(--line);
   color: var(--muted);
