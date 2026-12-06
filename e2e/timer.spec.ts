@@ -136,13 +136,29 @@ test("a wall clock jumping back does not give rest time back, and an expired res
   await expect(restTime(page)).toHaveText("0:00");
 });
 
-test("a timer change while the page is hidden, which may never paint again, is stored within the tap", async ({ page }) => {
-  await setVisibility(page, "hidden");
-  await page.evaluate(() => {
-    const w = window as unknown as { duringTap?: string | null };
-    addEventListener("click", () => (w.duringTap = localStorage.getItem("bend.timers.v1")), { once: true });
-  });
+test("every other timer change is stored within its action: Pause, and Finish handing rest over to the cooldown", async ({ page }) => {
+  // With no frames, a save that waits for the next paint never happens, so only a save made in the action is seen.
+  await page.evaluate(() => (window.requestAnimationFrame = () => 0));
   await page.locator('[data-timer="rest"]').getByRole("button", { name: "Pause", exact: true }).click();
-  const during = await page.evaluate(() => (JSON.parse((window as unknown as { duringTap: string }).duringTap) as { rest: StoredRest }).rest);
-  expect(during.kind).toBe("paused");
+  expect((await storedRest(page))?.kind).toBe("paused");
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  // Read storage in the task after the saved screen appears, which follows the handoff and comes long before the
+  // cooldown's first tick, which saves too.
+  await page.evaluate(() => {
+    const w = window as unknown as { atFinish?: string | null };
+    const seen = new MutationObserver(() => {
+      if (![...document.querySelectorAll("h1")].some((h) => (h.textContent ?? "").endsWith(" saved"))) return;
+      seen.disconnect();
+      setTimeout(() => (w.atFinish = localStorage.getItem("bend.timers.v1")));
+    });
+    seen.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Session [ABC] saved$/ })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { atFinish?: string | null }).atFinish ?? null)).not.toBeNull();
+  const stored = await page.evaluate(() => JSON.parse((window as unknown as { atFinish: string }).atFinish) as Record<"rest" | "cooldown", StoredRest>);
+  expect(stored.rest.kind).toBe("idle");
+  expect(stored.cooldown.kind).toBe("running");
 });

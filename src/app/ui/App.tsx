@@ -288,7 +288,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               session={session}
               timers={timers}
               notes={notes}
-              onLog={(set) => session.log(set) && timers.act("rest", start)}
+              onLog={(set) => session.log(set) && timers.act("rest", start, { afterPaint: true })}
             />
           )}
           {session.saveError && (
