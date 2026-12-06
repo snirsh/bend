@@ -8,7 +8,7 @@ import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
 import { nameOf } from "./useSession.ts";
-import { useRefreshOnShow, useReturnFocus } from "./Week.tsx";
+import { useReturnFocus } from "./Week.tsx";
 
 type Props = {
   readonly history: readonly LoggedSession[];
@@ -26,7 +26,6 @@ type Props = {
  * trainer review and check-ins come from the server and sit below them, so a late answer moves nothing above.
  */
 export const Progress = ({ history, session, auth, progress, returnSession, onBack, onSession }: Props) => {
-  useRefreshOnShow();
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
   const sleep = series(checkins, "sleepHours");

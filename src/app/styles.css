@@ -13,32 +13,50 @@
 
 :root {
   color-scheme: dark;
+  --column: 430px;
   --touch: 44px;
+  --tabbar: 57px;
   --radius: 14px;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --border: 1px;
   --font: "Geist", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
-  --bg: #0c0b0a;
-  --fg: #f4f1ea;
-  --muted: #9a9488;
-  --line: #2c2924;
-  --surface: #151310;
-  --chip: #1c1a16;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 28px;
+  --text-xl: 34px;
+  --bg: #0b0b0b;
+  --surface: #151515;
+  --line: #2a2a28;
+  --chip: #1f1f1e;
+  --fg: #f5f5f2;
+  --muted: #9b9b96;
+  --dim: #7c7c78;
+  --accent: #22e33a;
+  --accent-ink: #0b0b0b;
+  --lime: #c8f031;
   --rest: #ff7a45;
   --rest-bg: #1a100c;
-  --ring: #f4f1ea;
+  --ring: #f5f5f2;
 }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
-    --bg: #f6f2e9;
-    --fg: #1a1713;
-    --muted: #6e685c;
-    --line: #e3d9c8;
-    --surface: #fffbf4;
-    --chip: #ebe4d6;
+    --bg: #f5f5f2;
+    --surface: #ffffff;
+    --line: #e2e2de;
+    --chip: #ebebe7;
+    --fg: #111111;
+    --muted: #5c5c58;
+    --dim: #6b6b67;
+    --accent: #166534;
+    --accent-ink: #ffffff;
+    --lime: #3f6212;
     --rest: #c2410c;
     --rest-bg: #fceee6;
-    --ring: #1a1713;
+    --ring: #111111;
   }
 }
 
@@ -85,6 +103,10 @@ a {
   color: inherit;
   text-decoration: none;
 }
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 button:disabled {
   cursor: not-allowed;
 }
@@ -98,7 +120,7 @@ button:disabled {
 }
 
 .app {
-  max-width: 430px;
+  max-width: var(--column);
   min-height: 100dvh;
   margin: 0 auto;
   display: flex;
@@ -120,6 +142,7 @@ button:disabled {
   letter-spacing: -0.03em;
   line-height: 1;
   margin: 0;
+  color: var(--lime);
 }
 .meta {
   margin-top: 5px;
@@ -703,8 +726,73 @@ button:disabled {
   border-color: color-mix(in srgb, var(--rest) 45%, var(--line));
 }
 
-/* This week: one card per slot, styled like the set ticker (solid done, accented next, dashed still to come) */
-.slots {
+/* This Week (docs/design-system.md): the title bar, a tile per slot, the Today card and the note card. */
+.appbar h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.appbar[data-title] {
+  padding-top: 8px;
+}
+.appbar[data-title] .meta {
+  margin-top: 8px;
+  font-size: var(--text-sm);
+}
+/* The 44 px menu button centred on the 34 px title line. */
+.appbar[data-title] .appbar-end {
+  margin-top: -5px;
+  gap: 8px;
+}
+.appbar[data-title] .brand {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.week {
+  gap: 12px;
+}
+.week-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -6px 0 -4px;
+}
+.week-line p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.text-btn {
+  flex: none;
+  min-height: var(--touch);
+  margin-right: -12px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  touch-action: manipulation;
+}
+.text-btn svg,
+.slot-status svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+.text-btn svg {
+  color: var(--muted);
+}
+.text-btn:focus-visible {
+  outline-offset: -2px;
+}
+.tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
@@ -712,117 +800,257 @@ button:disabled {
   padding: 0;
   list-style: none;
 }
+.slot,
+.card {
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
 .slot {
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--muted);
 }
 .slot-btn {
   flex: 1;
   min-width: 0;
+  min-height: 96px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 70px;
-  padding: 8px 10px 10px;
-  border-radius: calc(var(--radius) - 1px);
+  gap: 12px;
+  padding: 12px;
+  border-radius: calc(var(--radius-card) - var(--border));
   text-align: left;
   touch-action: manipulation;
 }
-.slot-top {
+.slot-top,
+.slot-status {
   display: flex;
   justify-content: space-between;
+  gap: 4px;
+}
+.slot-top {
   align-items: flex-start;
 }
-.slot-chev {
-  width: 10px;
-  height: 10px;
-  margin-top: 3px;
-  flex: none;
-  opacity: 0.7;
-}
-@media (hover: hover) {
-  .slot:not([data-state="next"]):hover {
-    border-color: var(--muted);
-  }
-}
 .slot-letter {
-  font-size: 28px;
-  font-weight: 580;
+  font-size: var(--text-lg);
+  font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1;
 }
+.slot-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.slot-top .dot {
+  margin: 3px;
+}
 .slot-status {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  font-size: 12px;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: var(--text-xs);
   font-weight: 550;
   line-height: 14px;
   letter-spacing: -0.01em;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+  text-wrap: balance;
 }
 .slot-status svg {
-  width: 10px;
-  height: 10px;
-  margin-top: 2px;
-  flex: none;
-}
-.slot[data-state="done"] {
-  color: var(--fg);
+  margin-bottom: 2px;
 }
 .slot[data-state="next"] {
-  border-color: var(--rest);
-  background: var(--rest-bg);
-  color: var(--rest);
+  border-color: var(--accent);
 }
+.slot[data-state="next"] .slot-status {
+  color: var(--accent);
+}
+/* Still to come reads dashed. Missed is dimmed with --dim, which needs --bg behind it. */
 .slot:is([data-state="open"], [data-state="optional"]) {
   border-style: dashed;
   background: var(--bg);
 }
 .slot[data-state="missed"] {
   background: var(--bg);
+  color: var(--dim);
 }
-
-/* The section label and the way to Progress share one row. The button sits out of the flow, so its 44 px hit area adds no height. */
-.section-head {
-  position: relative;
-  /* The Progress button's 44 px target, centred on the 14 px heading, ends here, above the slots it would cover. */
-  margin: 6px 0 15px;
+.slot[data-state="missed"] .slot-status {
+  color: var(--dim);
 }
-.section-head h2 {
-  margin: 0;
+@media (hover: hover) {
+  .slot:not([data-state="next"]):hover {
+    border-color: var(--muted);
+  }
+  .text-btn:hover {
+    background: var(--chip);
+  }
 }
-.text-btn {
-  position: absolute;
-  top: 50%;
-  right: -12px;
-  translate: 0 -50%;
-  min-height: var(--touch);
-  padding: 0 12px;
-  display: inline-flex;
+.card {
+  padding: 16px;
+}
+.card-head {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 550;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.card-empty {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.today-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.today-letter {
+  margin-top: -2px;
+  font-size: var(--text-xl);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--muted);
+}
+.today-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+.today-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.today-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: var(--border) solid var(--line);
+  font-size: var(--text-md);
+  letter-spacing: -0.02em;
+}
+.today-list li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.today-list .last {
+  flex: none;
+  font-size: var(--text-sm);
+}
+.btn {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-md);
+  font-weight: 600;
   letter-spacing: -0.02em;
   touch-action: manipulation;
 }
-.text-btn svg {
-  width: 10px;
-  height: 10px;
-  color: var(--muted);
+/* The transparent border shows as the pill's edge in forced colors. */
+.btn-primary {
+  border: var(--border) solid transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
 }
-.text-btn:focus-visible {
+.btn-secondary {
+  border: var(--border) solid var(--line);
+}
+@media (hover: hover) {
+  .btn-primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  }
+  .btn-secondary:hover {
+    border-color: var(--muted);
+  }
+}
+.note-card .card-head {
+  color: var(--lime);
+}
+
+/* Tab bar: fixed to the bottom of the 430 px app column. The column keeps room for it, so it covers nothing. */
+/* Focus and scrollIntoView stop short of the bar. */
+html:has(.app[data-tabs]) {
+  scroll-padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+}
+.app[data-tabs] {
+  padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+}
+.app[data-tabs] .credit {
+  padding-bottom: 0;
+}
+.tabbar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  max-width: var(--column);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0 12px env(safe-area-inset-bottom);
+  border-top: var(--border) solid var(--line);
+  background: var(--bg);
+}
+.tab {
+  position: relative;
+  min-height: calc(var(--tabbar) - var(--border));
+  font-size: var(--text-sm);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+  touch-action: manipulation;
+}
+.tab[aria-current] {
+  color: var(--fg);
+}
+.tab[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  width: 20px;
+  height: 2px;
+  translate: -50% 0;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.tab:disabled {
+  color: var(--dim);
+}
+.tab:focus-visible {
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  .text-btn:hover {
-    background: var(--chip);
+  .tab:not([aria-current], :disabled):hover {
+    color: var(--fg);
+  }
+}
+/* Forced colors drop background fills, which would erase the next dot and the current tab's underline. */
+@media (forced-colors: active) {
+  .dot,
+  .tab[aria-current]::after {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }
 

@@ -28,7 +28,7 @@ test("after one online load, This Week reloads and stays usable offline", async 
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await expect(page.getByText("dev fixture", { exact: true })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check("16px Geist"))).toBe(true);

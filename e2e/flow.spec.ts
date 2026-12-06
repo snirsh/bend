@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  dayTitle,
   holdWrites,
   importBackup,
   localDate,
@@ -298,7 +299,7 @@ test("a Rough night toggle that starts after Finish early does not bring the wor
   await releaseWrites(page);
   await expect(page.getByRole("heading", { name: /^Session [ABC] saved$/ })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^(Training day|Done for today|Rest day)$/);
+  await expect(dayTitle(page)).toHaveText(/^(Training day|Done for today|Rest day)$/);
   expect(await savedWorkout(page)).toBeNull();
 });
 

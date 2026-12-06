@@ -37,12 +37,12 @@ test("the app runs under the production headers with no CSP violations", async (
   });
   await controlled(page);
   await importBackup(page, mockupHistory());
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   await page.getByRole("button", { name: "Menu" }).click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export backup" }).click();
   expect((await download).suggestedFilename()).toMatch(/^bend-backup-\d{4}-\d{2}-\d{2}\.json$/);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
   expect(violations).toEqual([]);
 });

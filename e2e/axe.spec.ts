@@ -21,6 +21,7 @@ import {
   progressBody,
   sessionOn,
   syncLine,
+  tab,
   trainerFeed,
   trainerNote,
 } from "./helpers.ts";
@@ -163,6 +164,23 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole("button", { name: "Show all 14 sessions" }).click();
     await expect(page.getByRole("region", { name: "Sessions", exact: true }).getByRole("listitem")).toHaveCount(14);
   },
+  "week-up-next-off": async (page) => {
+    // Every tile done, then the clock moves back past a session: the engine refuses and Up next has nothing to open.
+    await openWeek(page, "2026-01-08", [sessionOn("2026-01-04", "A"), sessionOn("2026-01-05", "B"), sessionOn("2026-01-06", "C"), sessionOn("2026-01-08", "A")]);
+    await page.clock.setFixedTime(new Date("2026-01-07T12:00:00"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(tab(page, "Up next")).toBeDisabled();
+  },
+  "preview-via-up-next": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await tab(page, "Up next").click();
+    await expect(tab(page, "Up next")).toHaveAttribute("aria-current", "page");
+  },
+  "progress-via-history": async (page) => {
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await tab(page, "History").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeFocused();
+  },
   "session-detail": async (page) => {
     await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
     await openProgress(page);
@@ -198,14 +216,18 @@ const states: Record<string, (page: Page) => Promise<void>> = {
   },
 };
 
+// This Week, the preview, Progress and a past session are held to no violations at all. The rest block on serious or critical.
+const STRICT = /^(week|preview|progress|session-detail)(-|$)/;
+
 for (const [state, reach] of Object.entries(states)) {
+  const strict = STRICT.test(state);
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 1280, height: 800 },
   ]) {
     for (const colorScheme of ["dark", "light"] as const) {
       const name = `${state}-${viewport.width}x${viewport.height}-${colorScheme}`;
-      test(`axe: no serious or critical violations, ${name}`, async ({ page }) => {
+      test(`axe: no ${strict ? "violations of any impact" : "serious or critical violations"}, ${name}`, async ({ page }) => {
         await page.setViewportSize(viewport);
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         await reach(page);
@@ -213,7 +235,7 @@ for (const [state, reach] of Object.entries(states)) {
         mkdirSync(OUT, { recursive: true });
         writeFileSync(join(OUT, `${name}.json`), JSON.stringify(results, null, 2));
         const blocking = results.violations
-          .filter((v) => v.impact === "serious" || v.impact === "critical")
+          .filter((v) => strict || v.impact === "serious" || v.impact === "critical")
           .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
         expect(blocking).toEqual([]);
       });
