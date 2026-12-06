@@ -44,8 +44,8 @@ export const useSync = (store: Store | null, auth: Auth, onSignedOut: () => void
       send: sendSessions,
       fetchPage: fetchHistoryPage,
       learn,
-      pulled: (history) => {
-        latest.current.onHistory(history);
+      pulled: (history) => latest.current.onHistory(history),
+      sheetsPulled: () => {
         if (latest.current.store) loadSheets(latest.current.store);
       },
       onSignedOut: () => latest.current.onSignedOut(),

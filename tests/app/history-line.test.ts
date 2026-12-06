@@ -4,7 +4,7 @@ import type { Auth } from "../../src/app/server.ts";
 import type { SyncStatus } from "../../src/app/sync.ts";
 
 const signedIn: Auth = { kind: "signed-in" };
-const ok = (complete: boolean): SyncStatus => ({ kind: "ok", complete });
+const ok = (complete: boolean, sheets: "loading" | "loaded" | "failed" = "loaded"): SyncStatus => ({ kind: "ok", complete, sheets });
 
 describe("historyLine", () => {
   test("a read that reached the server's last session says the empty history is up to date", () => {
@@ -14,6 +14,16 @@ describe("historyLine", () => {
   test("a read held for a session dated ahead never says up to date", () => {
     expect(historyLine(signedIn, ok(false), 0, 0)).toEqual({ text: "No sessions yet." });
     expect(historyLine(signedIn, ok(false), 3, 0)).toEqual({ text: "3 sessions" });
+  });
+
+  test("spreadsheet sessions still loading, or that could not load, are said apart, with Retry for the second", () => {
+    expect(historyLine(signedIn, ok(true, "loading"), 3, 0)).toEqual({ text: "3 sessions. Loading spreadsheet history…" });
+    expect(historyLine(signedIn, ok(true, "failed"), 3, 1)).toEqual({
+      text: "3 sessions · 1 from your spreadsheet. Spreadsheet history couldn’t load.",
+      action: "retry",
+    });
+    expect(historyLine(signedIn, ok(true, "failed"), 0, 0)).toEqual({ text: "No sessions yet. Spreadsheet history couldn’t load.", action: "retry" });
+    expect(historyLine(signedIn, ok(true, "loading"), 0, 0)).toEqual({ text: "No sessions yet. Loading spreadsheet history…" });
   });
 
   test("a loaded history counts its sessions and how many came from the spreadsheet", () => {

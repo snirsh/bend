@@ -1,7 +1,7 @@
 import type { LoggedSession } from "../engine/types.ts";
 import type { Auth } from "./server.ts";
 import { sessionKey } from "./backup.ts";
-import { pullHistory, type HistoryStore, type PageAnswer } from "./history-sync.ts";
+import { pullHistory, pullSheets, type HistoryStore, type PageAnswer, type SheetStore } from "./history-sync.ts";
 import { pendingSessions } from "./outbox.ts";
 import type { Store } from "./storage.ts";
 import { today } from "./today.ts";
@@ -29,7 +29,7 @@ const BATCH = 25;
 
 type PushStore = Pick<Store, "loadHistory" | "loadSyncedKeys" | "markSynced">;
 
-export type SyncStore = PushStore & HistoryStore;
+export type SyncStore = PushStore & HistoryStore & SheetStore;
 
 export type SyncRun = { readonly delivery: Delivery | "nothing"; readonly synced: ReadonlySet<string> };
 
@@ -63,15 +63,15 @@ export type SyncNow = {
 
 /**
  * Where reading the server's history stands, for the screen to say so. "idle" before a run read anything; "loading" while a
- * run reads and none has finished since the last failure; "ok" once a read finished with every spreadsheet session stored,
- * `complete` unless it stopped to wait for a session dated ahead or at the page cap; "signed-out" when the server answered
- * 401; "failed" when no answer came, it could not be stored, or a spreadsheet session is still not on this device;
- * "offline" when a run could not start for want of a network.
+ * run reads and none has finished since the last failure; "ok" once a read of the app's history finished, `complete` unless
+ * it stopped to wait for a session dated ahead or at the page cap, with where the spreadsheet sessions stand on their own;
+ * "signed-out" when the server answered 401; "failed" when no answer came or it could not be stored; "offline" when a run
+ * could not start for want of a network.
  */
 export type SyncStatus =
   | { readonly kind: "idle" }
   | { readonly kind: "loading" }
-  | { readonly kind: "ok"; readonly complete: boolean }
+  | { readonly kind: "ok"; readonly complete: boolean; readonly sheets: "loading" | "loaded" | "failed" }
   | { readonly kind: "signed-out" }
   | { readonly kind: "failed" }
   | { readonly kind: "offline" };
@@ -91,6 +91,8 @@ export type SyncDeps = {
   readonly learn: (synced: ReadonlySet<string>) => void;
   /** The stored history after each run that read from the server. */
   readonly pulled: (history: readonly LoggedSession[]) => void;
+  /** Called after each read of spreadsheet sessions, which may have stored some. */
+  readonly sheetsPulled: () => void;
   readonly onSignedOut: () => void;
   /** Each change of SyncStatus. */
   readonly status: (status: SyncStatus) => void;
@@ -143,22 +145,32 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           // Read first, and send only after a complete read: every session the server has is then marked synced here, so a
           // copy of it that came in another way, such as a backup import, is never sent back. A failed or partial read waits
           // for the next trigger to send.
-          const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
+          const fetch = (after: number) => (on() ? deps.fetchPage(after) : Promise.resolve(null));
+          const pull = await pullHistory(store, fetch, today());
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
           const read = pull.kind === "complete" || (pull.kind === "partial" && !pull.failed);
-          if (!signedOut) {
-            // A backfill that stopped at its page cap goes on at once, and the screen keeps loading until it ends.
-            if (read && pull.sheets === "more") again = true;
-            report(
-              !read || pull.sheets === "missing" ? { kind: "failed" } : pull.sheets === "more" ? { kind: "loading" } : { kind: "ok", complete: pull.kind === "complete" },
-            );
-          }
+          const complete = pull.kind === "complete";
+          if (!signedOut) report(read ? { kind: "ok", complete, sheets: status.kind === "ok" ? status.sheets : "loading" } : { kind: "failed" });
+          let sent = false;
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
-            if (pull.sheets === "loaded" && (run.delivery === "stored" || run.delivery === "nothing")) quietUntil = deps.clock() + WAKE_EVERY_MS;
+            sent = run.delivery === "stored" || run.delivery === "nothing";
+          }
+          // Spreadsheet sessions come last, apart and best-effort: whatever happens to them, the history above is read and
+          // sent, and only the spreadsheet part of the status says so.
+          if (read && !signedOut) {
+            const sheets = await pullSheets(store, fetch);
+            deps.sheetsPulled();
+            if (sheets === "signed-out") signedOut = true;
+            else {
+              // Stopped at its page cap: it goes on at once, and the screen says it is still loading.
+              if (sheets === "more") again = true;
+              report({ kind: "ok", complete, sheets: sheets === "more" ? "loading" : sheets });
+              if (complete && sent && sheets === "loaded") quietUntil = deps.clock() + WAKE_EVERY_MS;
+            }
           }
           if (signedOut) {
             if (deps.now().auth === auth) {

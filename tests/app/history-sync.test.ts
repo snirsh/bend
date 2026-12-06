@@ -40,7 +40,7 @@ const server = (rows: readonly { readonly seq: number }[], limit = 200) => {
   return { asked, fetchPage };
 };
 
-const complete = (history: readonly LoggedSession[]): Pull => ({ kind: "complete", history, sheets: "loaded" });
+const complete = (history: readonly LoggedSession[]): Pull => ({ kind: "complete", history });
 
 /** Everything a pull can change on the device. */
 const snapshot = async (store: Store) => ({
@@ -227,7 +227,7 @@ describe("pullHistory", () => {
     const store = await storeWith();
     let calls = 0;
     const flaky = (after: number) => (calls++ === 1 ? Promise.resolve(null) : server(rows, 2).fetchPage(after));
-    expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a], failed: true, sheets: "loaded" });
+    expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a], failed: true });
     expect(await store.loadHistoryCursor()).toBe(102);
     const rest = server(rows, 2);
     expect(await pullHistory(store, rest.fetchPage, TODAY)).toEqual(complete([a, b, c]));
@@ -238,7 +238,7 @@ describe("pullHistory", () => {
     const ahead = [synced(101, a), synced(102, { ...b, date: day(31) }), synced(103, c)];
     const store = await storeWith();
     const early = server(ahead);
-    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a], failed: false, sheets: "loaded" });
+    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a], failed: false });
     expect(await store.loadHistoryCursor()).toBe(101);
     const later = server(ahead);
     expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, c, { ...b, date: day(31) }]));
@@ -446,11 +446,8 @@ describe("same-date order", () => {
     const inOrder = await storeWith();
     const page = (cursor: number, ...rows: [LoggedSession, number][]) => ({
       fetched: rows.map(([session, seq]) => ({ session, seq })),
-      sheets: [],
       read: rows.map(([, seq]) => seq),
       cursor,
-      sheetCursor: cursor,
-      unread: [],
     });
     await inOrder.addFetched(page(4, [A, 3], [B, 4]));
     await inOrder.addFetched(page(9, [A, 9]));
@@ -475,8 +472,8 @@ describe("same-date order", () => {
 describe("addFetched", () => {
   test("never moves the cursor back", async () => {
     const store = await storeWith();
-    await store.addFetched({ fetched: [{ session: a, seq: 9 }], sheets: [], read: [9], cursor: 9, sheetCursor: 9, unread: [] });
-    await store.addFetched({ fetched: [{ session: b, seq: 4 }], sheets: [], read: [4], cursor: 4, sheetCursor: 4, unread: [] });
+    await store.addFetched({ fetched: [{ session: a, seq: 9 }], read: [9], cursor: 9 });
+    await store.addFetched({ fetched: [{ session: b, seq: 4 }], read: [4], cursor: 4 });
     expect(await snapshot(store)).toEqual({ history: [a, b], synced: new Set([a, b].map(sessionKey)), cursor: 9, read: new Set([9, 4]) });
   });
 });
@@ -487,23 +484,39 @@ describe("syncRunner with history", () => {
   const runner = (store: Store, auth: () => Auth, fetchPage: (after: number) => Promise<PageAnswer>, status = 200) => {
     const events: string[] = [];
     const pulled: (readonly LoggedSession[])[] = [];
+    let sheets = false;
     const run = syncRunner({
       now: () => ({ store, auth: auth(), online: true }),
       send: async (sessions) => {
         events.push(`send ${sessions.length}`);
         return status;
       },
+      // These tests are about the app's history: the read of spreadsheet rows that follows it is not logged.
       fetchPage: async (after) => {
-        events.push(`fetch ${after}`);
+        if (!sheets) events.push(`fetch ${after}`);
         return fetchPage(after);
       },
       learn: () => undefined,
-      pulled: (history) => void pulled.push(history),
+      pulled: (history) => {
+        pulled.push(history);
+        sheets = true;
+      },
+      sheetsPulled: () => {
+        sheets = false;
+      },
       onSignedOut: () => void events.push("signed out"),
       status: () => undefined,
       clock: () => 0,
     });
-    return { run, events, pulled };
+    // A run that read nothing from the server reads no spreadsheet rows either, so each run starts logging again.
+    return {
+      run: () => {
+        sheets = false;
+        return run();
+      },
+      events,
+      pulled,
+    };
   };
 
   test("a run reads what is new, then sends what is pending, and the next run asks only after the cursor", async () => {
@@ -549,11 +562,12 @@ describe("syncRunner with history", () => {
     const store = await storeWith([c]);
     const rows = Array.from({ length: 130 }, (_, i) => synced(i + 1, session(day(0), "A", [ex(ids.bench, same(1, 40 + i, 8, 2))])));
     const sync = runner(store, signedIn, server(rows, 1).fetchPage);
+    // The read stops at its page cap. The spreadsheet read after it is not done either, so the run goes on at once: the next
+    // read starts REREAD before where the first stopped, completes and sends once.
     await sync.run();
-    expect(sync.events).not.toContain("send 1");
-    expect(await store.loadHistoryCursor()).toBe(100);
-    await sync.run();
-    expect(sync.events.at(-1)).toBe("send 1");
+    expect(sync.events.filter((e) => e === "fetch 0")).toHaveLength(1);
+    expect(sync.events).toContain(`fetch ${100 - REREAD}`);
+    expect(sync.events.filter((e) => e === "send 1")).toHaveLength(1);
     expect(await store.loadHistoryCursor()).toBe(130);
   });
 

@@ -117,21 +117,8 @@ const readPage = (body: unknown, after: number): Page | null => {
 /** A session read from the server, with its seq there. */
 type Fetched = { readonly session: LoggedSession; readonly seq: number };
 
-/**
- * What one page leaves stored: its app sessions, its spreadsheet sessions, the seq of every row it read, decoded or not, the
- * new cursor, how far the spreadsheet backfill has read, and the spreadsheet rows whose sheet did not read.
- */
-export type FetchedPage = {
-  readonly fetched: readonly Fetched[];
-  readonly sheets: readonly SheetSession[];
-  readonly read: readonly number[];
-  /** The history cursor, or 0 to leave it as it is. */
-  readonly cursor: number;
-  /** The seq the spreadsheet backfill has read up to, or 0 to leave it as it is. */
-  readonly sheetCursor: number;
-  /** Spreadsheet rows whose sheet did not read: a later run reads each again until it does. */
-  readonly unread: readonly number[];
-};
+/** What one page leaves stored: its sessions, the seq of every row it read, decoded or not, and the new cursor. */
+export type FetchedPage = { readonly fetched: readonly Fetched[]; readonly read: readonly number[]; readonly cursor: number };
 
 /**
  * At 50 sessions a page, 2,500 sessions a run. A run may also spend up to REREAD pages inside the re-read window, so each run
@@ -147,127 +134,142 @@ const MAX_PAGES = 50;
  */
 export const REREAD = 50;
 
-export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "loadReadSeqs" | "loadSheets" | "loadSheetCursor" | "loadUnreadSheets" | "addFetched">;
+export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "loadReadSeqs" | "addFetched">;
 
 /** One GET /api/sessions request: the status and, for a 200, the body. */
 export type PageAnswer = { readonly status: number; readonly body: unknown };
 
+type Get = (after: number) => Promise<PageAnswer | null>;
+
+/** One page after `after`: the page, "signed-out" for a 401, or null for any other failure. */
+const getPage = async (fetchPage: Get, after: number): Promise<Page | "signed-out" | null> => {
+  const answer = await fetchPage(after).catch(() => null);
+  if (answer?.status === 401) return "signed-out";
+  return answer?.status === 200 ? readPage(answer.body, after) : null;
+};
+
 /**
  * How a read ended. Only a complete read lets the run send: a session the server has is then stored and marked synced on
  * this device, so no copy of it is sent back. A partial read `failed` when a request failed after a stored page, rather than
- * stopping to wait for a session dated ahead or at the page cap. `sheets` says whether every spreadsheet session is on this
- * device: "loaded"; "more" when the backfill stopped at its page cap and the next run goes on; "missing" when a request for
- * spreadsheet rows failed or a sheet did not read.
+ * stopping to wait for a session dated ahead or at the page cap.
  */
-export type Sheets = "loaded" | "more" | "missing";
-
 export type Pull =
-  | { readonly kind: "complete"; readonly history: readonly LoggedSession[]; readonly sheets: Sheets }
-  | { readonly kind: "partial"; readonly history: readonly LoggedSession[]; readonly failed: boolean; readonly sheets: Sheets }
+  | { readonly kind: "complete"; readonly history: readonly LoggedSession[] }
+  | { readonly kind: "partial"; readonly history: readonly LoggedSession[]; readonly failed: boolean }
   | { readonly kind: "failed" }
   | { readonly kind: "signed-out" };
 
 /**
  * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its
  * cursor in one transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page, and the
- * next run goes on from there. Each app row is decoded from its key (fromKey), and a key that does not decode is read past.
- * A spreadsheet row is stored with the spreadsheet sessions, apart from the app's. A session dated after today is left out;
- * one at most AHEAD_DAYS ahead makes the cursor wait before it. The read is complete at the last page. A wait, a failure
- * after a stored page, or the page cap leaves it partial, and a failure before any page is failed. `fetchPage` rejects or
- * resolves null when there is no answer.
- *
- * Spreadsheet sessions never hold up that read. Before it, two passes read only spreadsheet rows: a backfill, from the
- * spreadsheet cursor up to the history cursor, for rows a build from before spreadsheet sessions read past, a page cap at a
- * time; then one page at each spreadsheet row whose sheet did not read before. A row whose sheet does not read is kept to
- * read again, whatever order pages from other tabs land in.
+ * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row, or a key that does not
+ * decode, is read past: spreadsheet sessions are read apart (pullSheets) and never hold this read up. A session dated after
+ * today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before it. The read is complete at the last page. A
+ * wait, a failure after a stored page, or the page cap leaves it partial, and a failure before any page is failed.
+ * `fetchPage` rejects or resolves null when there is no answer.
  */
-export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
+export const pullHistory = async (store: HistoryStore, fetchPage: Get, today: CalendarDate): Promise<Pull> => {
   const known = await store.loadReadSeqs();
-  const sheetsKnown = new Set((await store.loadSheets()).map(({ seq }) => seq));
-  const historyCursor = await store.loadHistoryCursor();
-  const forward = Math.max(0, historyCursor - REREAD);
-  const get = async (after: number): Promise<Page | "signed-out" | null> => {
-    const answer = await fetchPage(after).catch(() => null);
-    if (answer?.status === 401) return "signed-out";
-    return answer?.status === 200 ? readPage(answer.body, after) : null;
-  };
-  /** The spreadsheet rows of a page not stored yet: the sheets that read, and the seqs of those that did not. */
-  const sheetsOf = (rows: readonly Row[]) => {
-    const fresh = rows.filter(({ seq, spreadsheet }) => spreadsheet && !sheetsKnown.has(seq));
-    for (const { seq, sheet } of fresh) if (sheet) sheetsKnown.add(seq);
-    return { sheets: fresh.flatMap(({ sheet }) => (sheet ? [sheet] : [])), unread: fresh.filter(({ sheet }) => !sheet).map(({ seq }) => seq) };
-  };
-  const sheetsOnly = (rows: readonly Row[], sheetCursor: number): FetchedPage => ({ fetched: [], read: [], cursor: 0, sheetCursor, ...sheetsOf(rows) });
-
-  // Read before the backfill, so a row it finds unread is not asked for again in the same run.
-  const unreadBefore = [...(await store.loadUnreadSheets())].sort((x, y) => x - y);
-  let sheetCursor = await store.loadSheetCursor();
-  let sheetsFailed = false;
-  for (let pages = 0; sheetCursor < historyCursor && pages < MAX_PAGES; pages++) {
-    const page = await get(sheetCursor);
-    if (page === "signed-out") return { kind: "signed-out" };
-    if (!page) {
-      sheetsFailed = true;
-      break;
-    }
-    sheetCursor = page.next ?? historyCursor;
-    await store.addFetched(sheetsOnly(page.rows, sheetCursor));
-  }
-  const backfilled = sheetCursor >= historyCursor;
-
-  let retried = 0;
-  for (const seq of unreadBefore) {
-    // From the forward start on, the read below covers it.
-    if (seq <= retried || seq > forward || sheetsKnown.has(seq)) continue;
-    const page = await get(seq - 1);
-    if (page === "signed-out") return { kind: "signed-out" };
-    if (!page) {
-      sheetsFailed = true;
-      break;
-    }
-    await store.addFetched(sheetsOnly(page.rows, 0));
-    retried = page.rows.at(-1)?.seq ?? seq;
-  }
-
-  let after = forward;
+  let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
   let read = false;
-  const sheets = async (): Promise<Sheets> => (sheetsFailed || (await store.loadUnreadSheets()).size > 0 ? "missing" : backfilled ? "loaded" : "more");
-  const stopped = async (failed: boolean): Promise<Pull> =>
-    read ? { kind: "partial", history: await store.loadHistory(), failed, sheets: await sheets() } : { kind: "failed" };
+  const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
-    const page = await get(after);
+    const page = await getPage(fetchPage, after);
     if (page === "signed-out") return { kind: "signed-out" };
     if (!page) return stopped(true);
     read = true;
     // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
-    const fresh = page.rows
-      .filter(({ seq, spreadsheet }) => !spreadsheet && !known.has(seq))
-      .map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
+    const fresh = page.rows.filter(({ seq }) => !known.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
     const daysAhead = (session: LoggedSession | null) => (session ? daysBetween(today, session.date) : 0);
     const ahead = (session: LoggedSession | null) => daysAhead(session) > 0;
     const waiting = fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq;
     const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
     const ready = fresh.filter(before);
-    const rows = page.rows.filter(before);
-    const cursor = rows.at(-1)?.seq;
+    const cursor = page.rows.filter(before).at(-1)?.seq;
     if (cursor !== undefined) {
-      const { sheets, unread } = sheetsOf(rows);
       await store.addFetched({
         fetched: ready.flatMap(({ session, seq }): Fetched[] => (session && !ahead(session) ? [{ session, seq }] : [])),
-        sheets,
-        unread,
         // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
-        read: [...ready.filter(({ session }) => !ahead(session)).map(({ seq }) => seq), ...sheets.map(({ seq }) => seq)],
+        read: ready.filter(({ session }) => !ahead(session)).map(({ seq }) => seq),
         cursor,
-        sheetCursor: backfilled ? cursor : 0,
       });
     }
     // The sessions after one that waits are not read yet, so the read is not complete.
     if (waiting !== undefined) return stopped(false);
-    if (page.next === null) return { kind: "complete", history: await store.loadHistory(), sheets: await sheets() };
+    if (page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }
   return stopped(false);
+};
+
+/** What one read of spreadsheet rows leaves stored: the sheets that read, the rows whose sheet did not, and how far it read. */
+export type SheetPage = { readonly sheets: readonly SheetSession[]; readonly unread: readonly number[]; readonly cursor: number };
+
+export type SheetStore = Pick<Store, "loadSheets" | "loadSheetCursor" | "loadUnreadSheets" | "addSheets">;
+
+/** Pages of new spreadsheet rows a run reads, past the cursor, on top of the pages it rereads inside REREAD. */
+export const SHEET_PAGES = 20;
+/** Pages a run spends reading spreadsheet rows whose sheet did not read before. */
+export const RETRY_PAGES = 5;
+
+/**
+ * How reading spreadsheet sessions ended: every one stored ("loaded"); stopped at SHEET_PAGES with more to read ("more");
+ * or a request or a write failed, or some sheet still does not read ("failed").
+ */
+export type SheetPull = "loaded" | "more" | "failed" | "signed-out";
+
+/**
+ * Reads spreadsheet rows for Progress. It runs after the history read and the send, with a cursor of its own and its own
+ * writes, so nothing here can hold up, fail or change the app's history. It reads from its cursor, less REREAD so a row that
+ * committed late is still found, up to SHEET_PAGES pages past the cursor, then one page at up to RETRY_PAGES rows whose sheet did not read, the
+ * least tried first, so one row that never reads cannot keep the others from being tried. A failed request is passed over.
+ */
+export const pullSheets = async (store: SheetStore, fetchPage: Get): Promise<SheetPull> => {
+  const seen = new Set<number>();
+  let failed = false;
+  try {
+    const stored = new Set((await store.loadSheets()).map(({ seq }) => seq));
+    const unread = await store.loadUnreadSheets();
+    const keep = async (page: Page, cursor: number) => {
+      const rows = page.rows.filter(({ seq, spreadsheet }) => spreadsheet && !stored.has(seq));
+      for (const { seq } of page.rows) seen.add(seq);
+      await store.addSheets({ sheets: rows.flatMap(({ sheet }) => (sheet ? [sheet] : [])), unread: rows.filter(({ sheet }) => !sheet).map(({ seq }) => seq), cursor });
+      for (const { seq, sheet } of rows) if (sheet) stored.add(seq);
+    };
+    const from = await store.loadSheetCursor();
+    let after = Math.max(0, from - REREAD);
+    let more = true;
+    // Pages inside the REREAD overlap do not count toward SHEET_PAGES, so rereading never takes the place of new rows.
+    for (let pages = 0, fresh = 0; more && fresh < SHEET_PAGES && pages < SHEET_PAGES + REREAD; pages++) {
+      const page = await getPage(fetchPage, after);
+      if (page === "signed-out") return "signed-out";
+      if (!page) return "failed";
+      const last = page.rows.at(-1)?.seq ?? 0;
+      await keep(page, last);
+      if (last > from) fresh++;
+      more = page.next !== null;
+      if (page.next !== null) after = page.next;
+    }
+    const retries = [...unread].sort(([x, tx], [y, ty]) => tx - ty || x - y).map(([seq]) => seq);
+    let spent = 0;
+    for (const seq of retries) {
+      if (spent >= RETRY_PAGES) break;
+      if (seen.has(seq) || stored.has(seq)) continue;
+      spent++;
+      const page = await getPage(fetchPage, seq - 1);
+      if (page === "signed-out") return "signed-out";
+      if (!page) {
+        failed = true;
+        continue;
+      }
+      await keep(page, 0);
+    }
+    if (more) return "more";
+    return failed || (await store.loadUnreadSheets()).size > 0 ? "failed" : "loaded";
+  } catch {
+    // A read or write of spreadsheet sessions failed, such as storage being full. The app's history is not part of it.
+    return "failed";
+  }
 };
 
 /**

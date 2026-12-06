@@ -176,11 +176,11 @@ test("the history is read on open, on Progress, on coming back, on focus and on 
 }) => {
   await mockServer(page, "signed-in");
   const server = await serverSessions(page, ROWS());
-  // Exactly n reads: n arrive, and none follows while the runs settle.
+  // Exactly n runs: each reads the app's history, then the spreadsheet rows, and none follows while the runs settle.
   const reads = async (n: number) => {
-    await expect.poll(() => server.reads.length).toBe(n);
+    await expect.poll(() => server.reads.length).toBe(2 * n);
     await page.waitForTimeout(300);
-    expect(server.reads).toHaveLength(n);
+    expect(server.reads).toHaveLength(2 * n);
   };
   await page.goto("/");
   await reads(1);
