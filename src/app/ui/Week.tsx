@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
-import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
+import { isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { movementCues } from "../cues.ts";
 import { previewDay, todaysStart, type DayPreview } from "../preview.ts";
 import { today } from "../today.ts";
@@ -8,7 +8,6 @@ import type { TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Dose } from "./Dose.tsx";
 import { dayOfMonth, localDay, month } from "./format.ts";
-import { activePlan } from "./useSession.ts";
 
 const DAYS: Readonly<Record<Weekday, string>> = { 0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday" };
 
@@ -94,13 +93,14 @@ export const Week = ({ history, session, notes, returnSlot, onPreview, onProgres
   const list = useRef<HTMLOListElement>(null);
   useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
   const now = today();
-  const slots = weekSlots(history, DEFAULT_WEEK, now);
+  const { plan, week } = session;
+  const slots = weekSlots(history, week, now);
   const done = slots.filter((s) => s.status === "done").length;
-  const minimum = weekMinimum(DEFAULT_WEEK);
-  const day: Today = history.some((s) => s.date === now) ? "done" : isTrainingDay(DEFAULT_WEEK, now) ? "training" : "rest";
-  const start = todaysStart(history, activePlan, DEFAULT_WEEK, now);
+  const minimum = weekMinimum(week);
+  const day: Today = history.some((s) => s.date === now) ? "done" : isTrainingDay(week, now) ? "training" : "rest";
+  const start = todaysStart(history, plan, week, now);
   // The session Start opens, as its preview lists it: the same doses, start rule and notes.
-  const next = start.kind === "refused" ? start : previewDay(history, activePlan, DEFAULT_WEEK, now, start.letter, notes, movementCues);
+  const next = start.kind === "refused" ? start : previewDay(history, plan, week, now, start.letter, notes, movementCues);
   return (
     <>
       <AppBar title="This Week" meta={weekRange(now)} session={session} />
@@ -114,7 +114,7 @@ export const Week = ({ history, session, notes, returnSlot, onPreview, onProgres
             {chevron}
           </button>
         </div>
-        {weekNudge(history, DEFAULT_WEEK, now) && (
+        {weekNudge(history, week, now) && (
           <p className="notice" role="status">
             Every training day left counts toward {minimum} session{minimum === 1 ? "" : "s"}.
           </p>

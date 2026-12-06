@@ -2,7 +2,6 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
-import { DEFAULT_WEEK } from "../../plan/week.ts";
 import type { Screen } from "../auto-update.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
@@ -12,6 +11,7 @@ import { nextPreview, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
+import { planUpdate } from "../trainer-plan.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { kg } from "./format.ts";
@@ -23,10 +23,10 @@ import { SignIn } from "./SignIn.tsx";
 import { TabBar, type Tab } from "./TabBar.tsx";
 import { useAuth } from "./useAuth.ts";
 import { useProgress } from "./useProgress.ts";
-import { activePlan, nameOf, useSession } from "./useSession.ts";
+import { useSession } from "./useSession.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
-import { useTrainerNotes } from "./useTrainerNotes.ts";
+import { useTrainerFeed } from "./useTrainerFeed.ts";
 import { TrainerNotes, Week } from "./Week.tsx";
 
 const cueFor = (id: ExerciseId, name: string): Cue => {
@@ -169,10 +169,12 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
-  const notes = useTrainerNotes(auth);
+  const { notes, activePlan: offered } = useTrainerFeed(auth);
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
+    // A new workout is between workouts too: Start next session on Finished does not wait for This Week.
+    startNext: () => base.startNext(planUpdate(base.active, offered, "week")),
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
     // Every way of finishing stops the rest, starts the cooldown and sends the session.
@@ -199,6 +201,12 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const progress = useProgress(auth, progressVisit);
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
+  // Before paint, so This Week never shows the old plan for a frame once a workout is done.
+  const { active, applyPlan } = base;
+  useLayoutEffect(() => {
+    const update = planUpdate(active, offered, screen);
+    if (update) applyPlan(update.plan);
+  }, [active, offered, screen, applyPlan]);
   // Up next can swap one preview for another, which is a new screen for focus and taps.
   const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
   useHeadingFocus(screenKey);
@@ -214,7 +222,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   if (phase.kind === "loading") return null;
 
   const tabs = phase.kind === "week" && !signInShown;
-  const next = tabs ? nextPreview(phase.history, activePlan, DEFAULT_WEEK, today()) : null;
+  const next = tabs ? nextPreview(phase.history, session.plan, session.week, today()) : null;
   const select = (tab: Tab) => {
     // A tab opens its screen at the top, where its heading takes focus.
     window.scrollTo(0, 0);
@@ -317,6 +325,9 @@ const blockMeta = (workout: InProgress, slot: SetSlot | undefined): string => {
   return `superset ${n} of ${supersets.size}`;
 };
 
+/** The name the workout was prescribed with, so a plan that arrives during it renames nothing. */
+const nameIn = (workout: InProgress, id: ExerciseId): string => workout.prescription.exercises.find((e) => e.exerciseId === id)?.name ?? id;
+
 const isSuperset = (workout: InProgress, block: number) => new Set(workout.order.filter((o) => o.block === block).map((o) => o.exerciseId)).size > 1;
 
 const Active = ({
@@ -340,7 +351,7 @@ const Active = ({
   const forToday = notesFor(notes, letter, date);
   const blockSlots = slot ? workout.order.filter((o) => o.block === slot.block) : [];
   const blockIds = [...new Set(blockSlots.map((o) => o.exerciseId))];
-  const pairTitle = blockIds.map((id) => cueFor(id, nameOf(id)).label).join(" + ");
+  const pairTitle = blockIds.map((id) => cueFor(id, nameIn(workout, id)).label).join(" + ");
   const resting = timers.views.rest.kind === "running" && !timers.views.rest.done;
   const current = next ? cueFor(next.exercise.exerciseId, next.exercise.name) : null;
   const sub = !current
@@ -363,7 +374,15 @@ const Active = ({
               <div className="sub">{sub}</div>
             </div>
             <LoopAndCue exercise={next.exercise} cue={current} />
-            <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} label={current.label} mode={mode} onLog={onLog} saving={session.saving} />
+            <SetStage
+              key={`${workout.logged.length}:${JSON.stringify(next)}`}
+              next={next}
+              plan={session.plan}
+              label={current.label}
+              mode={mode}
+              onLog={onLog}
+              saving={session.saving}
+            />
           </>
         ) : (
           <section className="card" aria-labelledby="all-logged">
@@ -527,7 +546,7 @@ const Ticker = ({ workout, next }: { workout: InProgress; next: { weight: number
   return (
     <ol className="strip" ref={list} aria-label="Sets this session" tabIndex={0}>
       {workout.order.map((slot, i) => {
-        const tag = `${cueFor(slot.exerciseId, nameOf(slot.exerciseId)).tag} ${slot.setIndex + 1}`;
+        const tag = `${cueFor(slot.exerciseId, nameIn(workout, slot.exerciseId)).tag} ${slot.setIndex + 1}`;
         const done = workout.logged[i];
         if (done) {
           return (
@@ -663,7 +682,7 @@ const Finished = ({ logged, synced, session, timers }: { logged: LoggedSession; 
           <ul className="saved">
             {logged.exercises.map((e) => (
               <li key={e.exerciseId}>
-                <span>{nameOf(e.exerciseId)}</span>
+                <span>{session.nameOf(e.exerciseId)}</span>
                 <span className="last">{e.sets.map((s) => `${kg(s.weight)}×${s.reps}`).join(" · ")}</span>
               </li>
             ))}

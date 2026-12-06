@@ -2,7 +2,9 @@ import { Menu } from "./Menu.tsx";
 import { usingFixture, type useSession } from "./useSession.ts";
 
 /** What a screen can do: the session's actions, signing out while signed in, and signing in after it was put off. */
-export type SessionApi = ReturnType<typeof useSession> & {
+export type SessionApi = Omit<ReturnType<typeof useSession>, "startNext"> & {
+  /** Starts the next session, on a plan held for after the last workout when one is waiting. */
+  readonly startNext: () => void;
   readonly signOut: { readonly run: () => Promise<boolean>; readonly pending: boolean; readonly error: string | null } | null;
   readonly signIn: (() => void) | null;
 };
@@ -35,7 +37,7 @@ export const AppBar = ({ meta, session, back, backLabel = "This week", title }: 
       </div>
       <div className="appbar-end">
         {title !== undefined && brand}
-        {usingFixture && <span className="chip">dev fixture</span>}
+        {usingFixture && session.active === null && <span className="chip">dev fixture</span>}
         <Menu session={session} />
       </div>
     </header>

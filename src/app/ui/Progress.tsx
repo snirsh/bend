@@ -1,13 +1,12 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarDate, ExerciseId, LoggedSession } from "../../engine/types.ts";
-import { DEFAULT_WEEK, weekMinimum } from "../../plan/week.ts";
+import { weekMinimum, type WeekSettings } from "../../plan/week.ts";
 import { change, liftTrends, reviewLog, series, weekCounts, type LiftTrend, type ProgressView, type ReviewEntry, type TopSet } from "../progress.ts";
 import type { Auth } from "../server.ts";
 import { sessionRows } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
-import { nameOf } from "./useSession.ts";
 import { useReturnFocus } from "./Week.tsx";
 
 type Props = {
@@ -39,8 +38,8 @@ export const Progress = ({ history, session, auth, progress, returnSession, onBa
             {history.length} session{history.length === 1 ? "" : "s"} on this device
           </div>
         </div>
-        <Lifts trends={liftTrends(history)} />
-        <Weeks history={history} />
+        <Lifts trends={liftTrends(history)} nameOf={session.nameOf} />
+        <Weeks history={history} week={session.week} />
         <Sessions history={history} returnSession={returnSession} onOpen={onSession} />
         <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
@@ -76,7 +75,9 @@ const changeLine = (trend: LiftTrend): string => {
  * one closes the detail above it, so the page scrolls back by what the row moved, at once. The row stays where it was as
  * far as the page can scroll back. Near the top it moves up by the rest, and stays on screen.
  */
-const Lifts = ({ trends }: { trends: readonly LiftTrend[] }) => {
+type NameOf = SessionApi["nameOf"];
+
+const Lifts = ({ trends, nameOf }: { trends: readonly LiftTrend[]; nameOf: NameOf }) => {
   const id = useId();
   const [picked, setPicked] = useState<ExerciseId | null>(null);
   const selected = trends.find((t) => t.exerciseId === picked) ?? trends[0];
@@ -117,7 +118,7 @@ const Lifts = ({ trends }: { trends: readonly LiftTrend[] }) => {
                   {kg(t.latest.weight)} × {t.latest.reps}
                 </span>
               </label>
-              {t === selected && <LiftDetail trend={t} />}
+              {t === selected && <LiftDetail trend={t} nameOf={nameOf} />}
             </Fragment>
           ))}
         </fieldset>
@@ -128,7 +129,7 @@ const Lifts = ({ trends }: { trends: readonly LiftTrend[] }) => {
   );
 };
 
-const LiftDetail = ({ trend }: { trend: LiftTrend }) => {
+const LiftDetail = ({ trend, nameOf }: { trend: LiftTrend; nameOf: NameOf }) => {
   const { latest, best } = trend;
   return (
     <div className="lift-detail">
@@ -154,11 +155,11 @@ const LiftDetail = ({ trend }: { trend: LiftTrend }) => {
 };
 
 /** Sunday to Saturday, the last 8 weeks. Neutral on purpose: a short week is a fact, not a failure. */
-const Weeks = ({ history }: { history: readonly LoggedSession[] }) => {
+const Weeks = ({ history, week }: { history: readonly LoggedSession[]; week: WeekSettings }) => {
   const id = useId();
   const weeks = weekCounts(history, today());
-  const minimum = weekMinimum(DEFAULT_WEEK);
-  const scale = Math.max(DEFAULT_WEEK.slotsPerWeek, ...weeks.map((w) => w.count));
+  const minimum = weekMinimum(week);
+  const scale = Math.max(week.slotsPerWeek, ...weeks.map((w) => w.count));
   return (
     <section className="prog" aria-labelledby={id}>
       <h2 className="big-lab" id={id}>
@@ -188,7 +189,7 @@ const Weeks = ({ history }: { history: readonly LoggedSession[] }) => {
           </ol>
         )}
         <p className="weeks-note">
-          {DEFAULT_WEEK.slotsPerWeek} slots a week. {minimum} is a full week.
+          {week.slotsPerWeek} slots a week. {minimum} is a full week.
         </p>
       </div>
     </section>

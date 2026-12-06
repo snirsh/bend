@@ -2,11 +2,10 @@ import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { useId, useRef, useState } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
-import type { LoggedSet, Mode } from "../../engine/types.ts";
+import type { LoggedSet, Mode, Plan } from "../../engine/types.ts";
 import { movementCues } from "../cues.ts";
 import { MAX_LOGGED_RIR, type UpNext } from "../workout.ts";
 import { CueDetail, Cues } from "./Cues.tsx";
-import { activePlan } from "./useSession.ts";
 
 /** RIR choices 0 up to the top one, which reads "5+" and logs 5. */
 const RIR = Array.from({ length: MAX_LOGGED_RIR + 1 }, (_, i) => String(i));
@@ -16,6 +15,8 @@ const formatKg = (kg: number) => String(Math.round(kg * 100) / 100);
 
 type Props = {
   readonly next: UpNext;
+  /** The plan the workout runs on: its catalog sets the weight steps. */
+  readonly plan: Plan;
   readonly label: string;
   readonly mode: Mode;
   readonly onLog: (set: LoggedSet) => void;
@@ -24,13 +25,13 @@ type Props = {
 };
 
 /** The set being logged: big weight and reps fields, RIR, and the Log set button. Remount per set. */
-export const SetStage = ({ next, label, mode, onLog, saving }: Props) => {
+export const SetStage = ({ next, plan, label, mode, onLog, saving }: Props) => {
   const [weight, setWeight] = useState<number | null>(next.weight);
   const typed = useRef<number | null>(null);
   const [reps, setReps] = useState<number | null>(next.reps);
   const [rir, setRir] = useState<string | null>(next.last ? String(Math.min(next.last.rir, MAX_LOGGED_RIR)) : null);
   const ids = { weight: useId(), reps: useId(), rir: useId(), hint: useId() };
-  const exercise = activePlan.catalog.find((e) => e.id === next.exercise.exerciseId);
+  const exercise = plan.catalog.find((e) => e.id === next.exercise.exerciseId);
   const increment = exercise ? INCREMENTS_KG[exercise.equipment] : 2.5;
   const { last } = next;
   const missing = weight === null ? "a weight" : reps === null ? "reps" : rir === null ? "RIR" : null;

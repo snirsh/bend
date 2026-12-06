@@ -1,6 +1,5 @@
 import { useLayoutEffect } from "react";
 import type { LoggedSession, SessionLetter } from "../../engine/types.ts";
-import { DEFAULT_WEEK } from "../../plan/week.ts";
 import { movementCues } from "../cues.ts";
 import { previewDay, type DayPreview, type PreviewExercise } from "../preview.ts";
 import { today } from "../today.ts";
@@ -9,7 +8,6 @@ import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Cues } from "./Cues.tsx";
 import { Dose } from "./Dose.tsx";
 import { kg, plural } from "./format.ts";
-import { activePlan } from "./useSession.ts";
 import { TrainerNotes } from "./Week.tsx";
 
 type Props = {
@@ -23,7 +21,7 @@ type Props = {
 
 export const Preview = ({ history, session, notes, letter, onBack, onStart }: Props) => {
   useLayoutEffect(() => window.scrollTo(0, 0), []);
-  const preview = previewDay(history, activePlan, DEFAULT_WEEK, today(), letter, notes, movementCues);
+  const preview = previewDay(history, session.plan, session.week, today(), letter, notes, movementCues);
   const mode = preview.kind === "ready" && preview.mode !== "normal" ? ` · ${preview.mode}` : "";
   return (
     <>
