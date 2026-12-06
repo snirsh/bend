@@ -1,5 +1,7 @@
 import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
+import { isRecord } from "./reads.ts";
+import { parseActivePlan, type ActivePlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
@@ -7,6 +9,8 @@ const SESSIONS = "sessions";
 const STATE = "state";
 const IN_PROGRESS = "inProgress";
 const SYNCED_KEYS = "syncedKeys";
+const ACTIVE_PLAN = "activePlan";
+const PLAN_NAMES = "planNames";
 
 export type Store = {
   /** Every stored session, in the order it was added. */
@@ -22,6 +26,12 @@ export type Store = {
   loadSyncedKeys(): Promise<ReadonlySet<string>>;
   /** Adds keys to the stored set. Adding a key twice changes nothing, and sessions are never touched. */
   markSynced(keys: readonly string[]): Promise<void>;
+  /** The trainer's plan the app last ran on, or null for none or for one that no longer parses. */
+  loadPlan(): Promise<ActivePlan | null>;
+  /** Stores the plan the app now runs on, and adds its moves' names to the stored ones. Null removes the plan, back to the built-in one. */
+  savePlan(plan: ActivePlan | null): Promise<void>;
+  /** The name of every move in a trainer plan stored on this device, by id, so history keeps them after the plan changes. */
+  loadPlanNames(): Promise<ReadonlyMap<string, string>>;
 };
 
 const done = <T>(request: IDBRequest<T>): Promise<T> =>
@@ -110,6 +120,27 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const state = tx.objectStore(STATE);
         const stored = await done(state.get(SYNCED_KEYS) as IDBRequest<string[] | undefined>);
         state.put([...new Set([...(stored ?? []), ...keys])], SYNCED_KEYS);
+      }),
+    loadPlan: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(ACTIVE_PLAN));
+        return stored === undefined ? null : parseActivePlan(stored);
+      }),
+    savePlan: (plan) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        const state = tx.objectStore(STATE);
+        if (!plan) {
+          state.delete(ACTIVE_PLAN);
+          return;
+        }
+        state.put(plan, ACTIVE_PLAN);
+        const stored: unknown = await done(state.get(PLAN_NAMES));
+        state.put({ ...(isRecord(stored) ? stored : {}), ...Object.fromEntries(plan.plan.catalog.map((e) => [e.id, e.name])) }, PLAN_NAMES);
+      }),
+    loadPlanNames: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const stored: unknown = await done(tx.objectStore(STATE).get(PLAN_NAMES));
+        return new Map(isRecord(stored) ? Object.entries(stored).filter((entry): entry is [string, string] => typeof entry[1] === "string") : []);
       }),
   };
 };

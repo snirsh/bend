@@ -1,6 +1,7 @@
 export type Screen = "loading" | "failed" | "sign-in" | "setup" | "week" | "preview" | "progress" | "session" | "active" | "finished";
 
-const RELOAD_NOW: ReadonlySet<Screen> = new Set(["week", "progress", "preview", "session"]);
+/** The screens between workouts, where a change can land at once: a new build reloads, a new plan applies. */
+export const BETWEEN_WORKOUTS: ReadonlySet<Screen> = new Set(["week", "progress", "preview", "session"]);
 
 export const CHECK_EVERY_MS = 60_000;
 export const RELOAD_AT_MOST_EVERY_MS = 60_000;
@@ -54,7 +55,7 @@ export const autoUpdate = (deps: AutoUpdateDeps) => {
       controller = deps.controller();
       if (previous === null || controller === previous || state !== "current") return;
       const wait = msUntilReloadAllowed();
-      if (RELOAD_NOW.has(screen) && wait === 0) return reload();
+      if (BETWEEN_WORKOUTS.has(screen) && wait === 0) return reload();
       state = "waiting";
       if (wait > 0) deps.later(reloadIfDue, wait);
     },
