@@ -189,6 +189,24 @@ describe("the plan stored on the device", () => {
     expect(await other.loadPlan()).toEqual(second);
   });
 
+  test("between revisions created at the same time, the larger id is the newer, as the server orders them", async () => {
+    const twin = parsed({ id: "rev-2" });
+    const store = await openStore(new IDBFactory());
+    await store.offerPlan(twin);
+    expect(await store.offerPlan(first)).toEqual(twin);
+    const other = await openStore(new IDBFactory());
+    await other.offerPlan(first);
+    expect(await other.offerPlan(twin)).toEqual(twin);
+  });
+
+  test("revisions compare by time, whatever offset their timestamp is written with", async () => {
+    const store = await openStore(new IDBFactory());
+    const later = parsed({ id: "rev-2", createdAt: "2026-01-05T13:00:00.000Z" });
+    await store.offerPlan(later);
+    // 12:00 UTC, written as 14:00 at +02:00: older, though its text sorts after "13:00".
+    expect(await store.offerPlan(parsed({ id: "rev-3", createdAt: "2026-01-05T14:00:00+02:00" }))).toEqual(later);
+  });
+
   test("keeps the name of every move in each plan stored, after the plan changes or is withdrawn", async () => {
     const idb = new IDBFactory();
     expect(await (await openStore(idb)).loadPlanNames()).toEqual(new Map());
@@ -215,7 +233,21 @@ describe("the plan stored on the device", () => {
     });
     raw.close();
     expect(await quietly(() => store.loadPlan())).toBeNull();
-    expect(await store.offerPlan(first)).toEqual(first);
+    expect(await quietly(() => store.offerPlan(first))).toEqual(first);
     expect(await store.loadHistory()).toEqual([]);
+  });
+
+  test("a stored withdrawal with a time that does not parse does not hold back the next plan", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const raw = await rawDb(idb);
+    await new Promise<void>((resolve, reject) => {
+      const tx = raw.transaction("state", "readwrite");
+      tx.objectStore("state").put({ kind: "none", after: { id: "rev-9", createdAt: "soon" } }, "trainerPlan");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    raw.close();
+    expect(await store.offerPlan(first)).toEqual(first);
   });
 });

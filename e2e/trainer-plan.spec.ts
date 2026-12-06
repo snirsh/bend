@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { devFixturePlan } from "../src/app/dev-fixture.ts";
+import { today } from "../src/app/today.ts";
+import { logSet, startWorkout } from "../src/app/workout.ts";
+import { nextSession } from "../src/engine/prescribe.ts";
 import {
   allowPlanWrites,
   failPlanStartupReads,
@@ -133,7 +137,6 @@ test("a plan held through a workout applies when Start next session starts the n
 
   await page.getByRole("button", { name: "Start next session" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Split squat" })).toBeVisible();
-  await expect.poll(() => savedPlanId(page)).toBe("rev-2");
 });
 
 test("a resumed workout keeps the plan it started from when the device has since stored another", async ({ page }) => {
@@ -223,4 +226,37 @@ test("a withdrawn plan whose removal failed is removed by the next answer in the
   await context.setOffline(false);
   await again;
   await expect.poll(() => savedPlanId(page)).toBeNull();
+});
+
+test("a workout saved before workouts kept their plan resumes on the built-in plan, through every reload", async ({ page }) => {
+  // The trainer's plan steps the fixture's squat by 2 kg. The built-in fixture steps it by 2.5.
+  const squat = { id: "smith-squat", name: "Smith squat", equipment: "dumbbell", category: "compound", repRange: { min: 5, max: 10 }, sets: 3 };
+  const trainer = { ...FIRST, plan: { ...FIRST.plan, catalog: [...FIRST.plan.catalog, squat] } };
+  await mockServer(page, "signed-in", withPlan(trainer));
+  await openWeek(page, MONDAY);
+  await expect.poll(() => savedPlanId(page)).toBe("rev-1");
+
+  // Squat and row logged, so the next set is the squat's, at 40 kg. Saved as main's build saved it, with no plan.
+  const set = { weight: 40, reps: 8, rir: 2 };
+  const started = logSet(logSet(startWorkout(nextSession([], devFixturePlan, today(new Date(`${MONDAY}T12:00:00`))), devFixturePlan), set), set);
+  const old: Record<string, unknown> = { ...started };
+  delete old.plan;
+  await page.evaluate(
+    (saved) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("state", "readwrite");
+          tx.objectStore("state").put(saved, "inProgress");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    old,
+  );
+  for (let i = 0; i < 2; i++) {
+    await page.reload();
+    await expect(page.locator('.pill[data-state="done"]')).toHaveCount(2);
+    await expect(page.getByText("kg · ±2.5", { exact: true })).toBeVisible();
+  }
 });

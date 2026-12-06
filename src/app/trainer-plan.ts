@@ -74,9 +74,9 @@ export const parseStoredPlan = (v: unknown): StoredPlan | null => {
   }
   if (v.kind !== "none") return null;
   if (v.after === null) return { kind: "none", after: null };
-  return isRecord(v.after) && typeof v.after.id === "string" && typeof v.after.createdAt === "string"
-    ? { kind: "none", after: { id: v.after.id, createdAt: v.after.createdAt } }
-    : null;
+  if (!isRecord(v.after) || typeof v.after.id !== "string" || typeof v.after.createdAt !== "string") return null;
+  const ms = Date.parse(v.after.createdAt);
+  return Number.isFinite(ms) ? { kind: "none", after: { id: v.after.id, createdAt: new Date(ms).toISOString() } } : null;
 };
 
 export const planOf = (stored: StoredPlan | null): ActivePlan | null => (stored?.kind === "plan" ? stored.plan : null);

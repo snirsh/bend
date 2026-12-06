@@ -96,13 +96,15 @@ export const useSession = () => {
     (async () => {
       const s = await openStore();
       // A plan that cannot be read is no reason to keep the workout from opening: the built-in plan runs instead.
-      const [stored, saved, cached, names] = await Promise.all([
+      const [stored, found, cached, names] = await Promise.all([
         s.loadHistory(),
         s.loadInProgress(),
         // Unreadable, the built-in plan runs until a feed read records the trainer's: that write checks what is stored itself.
         s.loadPlan().catch(() => null),
         s.loadPlanNames().catch(() => NO_NAMES),
       ]);
+      // A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it.
+      const saved = found && !found.plan ? { ...found, plan: fallbackPlan } : found;
       // A workout left unfinished on an earlier day is that day's session: save it, then start today fresh.
       const leftover = saved && saved.prescription.date !== today() ? toLoggedSession(saved) : null;
       if (leftover) await s.finishSession(leftover);
