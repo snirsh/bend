@@ -10,7 +10,13 @@ import {
   openWorkout,
   releaseWrites,
   savedHistory,
+  PREVIEW_DAY,
+  PREVIEW_SESSIONS,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
   sessionOn,
+  tab,
+  todayCard,
   weekHeading,
   weightInput,
 } from "./helpers.ts";
@@ -155,6 +161,77 @@ test("Start workout opens the workout for the letter shown next", async ({ page 
   await start(page).click();
   await expect(page.getByText(/^session C · /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
+});
+
+/** Each move on the Today card: its name, its sets × reps, and what a screen reader hears for them. */
+const cardMoves = async (page: Page) => {
+  const moves = todayCard(page).getByRole("listitem");
+  return {
+    names: await moves.locator("> span:first-child").allTextContents(),
+    doses: await moves.locator(".last [aria-hidden]").allTextContents(),
+    words: await moves.locator(".last .sr").allTextContents(),
+  };
+};
+const previewMoves = async (page: Page) => {
+  const moves = page.locator(".planned");
+  return {
+    names: await moves.getByRole("heading", { level: 2 }).allTextContents(),
+    doses: await moves.locator(".last [aria-hidden]").allTextContents(),
+    words: await moves.locator(".last .sr").allTextContents(),
+  };
+};
+
+test("the Today card lists the next session's moves and doses as its preview does, and Start opens that workout", async ({ page }) => {
+  // A on Monday, so B is next. The dev fixture's B: the catalog's sets and rep ranges.
+  const b = {
+    names: ["Smith squat", "Chest supported row", "Bench press"],
+    doses: ["3 × 5–10", "3 × 8–10", "3 × 8–10"],
+    words: ["3 sets of 5 to 10 reps", "3 sets of 8 to 10 reps", "3 sets of 8 to 10 reps"],
+  };
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  await expect(todayCard(page).getByText("Session B", { exact: true })).toBeVisible();
+  expect(await cardMoves(page)).toEqual(b);
+  await page.getByRole("button", { name: "Session B, Next, preview" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
+  expect(await previewMoves(page)).toEqual(b);
+
+  await tab(page, "Today").click();
+  await expect(start(page)).toHaveText("Start workout · B");
+  await expect(start(page)).toHaveClass(/\bbtn-primary\b/);
+  await start(page).click();
+  await expect(page.getByText(/^session B · /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
+});
+
+test("a deload shows on the Today card as on the preview: one set fewer, and Start anyway on a rest day opens it", async ({ page }) => {
+  // Nine days after A, on a Wednesday: the engine's deload takes a set off each move.
+  const deload = { names: ["Smith squat", "Chest supported row", "Bench press"], doses: ["2 × 5–10", "2 × 8–10", "2 × 8–10"] };
+  await openWeek(page, "2026-01-16", [sessionOn("2026-01-05", "A")]);
+  await expect(dayTitle(page)).toHaveText("Rest day");
+  const card = await cardMoves(page);
+  expect({ names: card.names, doses: card.doses }).toEqual(deload);
+  await page.getByRole("button", { name: "Session B, Missed, preview" }).click();
+  const preview = await previewMoves(page);
+  expect({ names: preview.names, doses: preview.doses }).toEqual(deload);
+
+  await tab(page, "Today").click();
+  await expect(start(page)).toHaveText("Start workout anyway · B");
+  await start(page).click();
+  await expect(page.getByText(/^session B · deload · /)).toBeVisible();
+});
+
+test("at 320 px This Week, the next session's preview and Progress fit the width", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+  await expect(page.getByRole("button", { name: "Session B, Done · Mon 5, preview" })).toBeVisible();
+  expect(await width()).toBeLessThanOrEqual(320);
+  await tab(page, "Up next").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session C" })).toBeVisible();
+  expect(await width()).toBeLessThanOrEqual(320);
+  await tab(page, "History").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeVisible();
+  expect(await width()).toBeLessThanOrEqual(320);
 });
 
 test("the way back to this week: before any set, and from the finished screen", async ({ page }) => {

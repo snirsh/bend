@@ -34,6 +34,36 @@ test("each slot opens its session's preview with focus on its heading, and the w
   }
 });
 
+test("every tile state opens its preview, and the way back focuses that tile: done, next and open midweek, missed and optional on Friday", async ({ page }) => {
+  for (const [date, tiles] of [
+    [
+      PREVIEW_DAY,
+      [
+        ["done", "Session A, Done · Mon 5"],
+        ["next", "Session B, Next"],
+        ["open", "Session C, Open"],
+      ],
+    ],
+    [
+      "2026-01-09",
+      [
+        ["done", "Session A, Done · Mon 5"],
+        ["missed", "Session B, Missed"],
+        ["optional", "Session C, Optional"],
+      ],
+    ],
+  ] as const) {
+    await openWeek(page, date, PREVIEW_SESSIONS);
+    for (const [state, name] of tiles) {
+      await expect(page.locator(`.slot[data-state="${state}"]`).getByRole("button")).toHaveAccessibleName(`${name}, preview`);
+      await slot(page, name).click();
+      await expect(page.getByRole("heading", { level: 1, name: name.slice(0, "Session A".length) })).toBeFocused();
+      await back(page).click();
+      await expect(slot(page, name)).toBeFocused();
+    }
+  }
+});
+
 test("the way back from a preview focuses its slot once: after a workout started later, This Week focuses its heading", async ({ page }) => {
   await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
   await openPreview(page, "Session C, Open");

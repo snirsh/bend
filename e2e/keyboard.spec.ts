@@ -6,14 +6,19 @@ import {
   mockServer,
   mockupHistory,
   openProgress,
+  openPreview,
   openWeek,
   openWorkout,
+  PREVIEW_DAY,
+  PREVIEW_SESSIONS,
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
   repsInput,
   restTime,
   sessionOn,
+  tab,
+  tabBar,
   weekHeading,
   weightInput,
 } from "./helpers.ts";
@@ -29,6 +34,51 @@ test("This Week by keyboard: Tab reaches Start workout with a visible focus ring
   await expect(start).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText(/^session B · /)).toBeVisible();
+});
+
+test("This Week by keyboard, in the order it reads: the header, Progress, the tiles, Start, the footer, then the tabs, each with a visible focus ring", async ({
+  page,
+}) => {
+  await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
+  const stops = [
+    page.getByRole("banner").getByRole("button", { name: "Menu" }),
+    page.getByRole("button", { name: "Progress" }),
+    page.getByRole("button", { name: "Session A, Done · Mon 5, preview" }),
+    page.getByRole("button", { name: "Session B, Next, preview" }),
+    page.getByRole("button", { name: "Session C, Open, preview" }),
+    page.getByRole("button", { name: "Start workout · B" }),
+    page.getByRole("link", { name: "made by Snir Sharristh" }),
+    tab(page, "Today"),
+    tab(page, "Up next"),
+    tab(page, "History"),
+  ];
+  // The import left focus on Menu. A click on the title starts the walk from the top of the page.
+  await weekHeading(page).click();
+  for (const stop of stops) {
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    await expectVisibleFocus(page);
+  }
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Progress" })).toBeFocused();
+  await expect(tab(page, "History")).toHaveAttribute("aria-current", "page");
+});
+
+test("at 320 px each tile, Start and each tab is at least a 44 px target", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")]);
+  const targets = [
+    ...(await page.locator(".slot").getByRole("button").all()),
+    page.getByRole("button", { name: /^Start workout/ }),
+    ...(await tabBar(page).getByRole("button").all()),
+  ];
+  expect(targets).toHaveLength(7);
+  for (const target of targets) {
+    const box = (await target.boundingBox())!;
+    const name = (await target.textContent()) ?? "";
+    expect(box.width, name).toBeGreaterThanOrEqual(44);
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+  }
 });
 
 test("one set logged with the keyboard only, with a visible focus ring at every stop", async ({ page }) => {
@@ -133,6 +183,13 @@ for (const viewport of [
 
   for (const [screen, reach] of [
     ["This Week", (page: Page) => openWeek(page, "2026-01-07", [sessionOn("2026-01-05", "A")])],
+    [
+      "a preview",
+      async (page: Page) => {
+        await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+        await openPreview(page, "Session B, Next");
+      },
+    ],
     [
       "Sign in",
       async (page: Page) => {
