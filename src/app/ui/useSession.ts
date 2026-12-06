@@ -65,19 +65,23 @@ export type Phase =
 /**
  * Stores the session, then reloads history. `guard` is set for the whole call.
  * It is cleared only when finishSession itself fails, so a later update cannot
- * write the workout back after the session is already stored.
+ * write the workout back after the session is already stored. A history read that
+ * succeeds also becomes `pulled`, the history a server read last left.
  */
 export const finishLoggedSession = async (
   store: Pick<Store, "finishSession" | "loadHistory">,
   session: LoggedSession,
   guard: { current: boolean },
+  pulled: { current: readonly LoggedSession[] },
 ): Promise<{ ok: true; history: readonly LoggedSession[] } | { ok: false; committed: boolean; error: unknown }> => {
   guard.current = true;
   let committed = false;
   try {
     await store.finishSession(session);
     committed = true;
-    return { ok: true, history: await store.loadHistory() };
+    const history = await store.loadHistory();
+    pulled.current = history;
+    return { ok: true, history };
   } catch (error) {
     if (!committed) guard.current = false;
     return { ok: false, committed, error };
@@ -193,7 +197,8 @@ export const useSession = () => {
 
   const log = useCallback((set: LoggedSet) => update((w) => logSet(w, set)), [update]);
   const roughNight = useCallback((on: boolean) => update((w) => setRoughNight(w, on)), [update]);
-  // The latest pulled history, for the way back from a workout that a read landed during.
+  // The newest full read of stored history (a pull, a finish or an import), for the way back from a workout or the finished
+  // screen: it holds anything a pull stored while a workout kept its own history.
   const pulled = useRef<readonly LoggedSession[]>([]);
   const adoptHistory = useCallback((history: readonly LoggedSession[]) => {
     pulled.current = history;
@@ -209,7 +214,7 @@ export const useSession = () => {
     // Mark this finish pending before the first await, so a Rough-night toggle (or any
     // other update) cannot write the workout back after finishSession has deleted it.
     setSaving(true);
-    const result = await finishLoggedSession(store, session, savingNow);
+    const result = await finishLoggedSession(store, session, savingNow, pulled);
     setSaving(false);
     if (result.ok) {
       setSaveError(null);
@@ -286,6 +291,7 @@ export const useSession = () => {
         const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
         await store.addSessions(added);
         const history = await store.loadHistory();
+        pulled.current = history;
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
         // nothing logged is prescribed again, unless a save is still on its way: its first set may already be stored.
         setPhase((now) => {
