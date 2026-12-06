@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect } from "react";
 import type { LoggedSession } from "../../engine/types.ts";
-import type { SheetSession } from "../history-sync.ts";
+import type { SheetSession } from "../spreadsheet.ts";
 import { findSession, findSheet, setCount } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";

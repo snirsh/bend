@@ -1,7 +1,7 @@
 import { exerciseId, type CalendarDate, type ExerciseId, type LoggedSession, type SessionLetter } from "../engine/types.ts";
 import { byDate } from "../plan/week.ts";
 import { sessionKey } from "./backup.ts";
-import type { SheetSession } from "./history-sync.ts";
+import type { SheetSession } from "./spreadsheet.ts";
 import type { LiftSession } from "./progress.ts";
 
 export type SessionRow = {

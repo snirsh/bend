@@ -1,7 +1,7 @@
 import type { LoggedSession } from "../engine/types.ts";
 import type { Auth } from "./server.ts";
 import { sessionKey } from "./backup.ts";
-import { pullHistory, pullSheets, type HistoryStore, type PageAnswer, type SheetStore } from "./history-sync.ts";
+import { pullHistory, type HistoryStore, type PageAnswer } from "./history-sync.ts";
 import { pendingSessions } from "./outbox.ts";
 import type { Store } from "./storage.ts";
 import { today } from "./today.ts";
@@ -29,7 +29,7 @@ const BATCH = 25;
 
 type PushStore = Pick<Store, "loadHistory" | "loadSyncedKeys" | "markSynced">;
 
-export type SyncStore = PushStore & HistoryStore & SheetStore;
+export type SyncStore = PushStore & HistoryStore;
 
 export type SyncRun = { readonly delivery: Delivery | "nothing"; readonly synced: ReadonlySet<string> };
 
@@ -63,22 +63,21 @@ export type SyncNow = {
 
 /**
  * Where reading the server's history stands, for the screen to say so. "idle" before a run read anything; "loading" while a
- * run reads and none has finished since the last failure; "ok" once a read of the app's history finished, `complete` unless
- * it stopped to wait for a session dated ahead or at the page cap, with where the spreadsheet sessions stand on their own;
- * "signed-out" when the server answered 401; "failed" when no answer came or it could not be stored; "offline" when a run
- * could not start for want of a network.
+ * run reads and none has finished since the last failure; "ok" once a read finished, `complete` unless it stopped to wait for
+ * a session dated ahead or at the page cap; "signed-out" when the server answered 401; "failed" when no answer came or it
+ * could not be stored; "offline" when a run could not start for want of a network.
  */
 export type SyncStatus =
   | { readonly kind: "idle" }
   | { readonly kind: "loading" }
-  | { readonly kind: "ok"; readonly complete: boolean; readonly sheets: "loading" | "loaded" | "failed" }
+  | { readonly kind: "ok"; readonly complete: boolean }
   | { readonly kind: "signed-out" }
   | { readonly kind: "failed" }
   | { readonly kind: "offline" };
 
 /**
- * A wake (the app back into view, back from the back-forward cache, or focused) within this long of a run that read the
- * app's whole history and left nothing to send starts no run. After any other run it starts one.
+ * A wake (the app back into view, back from the back-forward cache, or focused) within this long of a run that read
+ * everything and left nothing to send starts no run. After any other run it starts one.
  */
 export const WAKE_EVERY_MS = 10_000;
 
@@ -91,8 +90,6 @@ export type SyncDeps = {
   readonly learn: (synced: ReadonlySet<string>) => void;
   /** The stored history after each run that read from the server. */
   readonly pulled: (history: readonly LoggedSession[]) => void;
-  /** Called after each read of spreadsheet sessions, which may have stored some. */
-  readonly sheetsPulled: () => void;
   readonly onSignedOut: () => void;
   /** Each change of SyncStatus. */
   readonly status: (status: SyncStatus) => void;
@@ -105,10 +102,11 @@ export type SyncTrigger = "wake" | "now";
 
 /**
  * One run at a time, only while signed in and online. A run reads what the server has that this device has not
- * (pullHistory), then, once that read is complete, sends what is pending. A trigger during a run runs it again once it ends, so a session finished
- * mid-run is sent. The returned promise settles when the run that covers this trigger ends, and never rejects: a storage
- * failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the
- * run started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
+ * (pullHistory), then, once that read is complete, sends what is pending. A trigger during a run runs it again once it ends,
+ * so a session finished mid-run is sent; a wake during a run runs it again only if the run was not clean or the wake came
+ * after its read started. The returned promise settles when the run that covers this trigger ends, and never rejects: a
+ * storage failure leaves the sessions stored for the next trigger. A 401 calls `onSignedOut` only while the sign-in the run
+ * started with is still current. Each sign-in is a new `auth` value, so a 401 for a cookie that was replaced while its
  * request was in flight leaves the new sign-in alone, and the run goes again for it. Every outcome is reported as a
  * SyncStatus, so a failure is never silent.
  */
@@ -119,8 +117,9 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
   let again = false;
   let status: SyncStatus = { kind: "idle" };
   let quietUntil = Number.NEGATIVE_INFINITY;
-  // A wake during a run, which runs once more only if that run was not clean.
-  let woke = false;
+  // When the last wake during a run came, and when that run's read started: a wake after the read started may have news.
+  let wokeAt: number | null = null;
+  let readFrom = Number.NEGATIVE_INFINITY;
   // Only a change is reported, so a run that ends as the last did renders nothing.
   const report = (next: SyncStatus) => {
     if (JSON.stringify(next) === JSON.stringify(status)) return;
@@ -132,6 +131,7 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
       do {
         again = false;
         quietUntil = Number.NEGATIVE_INFINITY;
+        readFrom = deps.clock();
         try {
           const { store, auth, online } = deps.now();
           if (!store || auth.kind !== "signed-in") return;
@@ -145,32 +145,16 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           // Read first, and send only after a complete read: every session the server has is then marked synced here, so a
           // copy of it that came in another way, such as a backup import, is never sent back. A failed or partial read waits
           // for the next trigger to send.
-          const fetch = (after: number) => (on() ? deps.fetchPage(after) : Promise.resolve(null));
-          const pull = await pullHistory(store, fetch, today());
+          const pull = await pullHistory(store, (after) => (on() ? deps.fetchPage(after) : Promise.resolve(null)), today());
           if (pull.kind === "complete" || pull.kind === "partial") deps.pulled(pull.history);
           let signedOut = pull.kind === "signed-out";
           const read = pull.kind === "complete" || (pull.kind === "partial" && !pull.failed);
-          const complete = pull.kind === "complete";
-          if (!signedOut) report(read ? { kind: "ok", complete, sheets: status.kind === "ok" ? status.sheets : "loading" } : { kind: "failed" });
+          if (!signedOut) report(read ? { kind: "ok", complete: pull.kind === "complete" } : { kind: "failed" });
           if (pull.kind === "complete") {
             const run = await syncPending(store, (batch) => (on() ? deps.send(batch) : Promise.reject(new Error("sync stopped"))));
             deps.learn(run.synced);
             signedOut = run.delivery === "signed-out";
-            // A clean run of the app's history quiets wakes. Spreadsheet sessions never decide it: Retry and every other
-            // trigger read them again.
             if (run.delivery === "stored" || run.delivery === "nothing") quietUntil = deps.clock() + WAKE_EVERY_MS;
-          }
-          // Spreadsheet sessions come last, apart and best-effort: whatever happens to them, the history above is read and
-          // sent, and only the spreadsheet part of the status says so.
-          if (read && !signedOut) {
-            const sheets = await pullSheets(store, fetch);
-            deps.sheetsPulled();
-            if (sheets === "signed-out") signedOut = true;
-            else {
-              // Stopped at its page cap: it goes on at once, and the screen says it is still loading.
-              if (sheets === "more") again = true;
-              report({ kind: "ok", complete, sheets: sheets === "more" ? "loading" : sheets });
-            }
           }
           if (signedOut) {
             if (deps.now().auth === auth) {
@@ -185,21 +169,22 @@ export const syncRunner = (deps: SyncDeps): ((trigger?: SyncTrigger) => Promise<
           // the next trigger tries again.
           report({ kind: "failed" });
         }
-        if (woke) {
-          woke = false;
-          if (quietUntil === Number.NEGATIVE_INFINITY) again = true;
+        if (wokeAt !== null) {
+          if (quietUntil === Number.NEGATIVE_INFINITY || wokeAt > readFrom) again = true;
+          wokeAt = null;
         }
       } while (again);
     } finally {
       busy = false;
-      woke = false;
+      wokeAt = null;
     }
   };
   return (trigger = "now") => {
     if (trigger === "wake" && deps.clock() < quietUntil) return current;
     if (busy) {
-      // A wake adds nothing to send: the run under way reads what it would have, and only a run that was not clean goes again.
-      if (trigger === "wake") woke = true;
+      // A wake adds nothing to send. The run under way covers it, unless that run was not clean or the wake came after its
+      // read started, when it runs once more.
+      if (trigger === "wake") wokeAt = deps.clock();
       else again = true;
       return current;
     }

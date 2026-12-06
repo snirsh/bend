@@ -142,6 +142,8 @@ export const fetchFeed = (limit?: AbortSignal): Promise<unknown> => getJson("/ap
 
 export const fetchProgress = (limit?: AbortSignal): Promise<unknown> => getJson("/api/progress", limit);
 
+export const fetchSpreadsheet = (limit?: AbortSignal): Promise<unknown> => getJson("/api/sessions/spreadsheet", limit);
+
 /** Sessions per history page, so each request stays small on a slow connection. */
 export const HISTORY_PAGE = 50;
 

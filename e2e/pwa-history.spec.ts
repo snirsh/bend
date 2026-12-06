@@ -70,11 +70,13 @@ const portOf = (server: Server) => {
   return address.port;
 };
 
-/** The API the app reads, signed in: GET /api/sessions pages ROWS by seq like server/history.ts. */
+/** The API the app reads, signed in: GET /api/sessions pages ROWS by seq like server/history.ts, and the spreadsheet route. */
 const api = (path: string, query: URLSearchParams): readonly [number, unknown] => {
   if (path === "api/health") return [200, { db: "ok" }];
   if (path === "api/me") return [200, { credentialId: "synthetic" }];
-  if (path === "api/sessions") return [200, { sessions: ROWS.filter((r) => r.seq > Number(query.get("after") ?? 0)), next: null }];
+  if (path === "api/sessions")
+    return [200, { sessions: ROWS.filter((r) => r.seq > Number(query.get("after") ?? 0)).map(({ sheet: _sheet, ...row }) => row), next: null }];
+  if (path === "api/sessions/spreadsheet") return [200, { sessions: ROWS.flatMap((r) => (r.sheet ? [{ seq: r.seq, ...(r.sheet as object) }] : [])), truncated: false }];
   return [404, { error: "not found" }];
 };
 

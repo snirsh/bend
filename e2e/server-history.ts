@@ -4,14 +4,15 @@ import { calendarDate } from "../src/engine/dates.ts";
 import { exerciseId, type LoggedSession, type SessionLetter } from "../src/engine/types.ts";
 
 /**
- * A row of GET /api/sessions (server/history.ts): its seq and the session's client key as JSON, or null for a spreadsheet
- * row, which carries its sheet instead.
+ * A row of the sessions table: its seq and the session's client key as JSON, or null for a spreadsheet row, which also holds
+ * the sheet GET /api/sessions/spreadsheet sends for it (GET /api/sessions sends it with no key and nothing else).
  */
 export type ServerSession = { seq: number; source: string; key: unknown; sheet?: unknown };
 
 /**
- * A spreadsheet row: GET sends it with no key and with its sheet, each move [exercise id or null, name, [[weight text, reps]]].
- * The app shows it on Progress and never prescribes from it. With no moves, it is a row as a server before sheets sent it.
+ * A spreadsheet row: GET /api/sessions sends it with no key, and GET /api/sessions/spreadsheet sends its sheet, each move
+ * [exercise id or null, name, [[weight text, reps]]]. The app shows it on Progress and never prescribes from it. With no
+ * date, it has no sheet to send.
  */
 export const sheetSession = (
   seq: number,
@@ -39,7 +40,8 @@ const isHistoryRead = (request: Request) => {
 };
 
 /**
- * The sessions table behind GET /api/sessions and POST /api/sessions, on top of mockServer: a POST stores each session it has
+ * The sessions table behind GET /api/sessions, POST /api/sessions and GET /api/sessions/spreadsheet, on top of mockServer:
+ * a POST stores each session it has
  * not seen as a synced row, and GET pages through the rows by seq as server/history.ts does. `answerPost` picks the status a
  * POST is answered with after it is stored, and a GET is answered once `readsWait` settles. Register it after mockServer so it answers first.
  */
@@ -59,7 +61,8 @@ export const serverSessions = async (
         await readsWait;
         const after = Number(new URL(request.url()).searchParams.get("after") ?? 0);
         reads.push(after);
-        return route.fulfill({ json: { sessions: rows.filter((r) => r.seq > after), next: null } });
+        // As server/history.ts sends them: a spreadsheet row with no key and nothing else.
+        return route.fulfill({ json: { sessions: rows.filter((r) => r.seq > after).map(({ sheet: _sheet, ...row }) => row), next: null } });
       }
       const { sessions } = request.postDataJSON() as { sessions: LoggedSession[] };
       posts.push(sessions);
@@ -73,8 +76,16 @@ export const serverSessions = async (
       return route.fulfill(status === 200 ? { json: { inserted: sessions.length, duplicates: 0 } } : { status, json: { error: "internal error" } });
     },
   );
+  await spreadsheet(page, rows);
   return { rows, reads, posts };
 };
+
+/** GET /api/sessions/spreadsheet as server/spreadsheet.ts answers it: every spreadsheet row's sheet, oldest first. */
+export const spreadsheet = (page: Page, rows: readonly ServerSession[]) =>
+  page.route(
+    (url) => url.pathname === "/api/sessions/spreadsheet",
+    (route) => route.fulfill({ json: { sessions: rows.flatMap((r) => (r.sheet ? [{ seq: r.seq, ...(r.sheet as object) }] : [])), truncated: false } }),
+  );
 
 /** Wakes the app as coming back into view does, which runs a sync. */
 export const wake = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));

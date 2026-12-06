@@ -155,6 +155,11 @@ export const mockServer = (page: Page, state: ServerState, feed?: unknown, progr
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
       return route.fulfill({ json: { sessions: [], next: null } });
     }
+    if (path === "/api/sessions/spreadsheet") {
+      if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      return route.fulfill({ json: { sessions: [], truncated: false } });
+    }
     if (path === "/api/sessions" && request.method() === "POST") {
       if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);

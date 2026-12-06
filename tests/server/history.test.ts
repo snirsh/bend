@@ -123,90 +123,17 @@ describe("GET /api/sessions", () => {
     expect(Object.keys(body)).toEqual(["error"]);
   });
 
-  test("a spreadsheet row comes with no key, in its place in seq order, carrying its sheet", async () => {
+  test("a spreadsheet row comes with no key, in its place in seq order", async () => {
     const { tab, pg } = await signedIn();
     await sheetSession(pg, "sheet-1", "2026-11-20", "Intro", `(1, 'goblet-squat', 'Goblet squat', 1, 24::numeric, 'combined', 10, null::int, true)`);
     expect((await tab.post("/api/sessions", file([a]))).status).toBe(200);
     expect((await tab.get("/api/sessions")).body).toEqual({
       sessions: [
-        {
-          seq: 1,
-          source: "import_xlsx",
-          key: null,
-          sheet: { date: "2026-11-20", letter: null, exercises: [{ exerciseId: "goblet-squat", name: "Goblet squat", sets: [["24", 10]] }] },
-        },
+        { seq: 1, source: "import_xlsx", key: null },
         { seq: 2, source: "sync", key: JSON.parse(sessionKey(a)) },
       ],
       next: null,
     });
-  });
-
-  test("a sheet lists its exercises and sets in order, keeps each weight's exact text, and leaves out sets not done, with or without weight and reps", async () => {
-    const { tab, pg } = await signedIn();
-    // Rows go in out of order, so only the query orders them.
-    await sheetSession(
-      pg,
-      "sheet-1",
-      "2026-11-21",
-      "B",
-      `(2, 'dumbbell-row', 'Dumbbell row', 2, 22.50::numeric, 'per_hand', 10, null::int, true),
-       (1, null, 'Push-up', 1, null::numeric, null::text, 12, null::int, false),
-       (2, 'dumbbell-row', 'Dumbbell row', 1, 0.1::numeric, 'per_hand', 12, null::int, true),
-       (2, 'dumbbell-row', 'Dumbbell row', 3, 24::numeric, 'per_hand', null::int, null::int, false),
-       (3, null, 'Goblet squat', 1, 16.125::numeric, null::text, 8, 2, true),
-       (3, null, 'Goblet squat', 2, 16::numeric, null::text, 0, null::int, true),
-       (3, null, 'Goblet squat', 3, 20::numeric, null::text, 8, null::int, false)`,
-    );
-    const [row] = (await tab.get("/api/sessions")).body.sessions;
-    expect(row.sheet).toEqual({
-      date: "2026-11-21",
-      letter: "B",
-      exercises: [
-        {
-          exerciseId: "dumbbell-row",
-          name: "Dumbbell row",
-          sets: [
-            ["0.1", 12],
-            ["22.50", 10],
-          ],
-        },
-        {
-          exerciseId: null,
-          name: "Goblet squat",
-          sets: [
-            ["16.125", 8],
-            ["16", 0],
-          ],
-        },
-      ],
-    });
-  });
-
-  test("a sheet with no done sets comes with no exercises", async () => {
-    const { tab, pg } = await signedIn();
-    await sheetSession(pg, "sheet-1", "2026-11-22", "C", `(1, null, 'Push-up', 1, null::numeric, null::text, null::int, null::int, false)`);
-    expect((await tab.get("/api/sessions")).body.sessions).toEqual([
-      { seq: 1, source: "import_xlsx", key: null, sheet: { date: "2026-11-22", letter: "C", exercises: [] } },
-    ]);
-  });
-
-  test("sheets count toward the page budget: a page stops near 1 MB of sheets, and the pages together hold every row once", async () => {
-    const { tab, pg } = await signedIn();
-    // About 60 KB of sheet each: one exercise named with 60,000 characters.
-    for (let i = 0; i < 40; i++)
-      await sheetSession(pg, `s${i}`, "2026-11-20", "A", `(1, null, '${`${i}`.padEnd(60_000, "x")}', 1, 20::numeric, null::text, 8, null::int, true)`);
-    const seen: number[] = [];
-    let after = 0;
-    for (let pages = 0; pages < 20; pages++) {
-      const response = await tab.get(`/api/sessions?after=${after}&limit=200`);
-      expect(response.body.sessions.length).toBeGreaterThan(0);
-      expect(JSON.stringify(response.body).length).toBeLessThan(1_100_000);
-      seen.push(...response.body.sessions.map((s: { seq: number }) => s.seq));
-      if (response.body.next === null) break;
-      after = response.body.next;
-    }
-    expect(seen).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
-    expect((await tab.get("/api/sessions?limit=200")).body.sessions.length).toBeLessThan(40);
   });
 
   test("every session POST took comes back as its exact key: a very long id, 201 sets, a 1e-301 kg weight", async () => {

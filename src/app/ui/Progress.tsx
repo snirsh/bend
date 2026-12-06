@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { CalendarDate, ExerciseId, LoggedSession } from "../../engine/types.ts";
 import { weekMinimum, type WeekSettings } from "../../plan/week.ts";
-import type { SheetSession } from "../history-sync.ts";
+import type { SheetSession } from "../spreadsheet.ts";
 import {
   change,
   liftTrends,
@@ -16,7 +16,7 @@ import {
   type TopSet,
 } from "../progress.ts";
 import type { Auth } from "../server.ts";
-import { historyLine } from "../history-line.ts";
+import { historyLine, type SheetLine } from "../history-line.ts";
 import { liftSessions, sessionRows, type SessionRow } from "../sessions.ts";
 import type { SyncStatus } from "../sync.ts";
 import { today } from "../today.ts";
@@ -32,6 +32,8 @@ type Props = {
   readonly auth: Auth;
   /** How the last read of the server's history went. */
   readonly status: SyncStatus;
+  /** Where the spreadsheet history stands, read apart from the sync. */
+  readonly sheet: SheetLine;
   readonly onRetry: () => void;
   /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
   readonly progress: ProgressView;
@@ -46,7 +48,7 @@ type Props = {
  * stands, so an empty list always comes with its reason. The trainer review and check-ins come from the server and sit
  * below them, so a late answer moves nothing above.
  */
-export const Progress = ({ history, sheets, session, auth, status, onRetry, progress, returnSession, onBack, onSession }: Props) => {
+export const Progress = ({ history, sheets, session, auth, status, sheet, onRetry, progress, returnSession, onBack, onSession }: Props) => {
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
   const sleep = series(checkins, "sleepHours");
@@ -63,7 +65,7 @@ export const Progress = ({ history, sheets, session, auth, status, onRetry, prog
       <main className="main">
         <div className="title">
           <h1>Progress</h1>
-          <HistoryLine auth={auth} status={status} total={dated.length} sheets={sheets.length} signIn={session.signIn} onRetry={onRetry} />
+          <HistoryLine auth={auth} status={status} total={dated.length} sheets={sheets.length} sheet={sheet} signIn={session.signIn} onRetry={onRetry} />
         </div>
         <Lifts trends={liftTrends(liftSessions(history, sheets))} nameOf={nameOf} />
         <Weeks dated={dated} week={session.week} />
@@ -82,6 +84,7 @@ const HistoryLine = ({
   status,
   total,
   sheets,
+  sheet,
   signIn,
   onRetry,
 }: {
@@ -89,10 +92,11 @@ const HistoryLine = ({
   status: SyncStatus;
   total: number;
   sheets: number;
+  sheet: SheetLine;
   signIn: (() => void) | null;
   onRetry: () => void;
 }) => {
-  const { text, action } = historyLine(auth, status, total, sheets);
+  const { text, action } = historyLine(auth, status, total, sheets, sheet);
   const run = action === "retry" ? onRetry : action === "sign-in" ? signIn : null;
   const line = useRef<HTMLParagraphElement>(null);
   return (

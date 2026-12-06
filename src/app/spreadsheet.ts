@@ -1,0 +1,57 @@
+import { exerciseId, type CalendarDate, type ExerciseId, type SessionLetter } from "../engine/types.ts";
+import { dateOrNull, isRecord } from "./reads.ts";
+
+/**
+ * A spreadsheet session as GET /api/sessions/spreadsheet sends it: history for Progress to show, never engine input. It is
+ * read and stored apart from the app's sessions and the sync, so the rotation, prescriptions, sync and backup never see it.
+ * A weight is the kilograms the sheet holds, sent as numeric text and read here exactly.
+ */
+export type SheetSession = {
+  readonly seq: number;
+  readonly date: CalendarDate;
+  readonly letter: SessionLetter | null;
+  readonly exercises: readonly {
+    readonly exerciseId: ExerciseId | null;
+    readonly name: string;
+    readonly sets: readonly { readonly weight: number; readonly reps: number }[];
+  }[];
+};
+
+/** The last answer that read: every spreadsheet session it held, and whether the server left some out. */
+export type Spreadsheet = { readonly sessions: readonly SheetSession[]; readonly truncated: boolean };
+
+const WEIGHT = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+const isWhole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
+const isLetter = (v: unknown): v is SessionLetter => v === "A" || v === "B" || v === "C";
+const isName = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+/** One session of the answer, or null when any part of it is not what server/spreadsheet.ts sends. */
+export const readSheet = (raw: unknown): SheetSession | null => {
+  if (!isRecord(raw) || !isWhole(raw.seq) || raw.seq < 1 || !Array.isArray(raw.exercises)) return null;
+  const date = dateOrNull(raw.date);
+  const letter = raw.letter === null ? null : isLetter(raw.letter) ? raw.letter : undefined;
+  if (!date || letter === undefined) return null;
+  const exercises: SheetSession["exercises"][number][] = [];
+  for (const e of raw.exercises) {
+    if (!isRecord(e) || !isName(e.name) || (e.exerciseId !== null && !isName(e.exerciseId)) || !Array.isArray(e.sets) || e.sets.length === 0) return null;
+    const sets: SheetSession["exercises"][number]["sets"][number][] = [];
+    for (const set of e.sets) {
+      const [text, reps]: readonly unknown[] = Array.isArray(set) && set.length === 2 ? set : [];
+      const weight = typeof text === "string" && WEIGHT.test(text) ? Number(text) : 0;
+      if (!(weight > 0 && Number.isFinite(weight) && isWhole(reps) && reps >= 0)) return null;
+      sets.push({ weight, reps });
+    }
+    exercises.push({ exerciseId: e.exerciseId === null ? null : exerciseId(e.exerciseId), name: e.name, sets });
+  }
+  return { seq: raw.seq, date, letter, exercises };
+};
+
+/**
+ * A GET /api/sessions/spreadsheet body, as the server sent it or as it was stored: null unless it is `{ sessions, truncated }`.
+ * A session that does not read is left out, and the answer then counts as truncated, so Progress never calls it whole.
+ */
+export const parseSpreadsheet = (body: unknown): Spreadsheet | null => {
+  if (!isRecord(body) || !Array.isArray(body.sessions) || typeof body.truncated !== "boolean") return null;
+  const sessions = body.sessions.flatMap((raw: unknown) => readSheet(raw) ?? []);
+  return { sessions, truncated: body.truncated || sessions.length < body.sessions.length };
+};

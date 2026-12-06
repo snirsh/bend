@@ -77,8 +77,7 @@ test("with the server unreachable after one read, the app still prescribes from 
   await mockServer(page, "signed-in");
   const server = await serverSessions(page, [...HISTORY]);
   await openWithHistory(page, 1);
-  // The app's history, then the spreadsheet rows, each read from the start.
-  await expect.poll(() => server.reads).toEqual([0, 0]);
+  expect(server.reads).toEqual([0]);
 
   await page.route("**/api/**", (route) => route.abort("internetdisconnected"));
   await page.reload();
@@ -87,7 +86,7 @@ test("with the server unreachable after one read, the app still prescribes from 
   await tab(page, "Today").click();
   await openWorkout(page);
   await expect(weightInput(page)).toHaveValue("80");
-  expect(server.reads).toEqual([0, 0]);
+  expect(server.reads).toEqual([0]);
   expect(await savedHistory(page)).toHaveLength(1);
 });
 

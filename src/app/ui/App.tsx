@@ -23,6 +23,7 @@ import { TabBar, type Tab } from "./TabBar.tsx";
 import { useAuth } from "./useAuth.ts";
 import { useProgress } from "./useProgress.ts";
 import { useSession } from "./useSession.ts";
+import { useSpreadsheet } from "./useSpreadsheet.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { useTrainerFeed } from "./useTrainerFeed.ts";
@@ -206,7 +207,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
-  const { synced, sync, status, sheets } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
+  const { synced, sync, status } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
   const { notes, approvals, answer, feed } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
@@ -236,6 +237,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
   const progress = useProgress(auth, progressVisit);
   const screens = useHistoryScreens(progressVisit);
+  const spreadsheet = useSpreadsheet(base.store, auth, progressVisit);
   // Opening Progress reads the server's history again, so what it lists is never older than the visit.
   useEffect(() => {
     if (progressVisit) sync();
@@ -326,11 +328,15 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
           {phase.kind === "week" && view.kind === "progress" && typeof screens === "object" && (
             <screens.Progress
               history={phase.history}
-              sheets={sheets}
+              sheets={spreadsheet.sheets}
               session={session}
               auth={auth}
               status={status}
-              onRetry={() => sync()}
+              sheet={spreadsheet}
+              onRetry={() => {
+                sync();
+                spreadsheet.retry();
+              }}
               progress={progress}
               returnSession={view.returnSession}
               onBack={() => setView({ kind: "week" })}
@@ -340,7 +346,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
           {phase.kind === "week" && view.kind === "session" && typeof screens === "object" && (
             <screens.SessionDetail
               history={phase.history}
-              sheets={sheets}
+              sheets={spreadsheet.sheets}
               session={session}
               sessionKey={view.key}
               onBack={() => setView({ kind: "progress", returnSession: view.key })}

@@ -13,15 +13,11 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof 
 // value exactly as sent and needs no join. It goes into the reply as JSON, not as a string, so nothing in it is escaped
 // twice: the reply carries about the key's own size, which is smaller than the request that carried it, so every session
 // the server took comes back whole. A key that is not JSON, which only a row written by hand can have, is sent as null
-// rather than failing the read (pg_input_is_valid, Postgres 16 and later).
-//
-// A spreadsheet row (source import_xlsx) has no key. It is sent with `sheet`, read from its session_sets: its date, its
-// letter or null, and each exercise in exercise_order with its done sets in set_no order as [weight, reps], the weight as
-// numeric text so it arrives exactly as stored. A set with no weight or reps, or not done, is left out, and so is an
-// exercise left with no sets. The app shows it as history and never prescribes from it.
+// rather than failing the read (pg_input_is_valid, Postgres 16 and later). A spreadsheet row (source import_xlsx) is sent
+// with no key: the app reads past it.
 
 export const MAX_LIMIT = 200;
-/** A page stops before the key or sheet that takes it past this many bytes, but always holds one row. */
+/** A page stops before the key that takes it past this many bytes, but always holds one row, which fits: POST took it. */
 export const MAX_PAGE_BYTES = 1_000_000;
 /** The largest cursor a JSON number carries exactly. */
 const MAX_AFTER = Number.MAX_SAFE_INTEGER;
@@ -35,34 +31,16 @@ const page = (after: number, limit: number): Query => ({
     with candidates as (
       select seq, source,
         case when source = 'import_xlsx' or not pg_input_is_valid(client_key, 'json') then null else client_key::json end as key,
-        case when source = 'import_xlsx' then json_build_object(
-          'date', date,
-          'letter', letter,
-          'exercises', coalesce((
-            select json_agg(json_build_object('exerciseId', exercise_id, 'name', exercise_name, 'sets', sets) order by exercise_order, exercise_name, exercise_id)
-            from (
-              select exercise_order, exercise_id, exercise_name, json_agg(json_build_array(weight::text, reps) order by set_no) as sets
-              from session_sets
-              where session_id = sessions.id and done and weight is not null and reps is not null
-              group by exercise_order, exercise_id, exercise_name
-            ) as exercise
-          ), '[]')
-        ) end as sheet
+        case when source = 'import_xlsx' then 0 else coalesce(octet_length(client_key), 0) end as size
       from sessions where seq > $1::bigint order by seq limit $2::int + 1
     ),
     sized as (
-      select seq, source, key, sheet, row_number() over (order by seq) as n,
-        sum(coalesce(octet_length(key::text), 0) + coalesce(octet_length(sheet::text), 0)) over (order by seq) as bytes
+      select seq, source, key, row_number() over (order by seq) as n, sum(size) over (order by seq) as bytes
       from candidates
     ),
-    kept as (select seq, source, key, sheet from sized where n <= $2::int and (n = 1 or bytes <= ${MAX_PAGE_BYTES}))
+    kept as (select seq, source, key from sized where n <= $2::int and (n = 1 or bytes <= ${MAX_PAGE_BYTES}))
     select json_build_object(
-      'sessions', coalesce((
-        select json_agg(case when source = 'import_xlsx'
-          then json_build_object('seq', seq, 'source', source, 'key', key, 'sheet', sheet)
-          else json_build_object('seq', seq, 'source', source, 'key', key) end order by seq)
-        from kept
-      ), '[]'),
+      'sessions', coalesce((select json_agg(json_build_object('seq', seq, 'source', source, 'key', key) order by seq) from kept), '[]'),
       'more', (select count(*) from candidates) > (select count(*) from kept)
     ) as value`,
   params: [after, limit],
@@ -93,9 +71,8 @@ const paging = (url: URL): Paging | string => {
 
 /**
  * `?after=<seq>&limit=<n>`: `{ sessions, next }`, up to `limit` rows `{ seq, source, key }` with a seq above `after`, in seq
- * order (the insertion order), fewer when their keys and sheets would pass MAX_PAGE_BYTES. `key` is the session's client key
- * as JSON, or null for a spreadsheet row, which also carries `sheet`. `next` is the seq to ask after for the following page,
- * or null when this page is the last.
+ * order (the insertion order), fewer when their keys would pass MAX_PAGE_BYTES. `key` is the session's client key as JSON, or
+ * null for a spreadsheet row. `next` is the seq to ask after for the following page, or null when this page is the last.
  */
 export const sessionHistory = async ({ db, request }: SignedIn): Promise<Reply> => {
   const asked = paging(new URL(request.url));

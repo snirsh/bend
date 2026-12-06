@@ -1,7 +1,7 @@
 import { calendarDate, daysBetween } from "../engine/dates.ts";
-import { exerciseId, type CalendarDate, type ExerciseId, type LoggedSession, type SessionLetter } from "../engine/types.ts";
+import type { CalendarDate, LoggedSession } from "../engine/types.ts";
 import { parseBackup, sessionKey } from "./backup.ts";
-import { dateOrNull, isRecord } from "./reads.ts";
+import { isRecord } from "./reads.ts";
 import type { Store } from "./storage.ts";
 
 /**
@@ -49,52 +49,8 @@ const decode = (key: string): LoggedSession | null => {
   return read && sessionKey(read) === key ? read : null;
 };
 
-/**
- * A spreadsheet session as GET /api/sessions sends it: history to look at, never engine input. It is stored apart from the
- * app's sessions (Store.loadSheets), so the rotation, prescriptions and sync never see it. A weight is the kilograms the sheet
- * holds, sent as numeric text and read here exactly.
- */
-export type SheetSession = {
-  readonly seq: number;
-  readonly date: CalendarDate;
-  readonly letter: SessionLetter | null;
-  readonly exercises: readonly {
-    readonly exerciseId: ExerciseId | null;
-    readonly name: string;
-    readonly sets: readonly { readonly weight: number; readonly reps: number }[];
-  }[];
-};
-
-const WEIGHT = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
-const isLetter = (v: unknown): v is SessionLetter => v === "A" || v === "B" || v === "C";
-const isName = (v: unknown): v is string => typeof v === "string" && v !== "";
-
-/** The `sheet` of a spreadsheet row, or null when any part of it is not what server/history.ts sends. */
-export const readSheet = (seq: number, raw: unknown): SheetSession | null => {
-  if (!isRecord(raw) || !Array.isArray(raw.exercises)) return null;
-  const date = dateOrNull(raw.date);
-  const letter = raw.letter === null ? null : isLetter(raw.letter) ? raw.letter : undefined;
-  if (!date || letter === undefined) return null;
-  const exercises: SheetSession["exercises"][number][] = [];
-  for (const e of raw.exercises) {
-    if (!isRecord(e) || !isName(e.name) || (e.exerciseId !== null && !isName(e.exerciseId)) || !Array.isArray(e.sets) || e.sets.length === 0) return null;
-    const sets: SheetSession["exercises"][number]["sets"][number][] = [];
-    for (const set of e.sets) {
-      const [text, reps]: readonly unknown[] = Array.isArray(set) && set.length === 2 ? set : [];
-      const weight = typeof text === "string" && WEIGHT.test(text) ? Number(text) : 0;
-      if (!(weight > 0 && Number.isFinite(weight) && isWhole(reps) && reps >= 0)) return null;
-      sets.push({ weight, reps });
-    }
-    exercises.push({ exerciseId: e.exerciseId === null ? null : exerciseId(e.exerciseId), name: e.name, sets });
-  }
-  return { seq, date, letter, exercises };
-};
-
-/**
- * A row of GET /api/sessions: its seq, the session's client key as text, or null for a spreadsheet row, whether it is a
- * spreadsheet row, and the spreadsheet session it carries, or null when it carries none that reads.
- */
-type Row = { readonly seq: number; readonly key: string | null; readonly spreadsheet: boolean; readonly sheet: SheetSession | null };
+/** A row of GET /api/sessions: its seq and the session's client key as text, or null for a spreadsheet row, which the app reads past. */
+type Row = { readonly seq: number; readonly key: string | null };
 type Page = { readonly rows: readonly Row[]; readonly next: number | null };
 
 /** A reply whose seqs are not all above `after` and increasing, or whose `next` is not its last seq, is not read at all. */
@@ -104,10 +60,10 @@ const readPage = (body: unknown, after: number): Page | null => {
   for (const raw of body.sessions) {
     const seq = isRecord(raw) ? raw.seq : undefined;
     if (!isWhole(seq) || seq <= (rows.at(-1)?.seq ?? after)) return null;
-    const spreadsheet = isRecord(raw) && raw.source === "import_xlsx";
-    // The server sends the key as JSON, so it is written back to the text it was stored as.
-    const key = isRecord(raw) && !spreadsheet && raw.key !== null && raw.key !== undefined ? JSON.stringify(raw.key) : null;
-    rows.push({ seq, key, spreadsheet, sheet: spreadsheet && isRecord(raw) ? readSheet(seq, raw.sheet) : null });
+    // Spreadsheet history is not used by the engine. Seeding lifts from the spreadsheet is a possible follow-up. The server
+    // sends the key as JSON, so it is written back to the text it was stored as.
+    const key = isRecord(raw) && raw.source !== "import_xlsx" && raw.key !== null && raw.key !== undefined ? JSON.stringify(raw.key) : null;
+    rows.push({ seq, key });
   }
   const last = rows.at(-1)?.seq;
   if (body.next === null) return { rows, next: null };
@@ -139,15 +95,6 @@ export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "lo
 /** One GET /api/sessions request: the status and, for a 200, the body. */
 export type PageAnswer = { readonly status: number; readonly body: unknown };
 
-type Get = (after: number) => Promise<PageAnswer | null>;
-
-/** One page after `after`: the page, "signed-out" for a 401, or null for any other failure. */
-const getPage = async (fetchPage: Get, after: number): Promise<Page | "signed-out" | null> => {
-  const answer = await fetchPage(after).catch(() => null);
-  if (answer?.status === 401) return "signed-out";
-  return answer?.status === 200 ? readPage(answer.body, after) : null;
-};
-
 /**
  * How a read ended. Only a complete read lets the run send: a session the server has is then stored and marked synced on
  * this device, so no copy of it is sent back. A partial read `failed` when a request failed after a stored page, rather than
@@ -163,19 +110,20 @@ export type Pull =
  * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its
  * cursor in one transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page, and the
  * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row, or a key that does not
- * decode, is read past: spreadsheet sessions are read apart (pullSheets) and never hold this read up. A session dated after
- * today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before it. The read is complete at the last page. A
- * wait, a failure after a stored page, or the page cap leaves it partial, and a failure before any page is failed.
- * `fetchPage` rejects or resolves null when there is no answer.
+ * decode, is read past. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before
+ * it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
+ * a failure before any page is failed. `fetchPage` rejects or resolves null when
+ * there is no answer.
  */
-export const pullHistory = async (store: HistoryStore, fetchPage: Get, today: CalendarDate): Promise<Pull> => {
+export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
   const known = await store.loadReadSeqs();
   let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
   let read = false;
   const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
-    const page = await getPage(fetchPage, after);
-    if (page === "signed-out") return { kind: "signed-out" };
+    const answer = await fetchPage(after).catch(() => null);
+    if (answer?.status === 401) return { kind: "signed-out" };
+    const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped(true);
     read = true;
     // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
@@ -200,78 +148,6 @@ export const pullHistory = async (store: HistoryStore, fetchPage: Get, today: Ca
     after = page.next;
   }
   return stopped(false);
-};
-
-/** What one read of spreadsheet rows leaves stored: the sheets that read, the rows whose sheet did not, and how far it read. */
-export type SheetPage = { readonly sheets: readonly SheetSession[]; readonly unread: readonly number[]; readonly cursor: number };
-
-export type SheetStore = Pick<Store, "loadSheets" | "loadSheetCursor" | "loadUnreadSheets" | "addSheets">;
-
-/** Pages of new spreadsheet rows a run reads, past the cursor, on top of the pages it rereads inside REREAD. */
-export const SHEET_PAGES = 20;
-/** Pages a run spends reading spreadsheet rows whose sheet did not read before. */
-export const RETRY_PAGES = 5;
-
-/**
- * How reading spreadsheet sessions ended: every one stored ("loaded"); stopped at SHEET_PAGES with more to read ("more");
- * or a request or a write failed, or some sheet still does not read ("failed").
- */
-export type SheetPull = "loaded" | "more" | "failed" | "signed-out";
-
-/**
- * Reads spreadsheet rows for Progress. It runs after the history read and the send, with a cursor of its own and its own
- * writes, so nothing here can hold up, fail or change the app's history. It reads from its cursor, less REREAD so a row that
- * committed late is still found, up to SHEET_PAGES pages past the cursor, then one page at up to RETRY_PAGES rows whose sheet did not read, the
- * least tried first, so one row that never reads cannot keep the others from being tried. A failed request is passed over.
- */
-export const pullSheets = async (store: SheetStore, fetchPage: Get): Promise<SheetPull> => {
-  const seen = new Set<number>();
-  let failed = false;
-  try {
-    const stored = new Set((await store.loadSheets()).map(({ seq }) => seq));
-    const unread = await store.loadUnreadSheets();
-    const keep = async (page: Page, cursor: number) => {
-      const rows = page.rows.filter(({ seq, spreadsheet }) => spreadsheet && !stored.has(seq));
-      for (const { seq } of page.rows) seen.add(seq);
-      await store.addSheets({ sheets: rows.flatMap(({ sheet }) => (sheet ? [sheet] : [])), unread: rows.filter(({ sheet }) => !sheet).map(({ seq }) => seq), cursor });
-      for (const { seq, sheet } of rows) if (sheet) stored.add(seq);
-    };
-    const from = await store.loadSheetCursor();
-    let after = Math.max(0, from - REREAD);
-    let more = true;
-    // Pages inside the REREAD overlap do not count toward SHEET_PAGES, so rereading never takes the place of new rows.
-    for (let pages = 0, fresh = 0; more && fresh < SHEET_PAGES && pages < SHEET_PAGES + REREAD; pages++) {
-      const page = await getPage(fetchPage, after);
-      if (page === "signed-out") return "signed-out";
-      if (!page) return "failed";
-      const last = page.rows.at(-1)?.seq ?? 0;
-      await keep(page, last);
-      if (last > from) fresh++;
-      more = page.next !== null;
-      if (page.next !== null) after = page.next;
-    }
-    const retries = [...unread].sort(([x, tx], [y, ty]) => tx - ty || x - y).map(([seq]) => seq);
-    let spent = 0;
-    for (const seq of retries) {
-      if (spent >= RETRY_PAGES) break;
-      if (seen.has(seq) || stored.has(seq)) continue;
-      spent++;
-      const page = await getPage(fetchPage, seq - 1);
-      if (page === "signed-out") return "signed-out";
-      if (!page) {
-        failed = true;
-        // A failed request counts as a try too, so a row whose request keeps failing goes behind the others.
-        await store.addSheets({ sheets: [], unread: [seq], cursor: 0 });
-        continue;
-      }
-      await keep(page, 0);
-    }
-    if (more) return "more";
-    return failed || (await store.loadUnreadSheets()).size > 0 ? "failed" : "loaded";
-  } catch {
-    // A read or write of spreadsheet sessions failed, such as storage being full. The app's history is not part of it.
-    return "failed";
-  }
 };
 
 /**

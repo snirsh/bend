@@ -156,7 +156,6 @@ describe("syncRunner", () => {
       fetchPage: async () => ({ status: 200, body: { sessions: [], next: null } }),
       learn: () => undefined,
       pulled: () => undefined,
-      sheetsPulled: () => undefined,
       onSignedOut: () => void signedOut++,
       status: () => undefined,
       clock: () => 0,
@@ -289,15 +288,13 @@ describe("syncRunner", () => {
 describe("syncRunner status", () => {
   const signedIn: Auth = { kind: "signed-in" };
   const empty: PageAnswer = { status: 200, body: { sessions: [], next: null } };
-  const ok = (complete: boolean, sheets: "loading" | "loaded" | "failed"): SyncStatus => ({ kind: "ok", complete, sheets });
-  /** What a first clean run reports: loading, the app's history read with the spreadsheet still loading, then both read. */
-  const CLEAN: SyncStatus[] = [{ kind: "loading" }, ok(true, "loading"), ok(true, "loaded")];
+  const ok = (complete: boolean): SyncStatus => ({ kind: "ok", complete });
 
   /**
-   * A runner whose GET /api/sessions answers with the next of `answers` (then an empty page), and that records each status
-   * and request. A run that reads the app's history asks once for it and once for spreadsheet rows.
+   * A runner whose GET /api/sessions answers with the next of `answers` (then an empty page), on a clock the test moves, and
+   * that records each status, read and send. An answer can be a promise the test settles, to hold a read.
    */
-  const watched = async (answers: Array<PageAnswer | "network error"> = [], now: Partial<SyncNow> = {}, history: readonly LoggedSession[] = []) => {
+  const watched = async (answers: Array<PageAnswer | "network error" | Promise<PageAnswer>> = [], now: Partial<SyncNow> = {}, history: readonly LoggedSession[] = []) => {
     const store = await storeWith(history);
     const statuses: SyncStatus[] = [];
     const sent: (readonly LoggedSession[])[] = [];
@@ -313,21 +310,18 @@ describe("syncRunner status", () => {
       },
       fetchPage: async () => {
         reads++;
-        const answer = answers.shift() ?? empty;
+        const answer = await (answers.shift() ?? empty);
         if (answer === "network error") throw new TypeError("Failed to fetch");
         return answer;
       },
       learn: () => undefined,
       pulled: () => undefined,
-      sheetsPulled: () => undefined,
       onSignedOut: () => void signedOut++,
       status: (s) => void statuses.push(s),
       clock: () => clock,
     });
     return {
       run,
-      store,
-      state,
       statuses,
       sent,
       reads: () => reads,
@@ -342,67 +336,35 @@ describe("syncRunner status", () => {
   const first = { seq: 1, source: "sync", key: JSON.parse(sessionKey(b)) };
   const ahead = () => ({ seq: 2, source: "sync", key: JSON.parse(sessionKey({ ...a, date: plusDays(today(), 1) })) });
 
-  test("loading, then the app's history, then the spreadsheet's", async () => {
+  test("loading, then ok", async () => {
     const sync = await watched();
     await sync.run();
-    expect(sync.statuses).toEqual(CLEAN);
-    expect(sync.reads()).toBe(2);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true)]);
+    expect(sync.reads()).toBe(1);
   });
 
   test("a read after an ok one keeps saying ok, and reports nothing new", async () => {
     const sync = await watched();
     await sync.run();
     await sync.run();
-    expect(sync.statuses).toEqual(CLEAN);
-    expect(sync.reads()).toBe(4);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true)]);
+    expect(sync.reads()).toBe(2);
   });
 
-  test("a read that fails after its first page is failed, and reads no spreadsheet rows", async () => {
+  test("a read that fails after its first page is failed", async () => {
     const sync = await watched([page([first], 1), "network error"]);
     await sync.run();
     expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
-    expect(sync.reads()).toBe(2);
   });
 
-  test("a held read is ok but not complete, and never up to date; one that then reaches the end is complete", async () => {
-    const sync = await watched([page([first, ahead()]), empty, page([first]), empty]);
+  test("a held read is ok but not complete; one that then reaches the end is complete", async () => {
+    const sync = await watched([page([first, ahead()]), page([first])]);
     await sync.run();
     await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(false, "loading"), ok(false, "loaded"), ok(true, "loaded")]);
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(false), ok(true)]);
   });
 
-  test("a failed request for spreadsheet rows fails only the spreadsheet part: the history is read and the workout is sent", async () => {
-    const sync = await watched([empty, "network error"], {}, [c]);
-    await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true, "loading"), ok(true, "failed")]);
-    expect(sync.sent).toEqual([[c]]);
-    expect(await sync.store.loadSyncedKeys()).toEqual(keys([c]));
-  });
-
-  test("storage that refuses spreadsheet sessions, as when it is full, still lets the workout be read and sent", async () => {
-    const sync = await watched([empty, page([{ seq: 1, source: "import_xlsx", key: null, sheet: { date: c.date, letter: null, exercises: [] } }])], {}, [c]);
-    sync.store.addSheets = async () => {
-      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-    };
-    await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true, "loading"), ok(true, "failed")]);
-    expect(sync.sent).toEqual([[c]]);
-    expect(await sync.store.loadHistory()).toEqual([c]);
-  });
-
-  test("a spreadsheet row that does not read fails only the spreadsheet part: wakes stay quiet, and Retry reads again", async () => {
-    const bare = { seq: 1, source: "import_xlsx", key: null };
-    const sync = await watched([page([bare]), page([bare]), page([bare]), page([bare])], {}, [c]);
-    await sync.run();
-    expect(sync.statuses.at(-1)).toEqual(ok(true, "failed"));
-    expect(sync.sent).toEqual([[c]]);
-    await sync.run("wake");
-    expect(sync.reads()).toBe(2);
-    await sync.run();
-    expect(sync.reads()).toBe(4);
-  });
-
-  test("a wake during a run that fails reads once more; during a clean run it reads nothing more", async () => {
+  test("a wake during a run that fails reads once more; one at the same moment as a clean run's start reads nothing more", async () => {
     const failing = await watched(["network error", "network error"]);
     const run = failing.run();
     void failing.run("wake");
@@ -414,20 +376,33 @@ describe("syncRunner status", () => {
     const cleanRun = clean.run();
     void clean.run("wake");
     await cleanRun;
-    expect(clean.reads()).toBe(2);
+    expect(clean.reads()).toBe(1);
+  });
+
+  test("a wake that comes after a clean run's read started reads once more, even past the end of the quiet period", async () => {
+    let release: (answer: PageAnswer) => void = () => undefined;
+    const sync = await watched([new Promise<PageAnswer>((resolve) => (release = resolve))]);
+    const run = sync.run();
+    // The read is out; the device comes back into view later, while it is still out.
+    sync.tick(WAKE_EVERY_MS + 1_000);
+    void sync.run("wake");
+    release(empty);
+    await run;
+    expect(sync.reads()).toBe(2);
+  });
+
+  test("a wake within the quiet period after a clean run reads nothing", async () => {
+    const sync = await watched();
+    await sync.run();
+    sync.tick(WAKE_EVERY_MS - 1);
+    await sync.run("wake");
+    expect(sync.reads()).toBe(1);
   });
 
   test("a 401 is signed out, and signs out", async () => {
     const sync = await watched([{ status: 401, body: undefined }]);
     await sync.run();
     expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "signed-out" }]);
-    expect(sync.signedOut()).toBe(1);
-  });
-
-  test("a 401 for spreadsheet rows signs out too", async () => {
-    const sync = await watched([empty, { status: 401, body: undefined }]);
-    await sync.run();
-    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true, "loading"), { kind: "signed-out" }]);
     expect(sync.signedOut()).toBe(1);
   });
 
@@ -440,7 +415,7 @@ describe("syncRunner status", () => {
     await sync.run();
     expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
     await sync.run();
-    expect(sync.statuses.slice(2)).toEqual(CLEAN);
+    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, ok(true)]);
   });
 
   test("offline, no read starts and the status says so", async () => {
@@ -465,12 +440,12 @@ describe("syncRunner status", () => {
     await sync.run();
     sync.tick(WAKE_EVERY_MS - 1);
     await sync.run("wake");
-    expect(sync.reads()).toBe(2);
+    expect(sync.reads()).toBe(1);
     await sync.run();
-    expect(sync.reads()).toBe(4);
+    expect(sync.reads()).toBe(2);
     sync.tick(WAKE_EVERY_MS);
     await sync.run("wake");
-    expect(sync.reads()).toBe(6);
+    expect(sync.reads()).toBe(3);
   });
 
   test("a wake right after a run whose send failed runs again", async () => {
@@ -487,31 +462,30 @@ describe("syncRunner status", () => {
       },
       learn: () => undefined,
       pulled: () => undefined,
-      sheetsPulled: () => undefined,
       onSignedOut: () => undefined,
       status: () => undefined,
       clock: () => clock,
     });
     await run();
     await run("wake");
-    expect(reads).toBe(4);
+    expect(reads).toBe(2);
     expect(await store.loadSyncedKeys()).toEqual(keys([a]));
     clock += 1;
     await run("wake");
-    expect(reads).toBe(4);
+    expect(reads).toBe(2);
   });
 
   test("a wake right after a failed read reads again", async () => {
     const sync = await watched(["network error"]);
     await sync.run();
     await sync.run("wake");
-    expect(sync.reads()).toBe(3);
-    expect(sync.statuses.at(-1)).toEqual(ok(true, "loaded"));
+    expect(sync.reads()).toBe(2);
+    expect(sync.statuses.at(-1)).toEqual(ok(true));
   });
 
   test("a wake before any read reads", async () => {
     const sync = await watched();
     await sync.run("wake");
-    expect(sync.reads()).toBe(2);
+    expect(sync.reads()).toBe(1);
   });
 });

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fakePasskey, mockServer, tab } from "./helpers.ts";
-import { serverSessions, sheetSession, syncedSession } from "./server-history.ts";
+import { fakePasskey, finishEarly, mockServer, openWorkout, tab } from "./helpers.ts";
+import { serverSessions, sheetSession, spreadsheet, syncedSession } from "./server-history.ts";
 
 // Wednesday. Monday's A was synced from another device, so today is B.
 const WEDNESDAY = new Date("2026-01-07T12:00:00");
@@ -100,6 +100,7 @@ test("a 401 from the history read shows signed out on Progress, and signing in r
     (url) => url.pathname === "/api/sessions",
     (route) => (signedIn ? route.fulfill({ json: { sessions: rows, next: null } }) : route.fulfill({ status: 401, json: { error: "not signed in" } })),
   );
+  await spreadsheet(page, rows);
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
   await openProgress(page);
@@ -120,6 +121,7 @@ test("a failed history read says so with a Retry button, and Retry loads it", as
     (url) => url.pathname === "/api/sessions",
     (route) => (failing ? (failed++, route.fulfill({ status: 500, json: { error: "internal error" } })) : route.fulfill({ json: { sessions: rows, next: null } })),
   );
+  await spreadsheet(page, rows);
   await page.goto("/");
   await openProgress(page);
   // The read on open and the one Progress starts have both failed, so nothing reads again until Retry.
@@ -136,6 +138,36 @@ test("a failed history read says so with a Retry button, and Retry loads it", as
   await expect(retry).toHaveCount(0);
   // The button leaves once it is pressed, and focus stays on the line that says how the retry went.
   await expect(historyLine(page).getByRole("status")).toBeFocused();
+});
+
+test("spreadsheet history that cannot load is said apart: the app's history loads and a workout still uploads, the last copy stays, and Retry loads it", async ({
+  page,
+}) => {
+  await mockServer(page, "signed-in");
+  const rows = ROWS();
+  const server = await serverSessions(page, rows);
+  await page.goto("/");
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
+
+  let failing = true;
+  await page.route(
+    (url) => url.pathname === "/api/sessions/spreadsheet",
+    (route) => (failing ? route.fulfill({ status: 500, json: { error: "internal error" } }) : route.fallback()),
+  );
+  await tab(page, "Today").click();
+  await openWorkout(page);
+  await finishEarly(page);
+  await expect.poll(() => server.posts.length).toBe(1);
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await openProgress(page);
+  // The copy read last time stays, and only the spreadsheet part says it could not load.
+  await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet. Spreadsheet history couldn’t load.");
+  await expect(page.locator(".history-row").filter({ hasText: "Spreadsheet" })).toHaveCount(3);
+
+  failing = false;
+  await historyLine(page).getByRole("button", { name: "Retry" }).click();
+  await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet");
 });
 
 test("offline, Progress says it shows what is on this device", async ({ page, context }) => {
@@ -176,11 +208,11 @@ test("the history is read on open, on Progress, on coming back, on focus and on 
 }) => {
   await mockServer(page, "signed-in");
   const server = await serverSessions(page, ROWS());
-  // Exactly n runs: each reads the app's history, then the spreadsheet rows, and none follows while the runs settle.
+  // Exactly n reads: n arrive, and none follows while the runs settle.
   const reads = async (n: number) => {
-    await expect.poll(() => server.reads.length).toBe(2 * n);
+    await expect.poll(() => server.reads.length).toBe(n);
     await page.waitForTimeout(300);
-    expect(server.reads).toHaveLength(2 * n);
+    expect(server.reads).toHaveLength(n);
   };
   await page.goto("/");
   await reads(1);

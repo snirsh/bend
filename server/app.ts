@@ -4,6 +4,7 @@ import type { Db, Row } from "./db.ts";
 import { sessionHistory } from "./history.ts";
 import { authStatus, isActive, loginOptions, loginVerify, logout, registerOptions, registerVerify } from "./passkeys.ts";
 import { progress } from "./progress.ts";
+import { spreadsheetHistory } from "./spreadsheet.ts";
 import { syncSessions } from "./sync.ts";
 import { answerQuestion, trainerFeed } from "./trainer.ts";
 
@@ -85,6 +86,7 @@ const routes: Readonly<Record<string, Route>> = {
   "GET /api/me": { access: "signed-in", run: me },
   "POST /api/sessions": { access: "signed-in", run: syncSessions },
   "GET /api/sessions": { access: "signed-in", run: sessionHistory },
+  "GET /api/sessions/spreadsheet": { access: "signed-in", run: spreadsheetHistory },
   "GET /api/trainer/feed": { access: "signed-in", run: trainerFeed },
   "POST /api/trainer/answers": { access: "signed-in", run: answerQuestion },
   "GET /api/progress": { access: "signed-in", run: progress },
