@@ -10,7 +10,7 @@ import { Cues } from "./Cues.tsx";
 import { Dose } from "./Dose.tsx";
 import { kg, plural } from "./format.ts";
 import { activePlan } from "./useSession.ts";
-import { TrainerNotes, useRefreshOnShow } from "./Week.tsx";
+import { TrainerNotes } from "./Week.tsx";
 
 type Props = {
   readonly history: readonly LoggedSession[];
@@ -22,7 +22,6 @@ type Props = {
 };
 
 export const Preview = ({ history, session, notes, letter, onBack, onStart }: Props) => {
-  useRefreshOnShow();
   useLayoutEffect(() => window.scrollTo(0, 0), []);
   const preview = previewDay(history, activePlan, DEFAULT_WEEK, today(), letter, notes, movementCues);
   const mode = preview.kind === "ready" && preview.mode !== "normal" ? ` · ${preview.mode}` : "";

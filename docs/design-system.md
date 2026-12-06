@@ -59,6 +59,16 @@ This Week is the first screen built on these patterns. The other screens keep th
 
 **Note card.** `TrainerNotes`, on This Week, the preview and the workout. The heading, Trainer notes, is in `--lime`. Each note keeps its line breaks and shows the day it was written.
 
+**Tab bar.** `TabBar` (`src/app/ui/TabBar.tsx`) is a `<nav>` of three buttons, Today, Up next and History, fixed to the bottom of the 430 px app column above the safe area. The current tab is white with a short `--accent` underline and carries `aria-current="page"`. The others are `--muted`. The app column keeps the bar's height free at its foot, so the bar covers nothing. The bar comes after the footer in the page, so focus reaches it last, where it shows. It shows on This Week, the preview, Progress and a past session, and nowhere else: not in a workout, on the finished screen, on sign-in or setup, or when storage failed.
+
+| Tab     | Opens                                                                      | Current on                                                       |
+| ------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Today   | This Week.                                                                 | This Week.                                                       |
+| Up next | The next session's preview, as a tap on its tile opens it (`nextPreview`). | That preview. A preview of any other session has no current tab. |
+| History | Progress.                                                                  | Progress and a past session.                                     |
+
+Up next is the session Start opens. When the engine refuses the history, it is the week's first tile still to do. With nothing to open, Up next is off. When the week has no tile for the session, Back from its preview returns to This Week without focusing a tile. A preview of another session has no current tab because none of the three screens is on view: Up next names one session, and Today names This Week. The current tab does nothing when pressed. Any other tab moves focus to the new screen's heading, as every screen change does.
+
 **Buttons.** `.btn` is a full-width pill, 52 px tall. `.btn-primary` fills with `--accent` and writes in `--accent-ink`. `.btn-secondary` is outlined in `--line`. A screen shows at most one primary button.
 
 **Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles sit under `@media (hover: hover)`, and reduced motion turns off every transition.

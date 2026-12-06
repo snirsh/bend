@@ -1,13 +1,16 @@
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
+import { DEFAULT_WEEK } from "../../plan/week.ts";
 import type { Screen } from "../auto-update.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
+import { nextPreview, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
+import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
@@ -17,9 +20,10 @@ import { Progress } from "./Progress.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
+import { TabBar, type Tab } from "./TabBar.tsx";
 import { useAuth } from "./useAuth.ts";
 import { useProgress } from "./useProgress.ts";
-import { nameOf, useSession } from "./useSession.ts";
+import { activePlan, nameOf, useSession } from "./useSession.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { useTrainerNotes } from "./useTrainerNotes.ts";
@@ -46,13 +50,54 @@ const useHeadingFocus = (screen: string) => {
       first.current = false;
       return;
     }
-    if (document.activeElement && document.activeElement !== document.body) return;
+    const active = document.activeElement;
+    // A tab keeps focus while the screen swaps beside it, so the new screen's heading takes it, as after any other swap.
+    if (active && active !== document.body && !active.closest("nav")) return;
     // This Week's h1 is in its app bar.
     const heading = document.querySelector<HTMLElement>("h1, main h2");
     if (!heading) return;
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }, [screen]);
+};
+
+/** Renders again at local midnight while the page is in view, and when it comes back into view, so a screen left open overnight shows the new day. */
+const msUntilMidnight = (now: Date): number => {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return next.getTime() - now.getTime();
+};
+
+const useRefreshOnShow = () => {
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    const arm = () => {
+      clear();
+      if (document.visibilityState !== "visible") return;
+      timer = setTimeout(() => {
+        refresh();
+        arm();
+      }, msUntilMidnight(new Date()));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+        arm();
+      } else {
+        clear();
+      }
+    };
+    arm();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clear();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 };
 
 const CARRY_MS = 500;
@@ -106,12 +151,21 @@ const useDropCarriedTap = (screen: string) => {
 };
 
 type View =
-  | { readonly kind: "week"; readonly returnSlot?: number }
-  | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot: number }
+  | { readonly kind: "week"; readonly returnSlot?: number | undefined }
+  | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot?: number }
   | { readonly kind: "progress"; readonly returnSession?: string }
   | { readonly kind: "session"; readonly key: string };
 
+/** The tab of the screen in view. Up next is current only on the next session's own preview, so another session's has none. */
+const tabOf = (view: View, next: NextPreview | null): Tab | null => {
+  if (view.kind === "week") return "today";
+  if (view.kind === "preview") return view.letter === next?.letter ? "next" : null;
+  return "history";
+};
+
 export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void }) => {
+  // Every screen, and the tab bar's Up next, reads the date: render again at midnight and when the app comes back into view.
+  useRefreshOnShow();
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
@@ -146,8 +200,10 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const progress = useProgress(auth, progressVisit);
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
-  useHeadingFocus(screen);
-  useDropCarriedTap(screen);
+  // Up next can swap one preview for another, which is a new screen for focus and taps.
+  const shown = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
+  useHeadingFocus(shown);
+  useDropCarriedTap(shown);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
   useEffect(() => {
     if (screen === view.kind) return;
@@ -158,8 +214,16 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   // the real layout, so nothing shifts when the workout arrives.
   if (phase.kind === "loading") return null;
 
+  const tabs = phase.kind === "week" && !signInShown;
+  const next = tabs ? nextPreview(phase.history, activePlan, DEFAULT_WEEK, today()) : null;
+  const select = (tab: Tab) => {
+    if (tab === "today") setView({ kind: "week" });
+    else if (tab === "history") setView({ kind: "progress" });
+    else if (next) setView({ kind: "preview", ...next });
+  };
+
   return (
-    <div className="app">
+    <div className="app" data-tabs={tabs ? "" : undefined}>
       {/* Sign-in takes over only the home screen, so a workout in progress always resumes straight to its set. */}
       {auth.kind === "signed-out" && signInShown ? (
         <SignIn registered={auth.registered} onAuth={setAuth} onContinue={defer} />
@@ -177,6 +241,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
           )}
           {phase.kind === "week" && view.kind === "preview" && (
             <Preview
+              key={view.letter}
               history={phase.history}
               session={session}
               notes={notes}
@@ -235,6 +300,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
       <footer className="credit">
         <a href="https://snirsh.codes">made by Snir Sharristh</a>
       </footer>
+      {tabs && <TabBar current={tabOf(view, next)} upNext={next !== null} onSelect={select} />}
     </div>
   );
 };

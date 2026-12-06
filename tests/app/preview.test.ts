@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { nextSession } from "../../src/engine/prescribe.ts";
 import type { LoggedSession, Plan, SessionLetter } from "../../src/engine/types.ts";
 import type { MovementCue } from "../../src/app/cues.ts";
-import { previewDay, todaysStart, type DayPreview } from "../../src/app/preview.ts";
+import { nextPreview, previewDay, todaysStart, type DayPreview } from "../../src/app/preview.ts";
 import type { TrainerNote } from "../../src/app/trainer-notes.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
@@ -157,5 +157,41 @@ describe("previewDay", () => {
       expect(refused.letter).toBe(letter);
       expect(refused.kind === "refused" && refused.message).toContain("before the last session");
     }
+  });
+});
+
+describe("nextPreview", () => {
+  // The week of Sunday 2026-01-04 to Saturday 2026-01-10. DEFAULT_WEEK trains Sunday to Thursday, 3 tiles, minimum 2.
+  const [MONDAY, TUESDAY, WEDNESDAY, FRIDAY_9] = [SUNDAY + 1, SUNDAY + 2, SUNDAY + 3, SUNDAY + 5];
+  const on = (n: number, letter: SessionLetter) => session(day(n), letter);
+  const next = (history: readonly LoggedSession[], today: number, plan: Plan = fixturePlan) => nextPreview(history, plan, DEFAULT_WEEK, day(today));
+
+  test("on a Sunday with nothing logged it is session A, in the first tile", () => {
+    expect(next([], SUNDAY)).toEqual({ letter: "A", slot: 0 });
+  });
+
+  test("with A done on Monday it is B on Wednesday, in the tile after A's", () => {
+    expect(next([on(MONDAY, "A")], WEDNESDAY)).toEqual({ letter: "B", slot: 1 });
+  });
+
+  test("on a rest day it is still the next session, in its missed tile", () => {
+    expect(next([on(MONDAY, "A")], FRIDAY_9)).toEqual({ letter: "B", slot: 1 });
+  });
+
+  test("with every tile done it is the next session, with no tile", () => {
+    expect(next([on(SUNDAY, "A"), on(MONDAY, "B"), on(TUESDAY, "C")], WEDNESDAY)).toEqual({ letter: "A" });
+  });
+
+  test("a plan day with no exercises yet is still the one it opens", () => {
+    expect(next([on(MONDAY, "A")], WEDNESDAY, withEmptyDay("B"))).toEqual({ letter: "B", slot: 1 });
+  });
+
+  test("when the engine refuses the history it is the first tile still to do, as the week counts it", () => {
+    // A session on Friday with the clock on Wednesday: the engine refuses, and the week ignores the later session.
+    expect(next([on(MONDAY, "A"), on(FRIDAY_9, "B")], WEDNESDAY)).toEqual({ letter: "B", slot: 1 });
+  });
+
+  test("when the engine refuses the history and every tile is done there is nothing to open", () => {
+    expect(next([on(SUNDAY, "A"), on(MONDAY, "B"), on(TUESDAY, "C"), on(FRIDAY_9, "A")], WEDNESDAY)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { nextSession, prescribeDay } from "../engine/prescribe.ts";
 import type { CalendarDate, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "../engine/types.ts";
-import { isTrainingDay, type WeekSettings } from "../plan/week.ts";
+import { isTrainingDay, weekSlots, type WeekSettings } from "../plan/week.ts";
 import type { MovementCue } from "./cues.ts";
 import { notesFor, type TrainerNote } from "./trainer-notes.ts";
 
@@ -20,6 +20,23 @@ export const todaysStart = (history: readonly LoggedSession[], plan: Plan, week:
   }
   if (plan.days[letter].blocks.length === 0) return { kind: "empty", letter };
   return { kind: "start", letter, anyway: history.some((s) => s.date === today) || !isTrainingDay(week, today) };
+};
+
+/** The preview Up next opens, with the index of its tile on This Week when the week still has one for it. */
+export type NextPreview = { readonly letter: SessionLetter; readonly slot?: number };
+
+/**
+ * The session Start would open, as tapping its tile opens it. When the engine refuses the history there is no such
+ * session, so it is the week's first tile still to do. A week with every tile done has no tile for it, and a refused
+ * history with every tile done has nothing to open.
+ */
+export const nextPreview = (history: readonly LoggedSession[], plan: Plan, week: WeekSettings, today: CalendarDate): NextPreview | null => {
+  const slots = weekSlots(history, week, today);
+  const slot = slots.findIndex((s) => s.status !== "done");
+  const pending = slots[slot];
+  const start = todaysStart(history, plan, week, today);
+  if (start.kind === "refused") return pending ? { letter: pending.letter, slot } : null;
+  return pending?.letter === start.letter ? { letter: start.letter, slot } : { letter: start.letter };
 };
 
 export type PreviewExercise = Pick<PrescribedExercise, "exerciseId" | "name" | "repRange" | "weight" | "targetRpe"> & {

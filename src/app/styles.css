@@ -15,6 +15,7 @@
 :root {
   color-scheme: dark;
   --touch: 44px;
+  --tabbar: 57px;
   --radius: 14px;
   --radius-card: 16px;
   --radius-pill: 999px;
@@ -982,6 +983,60 @@ button:disabled {
 }
 .note-card .card-head {
   color: var(--lime);
+}
+
+/* Tab bar: fixed to the bottom of the 430 px app column. The column keeps room for it, so it covers nothing. */
+.app[data-tabs] {
+  padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+}
+.app[data-tabs] .credit {
+  padding-bottom: 0;
+}
+.tabbar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  max-width: 430px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0 12px env(safe-area-inset-bottom);
+  border-top: var(--border) solid var(--line);
+  background: var(--bg);
+}
+.tab {
+  position: relative;
+  min-height: calc(var(--tabbar) - var(--border));
+  font-size: var(--text-sm);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+  touch-action: manipulation;
+}
+.tab[aria-current] {
+  color: var(--fg);
+}
+.tab[aria-current]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  width: 20px;
+  height: 2px;
+  translate: -50% 0;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.tab:disabled {
+  color: var(--dim);
+}
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .tab:not([aria-current], :disabled):hover {
+    color: var(--fg);
+  }
 }
 
 .planned-list {

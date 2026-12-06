@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { CalendarDate, LoggedSession, SessionLetter } from "../../engine/types.ts";
 import { DEFAULT_WEEK, isTrainingDay, weekday, weekEnd, weekMinimum, weekNudge, weekSlots, weekStart, type Slot, type Weekday } from "../../plan/week.ts";
 import { movementCues } from "../cues.ts";
@@ -72,45 +72,6 @@ const MARK: Readonly<Partial<Record<Slot["status"], ReactNode>>> = {
 type Today = "training" | "done" | "rest";
 const TITLE: Readonly<Record<Today, string>> = { training: "Training day", done: "Done for today", rest: "Rest day" };
 
-/** Renders again at local midnight while the page is in view, and when it comes back into view, so a screen left open overnight shows the new day. */
-const msUntilMidnight = (now: Date): number => {
-  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  return next.getTime() - now.getTime();
-};
-
-export const useRefreshOnShow = () => {
-  const [, refresh] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const clear = () => {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
-    };
-    const arm = () => {
-      clear();
-      if (document.visibilityState !== "visible") return;
-      timer = setTimeout(() => {
-        refresh();
-        arm();
-      }, msUntilMidnight(new Date()));
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        refresh();
-        arm();
-      } else {
-        clear();
-      }
-    };
-    arm();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      clear();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
-};
-
 export const useReturnFocus = (find: () => HTMLElement | null | undefined) => {
   useLayoutEffect(() => {
     const el = find();
@@ -130,7 +91,6 @@ type Props = {
 };
 
 export const Week = ({ history, session, notes, returnSlot, onPreview, onProgress }: Props) => {
-  useRefreshOnShow();
   const id = useId();
   const list = useRef<HTMLOListElement>(null);
   useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
