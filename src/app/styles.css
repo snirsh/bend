@@ -1112,44 +1112,48 @@ html:has(.app[data-tabs]) {
   }
 }
 
+/* Preview: the session's moves as rows of one card, then Start by This Week's rule. */
 .planned-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
 .planned {
-  padding: 10px 12px 8px;
+  padding: 12px 0;
+}
+.planned:first-child {
+  padding-top: 0;
+}
+.planned:last-child {
+  padding-bottom: 0;
 }
 .planned + .planned {
-  border-top: 1px solid var(--line);
+  border-top: var(--border) solid var(--line);
 }
 .planned-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
 }
 .planned-head h2 {
   min-width: 0;
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: 500;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .planned-head .last {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .target {
   display: flex;
   align-items: center;
   min-height: 24px;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -1159,6 +1163,9 @@ html:has(.app[data-tabs]) {
   font-weight: 450;
   color: var(--muted);
   letter-spacing: -0.01em;
+}
+.card-empty:first-child {
+  margin-top: 0;
 }
 .planned .cues-toggle {
   margin-top: 0;

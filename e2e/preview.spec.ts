@@ -118,7 +118,7 @@ test("only the next session starts, and it opens that letter's workout; Finish a
   await openPreview(page, "Session B, Next");
   await expect(page.getByText("Only the next session in the rotation can start.")).toHaveCount(0);
   await expect(startHere(page)).toHaveText("Start this workout");
-  await expect(startHere(page)).toHaveClass(/\blog-btn\b/);
+  await expect(startHere(page)).toHaveClass(/\bbtn-primary\b/);
   await startHere(page).click();
   await expect(page.getByText(/^session B · /)).toBeVisible();
   await expect(page.getByRole("button", { name: "Log set" })).toBeVisible();
@@ -132,7 +132,7 @@ test("on a rest day, and once a session is logged today, the next session starts
   await openWeek(page, "2026-01-09", PREVIEW_SESSIONS);
   await openPreview(page, "Session B, Missed");
   await expect(startHere(page)).toHaveText("Start this workout anyway");
-  await expect(startHere(page)).toHaveClass(/\btbtn\b/);
+  await expect(startHere(page)).toHaveClass(/\bbtn-secondary\b/);
   await back(page).click();
 
   await openWeek(page, "2026-01-05", PREVIEW_SESSIONS);
