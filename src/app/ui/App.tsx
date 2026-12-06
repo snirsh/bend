@@ -11,7 +11,7 @@ import { nextPreview, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
 import { notesFor, type TrainerNote } from "../trainer-notes.ts";
-import { planUpdate } from "../trainer-plan.ts";
+import { showsLatest } from "../trainer-plan.ts";
 import { upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { kg } from "./format.ts";
@@ -170,12 +170,9 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"));
   const { notes, approvals, answer, feed } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
-  const offered = feed.activePlan;
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
     ...base,
-    // A new workout is between workouts too: Start next session on Finished does not wait for This Week.
-    startNext: () => base.startNext(planUpdate(base.active, base.storedId, offered, "week")),
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
     // Every way of finishing stops the rest, starts the cooldown and sends the session.
@@ -203,12 +200,15 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   // Before paint, so This Week never shows the old plan for a frame once a workout is done.
-  // Keyed on `feed`, a new object on every read, so the same answer read again, null included, retries a failed write.
-  const { active, storedId, applyPlan } = base;
+  // Every read is recorded, whatever the screen: keyed on `feed`, a new object per read, so the same answer read again,
+  // null included, writes again after a failed write. What shows changes only between workouts, before paint.
+  const { active, latest, offerPlan, showLatest } = base;
+  useEffect(() => {
+    if (feed.activePlan !== undefined) offerPlan(feed.activePlan);
+  }, [feed, offerPlan]);
   useLayoutEffect(() => {
-    const update = planUpdate(active, storedId, feed.activePlan, screen);
-    if (update) applyPlan(update.plan);
-  }, [active, storedId, feed, screen, applyPlan]);
+    if (showsLatest(active, latest, screen)) showLatest();
+  }, [active, latest, screen, showLatest]);
   // Up next can swap one preview for another, which is a new screen for focus and taps.
   const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
   useHeadingFocus(screenKey);

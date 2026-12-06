@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  allowPlanDeletes,
-  failPlanDeletes,
+  allowPlanWrites,
+  failPlanStartupReads,
+  failPlanWrites,
   feedRead,
   logPrefilled,
   mockServer,
@@ -143,10 +144,11 @@ test("a resumed workout keeps the plan it started from when the device has since
   await logPrefilled(page);
   await expect(page.getByText("kg · ±2", { exact: true })).toBeVisible();
 
-  // Another tab stores a revision that renames the move and steps it by 2.5 kg.
+  // Another tab stores a newer revision that renames the move and steps it by 2.5 kg.
   const other = {
     ...FIRST,
     id: "rev-3",
+    createdAt: "2026-01-05T12:00:00.000Z",
     plan: { ...FIRST.plan, catalog: FIRST.plan.catalog.map((e) => ({ ...e, name: `${e.name} (other)`, equipment: "barbell" })) },
   };
   await storePlan(page, other);
@@ -159,19 +161,20 @@ test("a resumed workout keeps the plan it started from when the device has since
   await page.getByRole("button", { name: /^Tap again to save/ }).click();
   await expect(page.locator(".saved li span").first()).toHaveText("Goblet squat");
 
-  // The feed's plan applies after the workout, as any plan that arrived during it.
+  // The newer stored plan applies after the workout. The feed's older answer does not replace it.
   await page.getByRole("button", { name: "Back to this week" }).click();
-  await expect(todayMoves(page)).toHaveText([/^Goblet squat2/, /^Push-up2/]);
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat \(other\)/, /^Push-up \(other\)/]);
+  expect(await savedPlanId(page)).toBe("rev-3");
 });
 
-test("a plan the feed withdrew stays gone: a failed removal is retried on the next read, and an offline start never brings it back", async ({ page, context }) => {
+test("a plan the feed withdrew stays gone: a write that failed is made by the next load, and an offline start then opens without it", async ({ page, context }) => {
   await mockServer(page, "signed-in");
   const answer = await swappableFeed(page, withPlan(FIRST));
   await openWeek(page, MONDAY);
   await expect(todayMoves(page)).toHaveText([/^Goblet squat/, /^Push-up/]);
   await expect.poll(() => savedPlanId(page)).toBe("rev-1");
 
-  await failPlanDeletes(page);
+  await failPlanWrites(page);
   answer(trainerFeed(NOTE));
   await context.setOffline(true);
   await context.setOffline(false);
@@ -179,18 +182,26 @@ test("a plan the feed withdrew stays gone: a failed removal is retried on the ne
   await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
   expect(await savedPlanId(page)).toBe("rev-1");
 
-  // Started offline, the copy whose removal failed is not used.
-  let down = true;
-  await page.route("**/api/**", (route) => (down ? route.abort("internetdisconnected") : route.fallback()));
+  await page.reload();
+  await expect.poll(() => savedPlanId(page)).toBeNull();
+
+  await page.route("**/api/**", (route) => route.abort("internetdisconnected"));
   await page.reload();
   await expect(todayMoves(page).first()).toBeVisible();
   await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
+});
 
-  // Online again, the next answer with no plan removes it.
-  down = false;
+test("when the stored plan cannot be read at start, a read with no plan still removes it", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  const answer = await swappableFeed(page, withPlan(FIRST));
+  await openWeek(page, MONDAY);
+  await expect.poll(() => savedPlanId(page)).toBe("rev-1");
+
+  await failPlanStartupReads(page);
+  answer(trainerFeed(NOTE));
   await page.reload();
+  await expect(page.getByText("New plan from next session.")).toBeVisible();
   await expect.poll(() => savedPlanId(page)).toBeNull();
-  await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
 });
 
 test("a withdrawn plan whose removal failed is removed by the next answer in the same session", async ({ page, context }) => {
@@ -199,14 +210,14 @@ test("a withdrawn plan whose removal failed is removed by the next answer in the
   await openWeek(page, MONDAY);
   await expect.poll(() => savedPlanId(page)).toBe("rev-1");
 
-  await failPlanDeletes(page);
+  await failPlanWrites(page);
   answer(trainerFeed(NOTE));
   await context.setOffline(true);
   await context.setOffline(false);
   await expect(page.getByText("New plan from next session.")).toBeVisible();
   await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
 
-  await allowPlanDeletes(page);
+  await allowPlanWrites(page);
   const again = feedRead(page);
   await context.setOffline(true);
   await context.setOffline(false);

@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { IDBFactory } from "fake-indexeddb";
 import type { Screen } from "../../src/app/auto-update.ts";
 import { openStore } from "../../src/app/storage.ts";
-import { parseFeedActivePlan, planUpdate, weekOf, type ActivePlan } from "../../src/app/trainer-plan.ts";
+import { parseFeedActivePlan, showsLatest, weekOf, type ActivePlan } from "../../src/app/trainer-plan.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 
 /** A generic two-move plan, as plan_revisions.plan holds it. */
@@ -92,6 +92,7 @@ describe("parseFeedActivePlan", () => {
     "a repeated training day": { trainingDays: [1, 1] },
     "slots out of range": { slotsPerWeek: 0 },
     "no id": { id: "" },
+    "a createdAt that is not a time": { createdAt: "soon" },
     "an id that is not text": { id: 7 },
     "training days that are not a list": { trainingDays: "0,2,4" },
     "no plan": { plan: undefined },
@@ -107,51 +108,93 @@ describe("parseFeedActivePlan", () => {
   });
 });
 
-describe("planUpdate", () => {
-  const first = parsed();
-  const second = parsed({ id: "rev-2", plan: enginePlan("Split squat") });
+const first = parsed();
+// A later revision, as the server orders them: by createdAt, then id.
+const second = parsed({ id: "rev-2", createdAt: "2026-01-05T12:00:00.000Z", plan: enginePlan("Split squat") });
+
+describe("showsLatest", () => {
   const between: readonly Screen[] = ["week", "preview", "progress", "session"];
   const holding: readonly Screen[] = ["loading", "failed", "sign-in", "setup", "active", "finished"];
 
-  test("a new plan lands at once on a screen between workouts", () => {
-    for (const screen of between) expect(planUpdate(first, "rev-1", second, screen)).toEqual({ plan: second });
-    expect(planUpdate(null, null, first, "week")).toEqual({ plan: first });
+  test("a newer plan shows at once on a screen between workouts, and so does no plan", () => {
+    for (const screen of between) expect(showsLatest(first, second, screen)).toBe(true);
+    expect(showsLatest(null, first, "week")).toBe(true);
+    expect(showsLatest(first, null, "week")).toBe(true);
   });
 
-  test("a new plan waits through the workout, its finished screen and loading, then lands on This Week", () => {
-    for (const screen of holding) expect(planUpdate(first, "rev-1", second, screen)).toBeNull();
-    expect(planUpdate(first, "rev-1", second, "week")).toEqual({ plan: second });
-  });
-
-  test("a successful read with no active plan clears to the built-in plan, also only between workouts", () => {
-    expect(planUpdate(first, "rev-1", null, "week")).toEqual({ plan: null });
-    expect(planUpdate(first, "rev-1", null, "active")).toBeNull();
-    expect(planUpdate(null, null, null, "week")).toBeNull();
+  test("it waits through the workout, its finished screen and loading", () => {
+    for (const screen of holding) expect(showsLatest(first, second, screen)).toBe(false);
   });
 
   test("the same revision read again changes nothing", () => {
-    expect(planUpdate(first, "rev-1", parsed(), "week")).toBeNull();
-  });
-
-  test("an answer already shown is written again while the device holds another, so a failed write is retried", () => {
-    expect(planUpdate(null, "rev-1", null, "week")).toEqual({ plan: null });
-    expect(planUpdate(first, null, parsed(), "week")).toEqual({ plan: parsed() });
-    expect(planUpdate(null, "rev-1", null, "active")).toBeNull();
-  });
-
-  test("no answer, a failed read or a malformed plan, keeps the plan shown", () => {
-    expect(planUpdate(first, "rev-1", undefined, "week")).toBeNull();
-    expect(planUpdate(null, null, undefined, "week")).toBeNull();
+    expect(showsLatest(first, parsed(), "week")).toBe(false);
+    expect(showsLatest(null, null, "week")).toBe(false);
   });
 });
 
+const rawDb = (idb: IDBFactory) =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const open = idb.open("bend");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+
 describe("the plan stored on the device", () => {
-  test("keeps the name of every move in each plan stored, after the plan changes or is cleared", async () => {
+  test("a new store has none", async () => {
+    expect(await (await openStore(new IDBFactory())).loadPlan()).toBeNull();
+  });
+
+  test("a plan a feed read gives loads back the same after reopening, and a read with none removes it", async () => {
+    const idb = new IDBFactory();
+    expect(await (await openStore(idb)).offerPlan(first)).toEqual(first);
+    expect(await (await openStore(idb)).loadPlan()).toEqual(first);
+    expect(await (await openStore(idb)).offerPlan(second)).toEqual(second);
+    expect(await (await openStore(idb)).loadPlan()).toEqual(second);
+    expect(await (await openStore(idb)).offerPlan(null)).toBeNull();
+    expect(await (await openStore(idb)).loadPlan()).toBeNull();
+  });
+
+  test("an older revision, as from a tab that read the feed earlier, never replaces a newer one", async () => {
+    const idb = new IDBFactory();
+    const [tab, olderTab] = [await openStore(idb), await openStore(idb)];
+    await tab.offerPlan(second);
+    expect(await olderTab.offerPlan(first)).toEqual(second);
+    expect(await (await openStore(idb)).loadPlan()).toEqual(second);
+  });
+
+  test("a read with no plan removes the stored one even from a store that never read it, as after a failed startup read", async () => {
+    const idb = new IDBFactory();
+    await (await openStore(idb)).offerPlan(first);
+    expect(await (await openStore(idb)).offerPlan(null)).toBeNull();
+    expect(await (await openStore(idb)).loadPlan()).toBeNull();
+  });
+
+  test("after a plan is withdrawn, only a newer revision is stored again", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    await store.offerPlan(first);
+    await store.offerPlan(null);
+    expect(await store.offerPlan(first)).toBeNull();
+    expect(await store.offerPlan(second)).toEqual(second);
+  });
+
+  test("answers written back to back settle on the last one, whichever way round", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    await store.offerPlan(first);
+    await Promise.all([store.offerPlan(second), store.offerPlan(null)]);
+    expect(await store.loadPlan()).toBeNull();
+    const other = await openStore(new IDBFactory());
+    await Promise.all([other.offerPlan(null), other.offerPlan(second)]);
+    expect(await other.loadPlan()).toEqual(second);
+  });
+
+  test("keeps the name of every move in each plan stored, after the plan changes or is withdrawn", async () => {
     const idb = new IDBFactory();
     expect(await (await openStore(idb)).loadPlanNames()).toEqual(new Map());
-    await (await openStore(idb)).savePlan(parsed());
-    await (await openStore(idb)).savePlan(parsed({ id: "rev-2", plan: enginePlan("Split squat") }));
-    await (await openStore(idb)).savePlan(null);
+    await (await openStore(idb)).offerPlan(first);
+    await (await openStore(idb)).offerPlan(second);
+    await (await openStore(idb)).offerPlan(null);
     expect(await (await openStore(idb)).loadPlanNames()).toEqual(
       new Map([
         ["goblet-squat", "Split squat"],
@@ -160,41 +203,19 @@ describe("the plan stored on the device", () => {
     );
   });
 
-  test("a new store has none", async () => {
-    expect(await (await openStore(new IDBFactory())).loadPlan()).toBeNull();
-  });
-
-  test("the plan stored loads back the same after reopening, and null removes it", async () => {
-    const idb = new IDBFactory();
-    const plan = parsed();
-    await (await openStore(idb)).savePlan(plan);
-    expect(await (await openStore(idb)).loadPlan()).toEqual(plan);
-
-    const replaced = parsed({ id: "rev-2", plan: enginePlan("Split squat") });
-    await (await openStore(idb)).savePlan(replaced);
-    expect(await (await openStore(idb)).loadPlan()).toEqual(replaced);
-
-    await (await openStore(idb)).savePlan(null);
-    expect(await (await openStore(idb)).loadPlan()).toBeNull();
-  });
-
-  test("a stored value that no longer parses loads as none, and the rest of the store still works", async () => {
+  test("a stored value that no longer parses loads as none, and the next read's plan replaces it", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
-    await store.savePlan(parsed());
-    const raw = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = idb.open("bend");
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
+    const raw = await rawDb(idb);
     await new Promise<void>((resolve, reject) => {
       const tx = raw.transaction("state", "readwrite");
-      tx.objectStore("state").put({ id: "rev-1", plan: { catalog: "nope" } }, "activePlan");
+      tx.objectStore("state").put({ kind: "plan", plan: { id: "rev-1", plan: { catalog: "nope" } } }, "trainerPlan");
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
     raw.close();
     expect(await quietly(() => store.loadPlan())).toBeNull();
+    expect(await store.offerPlan(first)).toEqual(first);
     expect(await store.loadHistory()).toEqual([]);
   });
 });

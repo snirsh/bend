@@ -506,8 +506,11 @@ export const savedPlanId = (page: Page) =>
         const open = indexedDB.open("bend");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-          const get = open.result.transaction("state").objectStore("state").get("activePlan");
-          get.onsuccess = () => resolve((get.result as { id?: string } | undefined)?.id ?? null);
+          const get = open.result.transaction("state").objectStore("state").get("trainerPlan");
+          get.onsuccess = () => {
+            const stored = get.result as { kind?: string; plan?: { id?: string } } | undefined;
+            resolve(stored?.kind === "plan" ? (stored.plan?.id ?? null) : null);
+          };
           get.onerror = () => reject(get.error);
         };
       }),
@@ -525,7 +528,7 @@ export const storePlan = (page: Page, plan: unknown) =>
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const tx = open.result.transaction("state", "readwrite");
-          tx.objectStore("state").put(plan, "activePlan");
+          tx.objectStore("state").put({ kind: "plan", plan }, "trainerPlan");
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         };
@@ -533,16 +536,30 @@ export const storePlan = (page: Page, plan: unknown) =>
     plan,
   );
 
-/** Until `allowPlanDeletes` or a reload, removing the stored trainer plan fails, as a write can fail on a full or broken disk. */
-export const failPlanDeletes = (page: Page) =>
+/** Until `allowPlanWrites` or a reload, storing the trainer plan fails, as a write can fail on a full or broken disk. */
+export const failPlanWrites = (page: Page) =>
   page.evaluate(() => {
-    const w = window as unknown as { failPlanDeletes?: boolean };
-    w.failPlanDeletes = true;
-    const remove = IDBObjectStore.prototype.delete;
-    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
-      if (w.failPlanDeletes && key === "activePlan") throw new DOMException("synthetic write failure", "UnknownError");
-      return remove.call(this, key);
+    const w = window as unknown as { failPlanWrites?: boolean };
+    w.failPlanWrites = true;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+      if (w.failPlanWrites && key === "trainerPlan") throw new DOMException("synthetic write failure", "UnknownError");
+      return put.call(this, value, key);
     };
   });
 
-export const allowPlanDeletes = (page: Page) => page.evaluate(() => void ((window as unknown as { failPlanDeletes?: boolean }).failPlanDeletes = false));
+export const allowPlanWrites = (page: Page) => page.evaluate(() => void ((window as unknown as { failPlanWrites?: boolean }).failPlanWrites = false));
+
+/** From the next load on, the app's first read of the stored trainer plan on each load fails. */
+export const failPlanStartupReads = (page: Page) =>
+  page.addInitScript(() => {
+    let failed = false;
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      if (!failed && key === "trainerPlan") {
+        failed = true;
+        throw new DOMException("synthetic read failure", "UnknownError");
+      }
+      return get.call(this, key);
+    };
+  });

@@ -24,27 +24,6 @@ const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
-/**
- * The id of a trainer plan the feed withdrew, kept outside IndexedDB, so a stored copy whose removal failed is not
- * brought back on the next start. Cleared once a plan write commits, when the stored plan is the truth again.
- */
-const WITHDRAWN = "bend-withdrawn-plan";
-const withdrawn = {
-  get: (): string | null => {
-    try {
-      return localStorage.getItem(WITHDRAWN);
-    } catch {
-      return null;
-    }
-  },
-  set: (id: string | null) => {
-    try {
-      if (id === null) localStorage.removeItem(WITHDRAWN);
-      else localStorage.setItem(WITHDRAWN, id);
-    } catch {}
-  },
-};
-
 /** History for the finished screen: current sessions, plus this one if it is not already there. */
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
@@ -95,9 +74,8 @@ export const useSession = () => {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   /** The trainer's plan the app runs on, kept on the device. Null runs the built-in plan. */
   const [active, setActive] = useState<ActivePlan | null>(null);
-  /** The id of the trainer plan IndexedDB holds, set only once a write commits, so a failed one is tried again. */
-  const [storedId, setStoredId] = useState<string | null>(null);
-  const writing = useRef<{ readonly id: string | null } | null>(null);
+  /** The newest trainer plan the device knows: stored, then what each feed read leaves stored. Shown between workouts. */
+  const [latest, setLatest] = useState<ActivePlan | null>(null);
   const applied = active?.plan ?? fallbackPlan;
   // A workout, and the finished screen after it, run on the plan the workout started from.
   const plan = (phase.kind === "active" ? phase.workout.plan : phase.kind === "finished" ? phase.plan : undefined) ?? applied;
@@ -121,6 +99,7 @@ export const useSession = () => {
       const [stored, saved, cached, names] = await Promise.all([
         s.loadHistory(),
         s.loadInProgress(),
+        // Unreadable, the built-in plan runs until a feed read records the trainer's: that write checks what is stored itself.
         s.loadPlan().catch(() => null),
         s.loadPlanNames().catch(() => NO_NAMES),
       ]);
@@ -130,11 +109,10 @@ export const useSession = () => {
       const history = leftover ? await s.loadHistory() : stored;
       if (!live) return;
       setStore(s);
-      const kept = cached && cached.id === withdrawn.get() ? null : cached;
-      setActive(kept);
-      setStoredId(cached?.id ?? null);
+      setActive(cached);
+      setLatest(cached);
       setEarlier(names);
-      setPhase(settle(history, saved, kept?.plan ?? fallbackPlan));
+      setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
     })().catch((e: unknown) => {
       if (live) setPhase({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
     });
@@ -209,51 +187,41 @@ export const useSession = () => {
     return false;
   }, [store, phase, saving]);
 
+  const learn = useCallback((plan: ActivePlan | null) => {
+    setLatest((now) => (now?.id === plan?.id ? now : plan));
+    if (plan) setEarlier((now) => new Map([...now, ...plan.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
+  }, []);
+
   /**
-   * Runs on `next` from now on and stores it for the next start. A failed write leaves `storedId` as it was, so the next
-   * feed answer writes again. A withdrawn plan is marked first, so a copy that fails to go is not used offline.
+   * Records a successful feed read's answer and learns the plan stored after it, which a newer answer from another tab can
+   * win. A failed write still learns the answer, and the next read writes again.
    */
-  const applyPlan = useCallback(
-    (next: ActivePlan | null) => {
-      setActive(next);
-      if (next) setEarlier((now) => new Map([...now, ...next.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
-      const id = next?.id ?? null;
-      if (!store || writing.current?.id === id) return;
-      if (next === null && storedId !== null) withdrawn.set(storedId);
-      // The trainer made the marked plan active again.
-      if (next !== null && withdrawn.get() === id) withdrawn.set(null);
-      const mine = { id };
-      writing.current = mine;
-      store
-        .savePlan(next)
-        .then(() => {
-          // A write queued after this one decides the marker.
-          if (writing.current === mine) withdrawn.set(null);
-          setStoredId(id);
-        })
-        .catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e))
-        .finally(() => {
-          if (writing.current === mine) writing.current = null;
-        });
+  const offerPlan = useCallback(
+    (answer: ActivePlan | null) => {
+      if (!store) return;
+      store.offerPlan(answer).then(learn, (e: unknown) => {
+        console.warn("bend: the trainer's plan was not stored on this device.", e);
+        learn(answer);
+      });
     },
-    [store, storedId],
+    [store, learn],
   );
 
-  /** Starts the next session. A plan `held` for after the last workout applies first, so the new one runs on it. */
-  const startNext = useCallback(
-    (held: { readonly plan: ActivePlan | null } | null) => {
-      if (phase.kind !== "week" && phase.kind !== "finished") return;
-      savingNow.current = false;
-      if (held) applyPlan(held.plan);
-      try {
-        setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history, held ? (held.plan?.plan ?? fallbackPlan) : applied) });
-      } catch {
-        // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
-        setPhase({ kind: "week", history: phase.history });
-      }
-    },
-    [phase, applied, applyPlan],
-  );
+  /** Shows the newest plan. App calls it between workouts only. */
+  const showLatest = useCallback(() => setActive(latest), [latest]);
+
+  /** Starts the next session on the newest plan: a new workout is between workouts too. */
+  const startNext = useCallback(() => {
+    if (phase.kind !== "week" && phase.kind !== "finished") return;
+    savingNow.current = false;
+    setActive(latest);
+    try {
+      setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history, latest?.plan ?? fallbackPlan) });
+    } catch {
+      // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
+      setPhase({ kind: "week", history: phase.history });
+    }
+  }, [phase, latest]);
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {
@@ -303,5 +271,5 @@ export const useSession = () => {
     [store, phase],
   );
 
-  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile, active, storedId, plan, week, nameOf, applyPlan };
+  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile, active, latest, plan, week, nameOf, offerPlan, showLatest };
 };

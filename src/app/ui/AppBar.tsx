@@ -2,9 +2,7 @@ import { Menu } from "./Menu.tsx";
 import { usingFixture, type useSession } from "./useSession.ts";
 
 /** What a screen can do: the session's actions, signing out while signed in, and signing in after it was put off. */
-export type SessionApi = Omit<ReturnType<typeof useSession>, "startNext"> & {
-  /** Starts the next session, on a plan held for after the last workout when one is waiting. */
-  readonly startNext: () => void;
+export type SessionApi = ReturnType<typeof useSession> & {
   readonly signOut: { readonly run: () => Promise<boolean>; readonly pending: boolean; readonly error: string | null } | null;
   readonly signIn: (() => void) | null;
 };
