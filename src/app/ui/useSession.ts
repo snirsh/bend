@@ -24,6 +24,27 @@ const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
+/**
+ * The id of a trainer plan the feed withdrew, kept outside IndexedDB, so a stored copy whose removal failed is not
+ * brought back on the next start. Cleared once a plan write commits, when the stored plan is the truth again.
+ */
+const WITHDRAWN = "bend-withdrawn-plan";
+const withdrawn = {
+  get: (): string | null => {
+    try {
+      return localStorage.getItem(WITHDRAWN);
+    } catch {
+      return null;
+    }
+  },
+  set: (id: string | null) => {
+    try {
+      if (id === null) localStorage.removeItem(WITHDRAWN);
+      else localStorage.setItem(WITHDRAWN, id);
+    } catch {}
+  },
+};
+
 /** History for the finished screen: current sessions, plus this one if it is not already there. */
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
   history.some((s) => sessionKey(s) === sessionKey(session)) ? history : [...history, session];
@@ -33,7 +54,7 @@ export type Phase =
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "week"; readonly history: readonly LoggedSession[] }
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
-  | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession };
+  | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession; readonly plan?: Plan | undefined };
 
 /**
  * Stores the session, then reloads history. `guard` is set for the whole call.
@@ -74,15 +95,20 @@ export const useSession = () => {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   /** The trainer's plan the app runs on, kept on the device. Null runs the built-in plan. */
   const [active, setActive] = useState<ActivePlan | null>(null);
-  const plan = active?.plan ?? fallbackPlan;
+  /** The id of the trainer plan IndexedDB holds, set only once a write commits, so a failed one is tried again. */
+  const [storedId, setStoredId] = useState<string | null>(null);
+  const writing = useRef<{ readonly id: string | null } | null>(null);
+  const applied = active?.plan ?? fallbackPlan;
+  // A workout, and the finished screen after it, run on the plan the workout started from.
+  const plan = (phase.kind === "active" ? phase.workout.plan : phase.kind === "finished" ? phase.plan : undefined) ?? applied;
   const week = useMemo(() => weekOf(active), [active]);
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
-  // The same plan, for updates that land after the render they came from, such as an import's.
-  const planNow = useRef(plan);
+  // The plan a new workout starts on, for updates that land after the render they came from, such as an import's.
+  const planNow = useRef(applied);
   useLayoutEffect(() => {
-    planNow.current = plan;
-  }, [plan]);
+    planNow.current = applied;
+  }, [applied]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const failed = (what: string) => (e: unknown) =>
     setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. Try again before closing the app.`);
@@ -104,9 +130,11 @@ export const useSession = () => {
       const history = leftover ? await s.loadHistory() : stored;
       if (!live) return;
       setStore(s);
-      setActive(cached);
+      const kept = cached && cached.id === withdrawn.get() ? null : cached;
+      setActive(kept);
+      setStoredId(cached?.id ?? null);
       setEarlier(names);
-      setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
+      setPhase(settle(history, saved, kept?.plan ?? fallbackPlan));
     })().catch((e: unknown) => {
       if (live) setPhase({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
     });
@@ -164,7 +192,7 @@ export const useSession = () => {
     setSaving(false);
     if (result.ok) {
       setSaveError(null);
-      setPhase({ kind: "finished", history: result.history, session });
+      setPhase({ kind: "finished", history: result.history, session, plan: phase.workout.plan });
       return true;
     }
     if (result.committed) {
@@ -173,7 +201,7 @@ export const useSession = () => {
       setSaveError(null);
       setPhase((now) => {
         const history = now.kind === "loading" || now.kind === "failed" ? [] : now.history;
-        return { kind: "finished", history: historyWithSession(history, session), session };
+        return { kind: "finished", history: historyWithSession(history, session), session, plan: phase.workout.plan };
       });
       return true;
     }
@@ -181,14 +209,31 @@ export const useSession = () => {
     return false;
   }, [store, phase, saving]);
 
-  /** Runs on `next` from now on and keeps it for the next start. A failed write only costs that: the plan still applies. */
+  /**
+   * Runs on `next` from now on and stores it for the next start. A failed write leaves `storedId` as it was, so the next
+   * feed answer writes again. A withdrawn plan is marked first, so a copy that fails to go is not used offline.
+   */
   const applyPlan = useCallback(
     (next: ActivePlan | null) => {
       setActive(next);
       if (next) setEarlier((now) => new Map([...now, ...next.plan.catalog.map((e): [string, string] => [e.id, e.name])]));
-      store?.savePlan(next).catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e));
+      const id = next?.id ?? null;
+      if (!store || writing.current?.id === id) return;
+      if (next === null && storedId !== null) withdrawn.set(storedId);
+      const mine = { id };
+      writing.current = mine;
+      store
+        .savePlan(next)
+        .then(() => {
+          withdrawn.set(null);
+          setStoredId(id);
+        })
+        .catch((e: unknown) => console.warn("bend: the trainer's plan was not stored on this device.", e))
+        .finally(() => {
+          if (writing.current === mine) writing.current = null;
+        });
     },
-    [store],
+    [store, storedId],
   );
 
   /** Starts the next session. A plan `held` for after the last workout applies first, so the new one runs on it. */
@@ -198,13 +243,13 @@ export const useSession = () => {
       savingNow.current = false;
       if (held) applyPlan(held.plan);
       try {
-        setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history, held ? (held.plan?.plan ?? fallbackPlan) : plan) });
+        setPhase({ kind: "active", history: phase.history, workout: fresh(phase.history, held ? (held.plan?.plan ?? fallbackPlan) : applied) });
       } catch {
         // The engine refuses the history (the clock moved back past a session): This Week renders again and shows why.
         setPhase({ kind: "week", history: phase.history });
       }
     },
-    [phase, plan, applyPlan],
+    [phase, applied, applyPlan],
   );
 
   /** Back to this week. With sets logged, the way out is Finish early. */
@@ -255,5 +300,5 @@ export const useSession = () => {
     [store, phase],
   );
 
-  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile, active, plan, week, nameOf, applyPlan };
+  return { store, phase, saving, saveError, log, roughNight, finish, startNext, home, exportFile, importFile, active, storedId, plan, week, nameOf, applyPlan };
 };

@@ -474,3 +474,30 @@ export const savedPlanId = (page: Page) =>
 
 /** Resolves once the app has had its next answer from the feed. */
 export const feedRead = (page: Page) => page.waitForResponse((r) => new URL(r.url()).pathname === "/api/trainer/feed");
+
+/** Stores `plan` as the device's trainer plan straight in IndexedDB, as another tab of the app would. */
+export const storePlan = (page: Page, plan: unknown) =>
+  page.evaluate(
+    (plan) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("state", "readwrite");
+          tx.objectStore("state").put(plan, "activePlan");
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    plan,
+  );
+
+/** Until the page reloads, removing the stored trainer plan fails, as a write can fail on a full or broken disk. */
+export const failPlanDeletes = (page: Page) =>
+  page.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      if (key === "activePlan") throw new DOMException("synthetic write failure", "UnknownError");
+      return remove.call(this, key);
+    };
+  });

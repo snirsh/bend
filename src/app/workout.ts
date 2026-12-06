@@ -14,6 +14,11 @@ export type InProgress = {
   readonly version: 1;
   /** From `nextSession` when the workout starts, frozen for the session. */
   readonly prescription: Prescription;
+  /**
+   * The plan the workout started from, so it keeps its weight steps and names whatever plan the device stores later.
+   * A workout saved before this was kept runs on the plan the app runs on.
+   */
+  readonly plan?: Plan;
   /** Superset blocks interleave by set (A1, B1, A2, B2), then straight sets follow. */
   readonly order: readonly SetSlot[];
   /** Sets are logged in `order`: `logged[i]` is the set done for `order[i]`. */
@@ -47,7 +52,7 @@ export const startWorkout = (prescription: Prescription, plan: Plan): InProgress
       exercises.filter((e) => setIndex < e.targetSets).map((e) => ({ exerciseId: e.exerciseId, setIndex, block })),
     ).flat(),
   );
-  return { version: 1, prescription, order, logged: [], tags: [] };
+  return { version: 1, prescription, plan, order, logged: [], tags: [] };
 };
 
 /** Logs the set for the next slot. Throws a RangeError for a set the engine would reject, or an RIR above `MAX_LOGGED_RIR`. */

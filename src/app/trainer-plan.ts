@@ -51,11 +51,20 @@ export const parseFeedActivePlan = (body: unknown): ActivePlan | null | undefine
 
 /**
  * What the feed's answer changes on `screen`, or null for nothing. Like a new build (auto-update.ts), it lands at once
- * between workouts and waits through a workout and its finished screen, so a workout never swaps its moves. A revision is
+ * between workouts and waits through a workout and its finished screen, so a workout never swaps its moves. It also
+ * lands when it is already shown but `stored`, the id IndexedDB holds, differs: the last write failed. A revision is
  * never edited, so the same id is the same plan.
  */
-export const planUpdate = (shown: ActivePlan | null, answer: ActivePlan | null | undefined, screen: Screen): { readonly plan: ActivePlan | null } | null =>
-  answer === undefined || !BETWEEN_WORKOUTS.has(screen) || answer?.id === shown?.id ? null : { plan: answer };
+export const planUpdate = (
+  shown: ActivePlan | null,
+  stored: string | null,
+  answer: ActivePlan | null | undefined,
+  screen: Screen,
+): { readonly plan: ActivePlan | null } | null => {
+  if (answer === undefined || !BETWEEN_WORKOUTS.has(screen)) return null;
+  const id = answer?.id ?? null;
+  return id === (shown?.id ?? null) && id === stored ? null : { plan: answer };
+};
 
 /** The week the plan sets. A plan with no minimum keeps the default one. */
 export const weekOf = (active: ActivePlan | null): WeekSettings =>

@@ -114,28 +114,34 @@ describe("planUpdate", () => {
   const holding: readonly Screen[] = ["loading", "failed", "sign-in", "setup", "active", "finished"];
 
   test("a new plan lands at once on a screen between workouts", () => {
-    for (const screen of between) expect(planUpdate(first, second, screen)).toEqual({ plan: second });
-    expect(planUpdate(null, first, "week")).toEqual({ plan: first });
+    for (const screen of between) expect(planUpdate(first, "rev-1", second, screen)).toEqual({ plan: second });
+    expect(planUpdate(null, null, first, "week")).toEqual({ plan: first });
   });
 
   test("a new plan waits through the workout, its finished screen and loading, then lands on This Week", () => {
-    for (const screen of holding) expect(planUpdate(first, second, screen)).toBeNull();
-    expect(planUpdate(first, second, "week")).toEqual({ plan: second });
+    for (const screen of holding) expect(planUpdate(first, "rev-1", second, screen)).toBeNull();
+    expect(planUpdate(first, "rev-1", second, "week")).toEqual({ plan: second });
   });
 
   test("a successful read with no active plan clears to the built-in plan, also only between workouts", () => {
-    expect(planUpdate(first, null, "week")).toEqual({ plan: null });
-    expect(planUpdate(first, null, "active")).toBeNull();
-    expect(planUpdate(null, null, "week")).toBeNull();
+    expect(planUpdate(first, "rev-1", null, "week")).toEqual({ plan: null });
+    expect(planUpdate(first, "rev-1", null, "active")).toBeNull();
+    expect(planUpdate(null, null, null, "week")).toBeNull();
   });
 
   test("the same revision read again changes nothing", () => {
-    expect(planUpdate(first, parsed(), "week")).toBeNull();
+    expect(planUpdate(first, "rev-1", parsed(), "week")).toBeNull();
+  });
+
+  test("an answer already shown is written again while the device holds another, so a failed write is retried", () => {
+    expect(planUpdate(null, "rev-1", null, "week")).toEqual({ plan: null });
+    expect(planUpdate(first, null, parsed(), "week")).toEqual({ plan: parsed() });
+    expect(planUpdate(null, "rev-1", null, "active")).toBeNull();
   });
 
   test("no answer, a failed read or a malformed plan, keeps the plan shown", () => {
-    expect(planUpdate(first, undefined, "week")).toBeNull();
-    expect(planUpdate(null, undefined, "week")).toBeNull();
+    expect(planUpdate(first, "rev-1", undefined, "week")).toBeNull();
+    expect(planUpdate(null, null, undefined, "week")).toBeNull();
   });
 });
 

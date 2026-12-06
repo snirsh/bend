@@ -174,7 +174,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const session: SessionApi = {
     ...base,
     // A new workout is between workouts too: Start next session on Finished does not wait for This Week.
-    startNext: () => base.startNext(planUpdate(base.active, offered, "week")),
+    startNext: () => base.startNext(planUpdate(base.active, base.storedId, offered, "week")),
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
     signIn: offerSignIn,
     // Every way of finishing stops the rest, starts the cooldown and sends the session.
@@ -202,11 +202,11 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   // Before paint, so This Week never shows the old plan for a frame once a workout is done.
-  const { active, applyPlan } = base;
+  const { active, storedId, applyPlan } = base;
   useLayoutEffect(() => {
-    const update = planUpdate(active, offered, screen);
+    const update = planUpdate(active, storedId, offered, screen);
     if (update) applyPlan(update.plan);
-  }, [active, offered, screen, applyPlan]);
+  }, [active, storedId, offered, screen, applyPlan]);
   // Up next can swap one preview for another, which is a new screen for focus and taps.
   const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
   useHeadingFocus(screenKey);

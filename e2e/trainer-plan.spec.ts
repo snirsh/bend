@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  failPlanDeletes,
   feedRead,
   logPrefilled,
   mockServer,
@@ -7,6 +8,7 @@ import {
   openWorkout,
   planRevision,
   savedPlanId,
+  storePlan,
   swappableFeed,
   tab,
   todayCard,
@@ -130,4 +132,62 @@ test("a plan held through a workout applies when Start next session starts the n
   await page.getByRole("button", { name: "Start next session" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Split squat" })).toBeVisible();
   await expect.poll(() => savedPlanId(page)).toBe("rev-2");
+});
+
+test("a resumed workout keeps the plan it started from when the device has since stored another", async ({ page }) => {
+  await mockServer(page, "signed-in", withPlan(FIRST));
+  await openWeek(page, MONDAY);
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat/, /^Push-up/]);
+  await openWorkout(page);
+  await logPrefilled(page);
+  await expect(page.getByText("kg · ±2", { exact: true })).toBeVisible();
+
+  // Another tab stores a revision that renames the move and steps it by 2.5 kg.
+  const other = {
+    ...FIRST,
+    id: "rev-3",
+    plan: { ...FIRST.plan, catalog: FIRST.plan.catalog.map((e) => ({ ...e, name: `${e.name} (other)`, equipment: "barbell" })) },
+  };
+  await storePlan(page, other);
+  await page.reload();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  await expect(page.getByText("kg · ±2", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(page.locator(".saved li span").first()).toHaveText("Goblet squat");
+
+  // The feed's plan applies after the workout, as any plan that arrived during it.
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat2/, /^Push-up2/]);
+});
+
+test("a plan the feed withdrew stays gone: a failed removal is retried on the next read, and an offline start never brings it back", async ({ page, context }) => {
+  await mockServer(page, "signed-in");
+  const answer = await swappableFeed(page, withPlan(FIRST));
+  await openWeek(page, MONDAY);
+  await expect(todayMoves(page)).toHaveText([/^Goblet squat/, /^Push-up/]);
+  await expect.poll(() => savedPlanId(page)).toBe("rev-1");
+
+  await failPlanDeletes(page);
+  answer(trainerFeed(NOTE));
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await expect(page.getByText("New plan from next session.")).toBeVisible();
+  await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
+  expect(await savedPlanId(page)).toBe("rev-1");
+
+  // Started offline, the copy whose removal failed is not used.
+  let down = true;
+  await page.route("**/api/**", (route) => (down ? route.abort("internetdisconnected") : route.fallback()));
+  await page.reload();
+  await expect(todayMoves(page).first()).toBeVisible();
+  await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
+
+  // Online again, the next answer with no plan removes it.
+  down = false;
+  await page.reload();
+  await expect.poll(() => savedPlanId(page)).toBeNull();
+  await expect(todayMoves(page).filter({ hasText: "Goblet squat" })).toHaveCount(0);
 });
