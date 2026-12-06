@@ -30,6 +30,7 @@ export const historyLine = (auth: Auth, status: SyncStatus, total: number, sheet
       const count = total > 0 ? `${plural(total, "session")}${sheets > 0 ? ` · ${sheets} from your spreadsheet` : ""}` : "No sessions yet.";
       const then = (more: string) => `${count}${total > 0 ? "." : ""} ${more}`;
       if (sheet.state === "failed") return { text: then("Spreadsheet history couldn’t load."), action: "retry" };
+      if (sheet.state === "unsaved") return { text: then("Spreadsheet history couldn’t be saved on this device."), action: "retry" };
       if (sheet.state === "loading" || sheet.state === "idle") return { text: then("Loading spreadsheet history…") };
       if (sheet.truncated) return { text: then("Some spreadsheet sessions didn’t fit.") };
       return { text: total === 0 && status.complete ? "No sessions yet. Your history is up to date." : count };

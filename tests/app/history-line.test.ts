@@ -26,6 +26,10 @@ describe("historyLine", () => {
     });
     expect(historyLine(signedIn, ok(true), 0, 0, sheet("failed"))).toEqual({ text: "No sessions yet. Spreadsheet history couldn’t load.", action: "retry" });
     expect(historyLine(signedIn, ok(true), 0, 0, sheet("idle"))).toEqual({ text: "No sessions yet. Loading spreadsheet history…" });
+    expect(historyLine(signedIn, ok(true), 4, 3, sheet("unsaved"))).toEqual({
+      text: "4 sessions · 3 from your spreadsheet. Spreadsheet history couldn’t be saved on this device.",
+      action: "retry",
+    });
     expect(historyLine(signedIn, ok(true), 600, 500, sheet("loaded", true))).toEqual({
       text: "600 sessions · 500 from your spreadsheet. Some spreadsheet sessions didn’t fit.",
     });

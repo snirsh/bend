@@ -170,6 +170,50 @@ test("spreadsheet history that cannot load is said apart: the app's history load
   await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet");
 });
 
+test("a spreadsheet read still out holds up nothing: a workout finished meanwhile uploads before it answers", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  const server = await serverSessions(page, ROWS());
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/sessions/spreadsheet",
+    async (route) => {
+      asked++;
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/");
+  await openProgress(page);
+  await expect.poll(() => asked).toBe(1);
+  await tab(page, "Today").click();
+  await openWorkout(page);
+  await finishEarly(page);
+  await expect.poll(() => server.posts.length).toBe(1);
+  release();
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet");
+});
+
+test("a spreadsheet copy that cannot be stored on this device is said, with Retry", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  await serverSessions(page, ROWS());
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+      if (key === "spreadsheet") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      return put.call(this, value, key);
+    };
+  });
+  await page.goto("/");
+  await openProgress(page);
+  await expect(historyLine(page).getByRole("status")).toHaveText("4 sessions · 3 from your spreadsheet. Spreadsheet history couldn’t be saved on this device.");
+  await expect(historyLine(page).getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(page.locator(".history-row").filter({ hasText: "Spreadsheet" })).toHaveCount(3);
+});
+
 test("spreadsheet history read once is stored: after a reload with its endpoint failing, Progress still lists it", async ({ page }) => {
   await mockServer(page, "signed-in");
   await serverSessions(page, ROWS());
