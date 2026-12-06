@@ -1,4 +1,5 @@
 import type { ExerciseId, LoggedSession, LoggedSet, Plan, PrescribedExercise, Prescription, SessionTag } from "../engine/types.ts";
+import { hitsTarget } from "../engine/progression.ts";
 import { setProblem } from "../engine/validate.ts";
 
 export type SetSlot = {
@@ -94,6 +95,20 @@ export const upNext = (s: InProgress, history: readonly LoggedSession[]): UpNext
     last: sameSet ?? previous?.at(-1) ?? null,
   };
 };
+
+/** A move of the day with the sets logged for it so far, each judged against the move's target. */
+export type DayMove = {
+  readonly exercise: PrescribedExercise;
+  readonly sets: readonly { readonly set: LoggedSet; readonly hit: boolean }[];
+};
+
+/** Every move of the day in the order the workout runs them. */
+export const dayMoves = (s: InProgress): DayMove[] =>
+  [...new Set(s.order.map((o) => o.exerciseId))].flatMap((id) =>
+    s.prescription.exercises
+      .filter((e) => e.exerciseId === id)
+      .map((exercise) => ({ exercise, sets: loggedFor(s, id).map((set) => ({ set, hit: hitsTarget(set, exercise, s.prescription.mode) })) })),
+  );
 
 /** The session to save, keeping only exercises with a logged set. `null` when nothing was logged. */
 export const toLoggedSession = (s: InProgress): LoggedSession | null => {

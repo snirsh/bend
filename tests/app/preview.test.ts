@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { nextSession } from "../../src/engine/prescribe.ts";
+import { nextSession, prescribeDay } from "../../src/engine/prescribe.ts";
 import type { LoggedSession, Plan, SessionLetter } from "../../src/engine/types.ts";
 import type { MovementCue } from "../../src/app/cues.ts";
-import { nextPreview, previewDay, todaysStart, type DayPreview } from "../../src/app/preview.ts";
+import { nextPreview, nextTargets, previewDay, todaysStart, type DayPreview } from "../../src/app/preview.ts";
 import type { TrainerNote } from "../../src/app/trainer-notes.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
@@ -193,5 +193,38 @@ describe("nextPreview", () => {
 
   test("when the engine refuses the history and every tile is done there is nothing to open", () => {
     expect(next([on(SUNDAY, "A"), on(MONDAY, "B"), on(TUESDAY, "C"), on(FRIDAY_9, "A")], WEDNESDAY)).toBeNull();
+  });
+});
+
+describe("nextTargets", () => {
+  // Session A just finished on day 6: bench at the top of its range, row inside it, RDL short of its bottom.
+  const before = [a(0), session(day(2), "B"), session(day(4), "C")];
+  const finished = session(day(6), "A", [
+    ex(ids.bench, same(3, 60, 10, 2)),
+    ex(ids.row, [...same(2, 50, 10, 2), { weight: 50, reps: 9, rir: 2 }]),
+    ex(ids.rdl, same(1, 80, 4, 1)),
+  ]);
+  const history = [...before, finished];
+  const targets = (h: readonly LoggedSession[], s = finished) =>
+    nextTargets(h, fixturePlan, s, day(6)).map(({ exerciseId, weight, targetReps, targetSets }) => [exerciseId, weight, targetReps, targetSets]);
+
+  test("gives each finished move its next target from history that holds the finished session", () => {
+    expect(targets(history)).toEqual([
+      [ids.bench, 62.5, 8, 3],
+      [ids.row, 50, 10, 3],
+      [ids.rdl, 80, 5, 3],
+    ]);
+  });
+
+  test("is the engine's own prescription for that day, limited to the moves the session logged", () => {
+    const onlyBench = session(day(6), "A", [ex(ids.bench, same(3, 60, 10, 2))]);
+    const withBench = [...before, onlyBench];
+    expect(nextTargets(withBench, fixturePlan, onlyBench, day(6))).toEqual(
+      prescribeDay(withBench, fixturePlan, day(6), "A").exercises.filter((e) => e.exerciseId === ids.bench),
+    );
+  });
+
+  test("is empty when the engine refuses the history: a session dated after today", () => {
+    expect(targets([...history, session(day(9), "B")])).toEqual([]);
   });
 });

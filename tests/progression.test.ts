@@ -5,6 +5,7 @@ import { fixturePlan, ids } from "./fixtures/plan.ts";
 import { day, ex, rough, same, session, sets } from "./fixtures/history.ts";
 import type { LoggedSet } from "../src/engine/types.ts";
 import { pick } from "./helpers.ts";
+import { hitsTarget } from "../src/engine/progression.ts";
 
 // Bench: barbell (+2.5 kg), 3 x 8-10, on day A. Sessions are logged as "C" so the next day is A.
 const b = (n: number, s: ReturnType<typeof sets>): LoggedSession => session(day(n), "C", [ex(ids.bench, s)]);
@@ -136,4 +137,43 @@ describe("logged history is validated", () => {
       expect(() => nextSession([b(0, c.sets)], fixturePlan, day(2))).not.toThrow();
     });
   }
+});
+
+describe("hit or miss against the target (bench 8-10)", () => {
+  const range = { min: 8, max: 10 };
+  const at = (weight: number | null, targetReps: number) => ({ weight, targetReps, repRange: range });
+  const set = (weight: number, reps: number, rir: number): LoggedSet => ({ weight, reps, rir });
+
+  test.each([
+    ["the target reps exactly, RIR not asked below the top", set(60, 9, 4), at(60, 9), true],
+    ["more reps than the target", set(60, 10, 3), at(60, 9), true],
+    ["heavier than the target", set(62.5, 9, 2), at(60, 9), true],
+    ["one rep short", set(60, 8, 2), at(60, 9), false],
+    ["the reps at a lighter weight", set(57.5, 9, 2), at(60, 9), false],
+    ["no weight prescribed yet: reps alone, reached", set(20, 8, 2), at(null, 8), true],
+    ["no weight prescribed yet: reps alone, short", set(20, 7, 2), at(null, 8), false],
+    ["the top of the range at RIR 2", set(60, 10, 2), at(60, 10), true],
+    ["the top of the range at RIR 0", set(60, 10, 0), at(60, 10), true],
+    ["the top of the range at RIR 3, which does not move the weight up", set(60, 10, 3), at(60, 10), false],
+  ] as const)("%s", (_label, logged, target, hit) => {
+    expect(hitsTarget(logged, target, "normal")).toBe(hit);
+  });
+
+  test.each(["deload", "bridge"] as const)("in a %s, which progression does not count, the top of a fixed range hits at any RIR", (mode) => {
+    const fixed = { weight: 40, targetReps: 5, repRange: { min: 5, max: 5 } };
+    expect(hitsTarget(set(40, 5, 5), fixed, mode)).toBe(true);
+    expect(hitsTarget(set(40, 5, 5), fixed, "normal")).toBe(false);
+    expect(hitsTarget(set(40, 4, 1), fixed, mode)).toBe(false);
+  });
+
+  test("a session that hits every top-of-range target is the one the engine moves up, and one RIR miss holds it", () => {
+    const target = at(60, 10);
+    const hitAll = sets([60, 10, 2], [60, 10, 1], [60, 10, 2]);
+    const oneHigh = sets([60, 10, 2], [60, 10, 2], [60, 10, 3]);
+    expect(hitAll.every((s) => hitsTarget(s, target, "normal"))).toBe(true);
+    expect(oneHigh.every((s) => hitsTarget(s, target, "normal"))).toBe(false);
+    const bench = (history: LoggedSession[]) => nextSession(history, fixturePlan, day(2)).exercises.find((e) => e.exerciseId === ids.bench)?.weight;
+    expect(bench([b(0, hitAll)])).toBe(62.5);
+    expect(bench([b(0, oneHigh)])).toBe(60);
+  });
 });
