@@ -986,7 +986,7 @@ button:disabled {
 .note-card .card-head {
   color: var(--lime);
 }
-.btn-secondary:disabled {
+.plan-card .btn-secondary:disabled {
   color: var(--muted);
 }
 .plan-body {

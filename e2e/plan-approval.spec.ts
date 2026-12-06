@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { mockServer, openWeek, PLAN_QUESTION_ID, planApprovalFeed, todayCard } from "./helpers.ts";
+import { mockServer, openWeek, PLAN_QUESTION_ID, planApprovalFeed, tab, todayCard, weekHeading } from "./helpers.ts";
 
 // Sunday 2026-01-04 with nothing logged. The trainer proposed a plan from the week of Jan 11 and asks Snir to approve it.
 const SUNDAY = "2026-01-04";
@@ -41,10 +41,8 @@ test("an open plan change shows on This Week after the Today card, with what it 
   await serve(page, stored);
   await openWeek(page, SUNDAY);
   await expect(card(page)).toBeVisible();
-  await expect(card(page).locator(".plan-body")).toHaveText([
-    "Switch to the new plan from next week?",
-    "Three sessions held for four weeks.\nTime to add a day of rest between them.",
-  ]);
+  await expect(card(page).getByText("Switch to the new plan from next week?", { exact: true })).toBeVisible();
+  await expect(card(page).getByText("Three sessions held for four weeks.\nTime to add a day of rest between them.", { exact: true })).toBeVisible();
   await expect(card(page).getByRole("listitem")).toHaveText(["StartsWeek of Jan 11", "Training daysSun, Tue, Thu", "Sessions a week3"]);
   await expect(accept(page)).toBeEnabled();
   await expect(reject(page)).toBeEnabled();
@@ -85,13 +83,27 @@ for (const [verdict, button, line] of [
   });
 }
 
-test("a failed answer shows an error and brings the buttons back", async ({ page }) => {
-  const seen = await serve(page, () => ({ status: 500, json: { error: "boom" } }));
+test("an answered card takes no focus when This Week opens again: the Today tab focuses its heading", async ({ page }) => {
+  await serve(page, stored);
   await openWeek(page, SUNDAY);
   await accept(page).click();
+  await expect(card(page).getByRole("status")).toBeFocused();
+  await tab(page, "History").click();
+  await expect(weekHeading(page)).toHaveCount(0);
+  await tab(page, "Today").click();
+  await expect(card(page).getByRole("status")).toHaveText("Accepted. Your trainer can now switch to this plan.");
+  await expect(weekHeading(page)).toBeFocused();
+});
+
+test("a failed answer shows an error and brings the buttons back, with focus on the one pressed", async ({ page }) => {
+  const seen = await serve(page, () => ({ status: 500, json: { error: "boom" } }));
+  await openWeek(page, SUNDAY);
+  await accept(page).focus();
+  await page.keyboard.press("Enter");
   await expect(card(page).getByRole("alert")).toHaveText("Your answer was not sent. Try again.");
   await expect(accept(page)).toBeEnabled();
   await expect(reject(page)).toBeEnabled();
+  await expect(accept(page)).toBeFocused();
   expect(seen.posted).toEqual([{ questionId: PLAN_QUESTION_ID, body: "accept" }]);
 });
 

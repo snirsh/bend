@@ -217,11 +217,19 @@ const PlanChange = ({ approval, verdict, onAnswer }: { approval: PlanApproval; v
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const done = useRef<HTMLParagraphElement>(null);
-  // The answered button is gone, so focus moves to the line that replaces it.
+  // The button pressed, until its answer settles. Disabled while sending, it lost focus: focus goes back to it on a failure,
+  // and to the line that replaces both on success. A card already answered when This Week opens takes no focus.
+  const pressed = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
+    if (sending || !pressed.current) return;
     if (verdict) done.current?.focus();
-  }, [verdict]);
-  const send = async (answer: Verdict) => {
+    else if (failed) pressed.current.focus();
+    // An effect of a render from before the tap can run after it: it settles nothing, so it keeps the button.
+    else return;
+    pressed.current = null;
+  }, [sending, failed, verdict]);
+  const send = async (answer: Verdict, button: HTMLButtonElement) => {
+    pressed.current = button;
     setSending(true);
     setFailed(false);
     const ok = await onAnswer(approval, answer);
@@ -263,10 +271,22 @@ const PlanChange = ({ approval, verdict, onAnswer }: { approval: PlanApproval; v
             </p>
           )}
           {!online && <p className="card-empty">Connect to answer.</p>}
-          <button className="btn btn-primary" type="button" aria-label="Accept plan change" disabled={sending || !online} onClick={() => void send("accept")}>
+          <button
+            className="btn btn-primary"
+            type="button"
+            aria-label="Accept plan change"
+            disabled={sending || !online}
+            onClick={(e) => void send("accept", e.currentTarget)}
+          >
             Accept
           </button>
-          <button className="btn btn-secondary" type="button" aria-label="Reject plan change" disabled={sending || !online} onClick={() => void send("reject")}>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            aria-label="Reject plan change"
+            disabled={sending || !online}
+            onClick={(e) => void send("reject", e.currentTarget)}
+          >
             Reject
           </button>
         </>

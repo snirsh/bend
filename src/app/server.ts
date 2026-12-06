@@ -115,13 +115,13 @@ export const sendSessions = async (sessions: readonly LoggedSession[], limit?: A
  * POSTs Snir's answer to a plan-approval question and resolves with the HTTP status. A network failure, or no answer within
  * the time limit, rejects. A 200 counts only with the server's own reply, the stored answer to this question: anything else is 0.
  */
-export const sendAnswer = async (questionId: string, body: "accept" | "reject", limit?: AbortSignal): Promise<number> => {
+export const sendAnswer = async (questionId: string, body: "accept" | "reject"): Promise<number> => {
   const response = await fetch("/api/trainer/answers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ questionId, body }),
     credentials: "same-origin",
-    signal: limit ?? AbortSignal.timeout(REQUEST_MS),
+    signal: AbortSignal.timeout(REQUEST_MS),
   });
   if (response.status !== 200) return response.status;
   const reply: unknown = await response.json().catch(() => undefined);
