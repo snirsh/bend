@@ -2,6 +2,7 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
+import type { Screen } from "../auto-update.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
@@ -109,7 +110,7 @@ type View =
   | { readonly kind: "progress"; readonly returnSession?: string }
   | { readonly kind: "session"; readonly key: string };
 
-export const App = () => {
+export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void }) => {
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
@@ -142,7 +143,8 @@ export const App = () => {
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
   const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
   const progress = useProgress(auth, progressVisit);
-  const screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
+  const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
+  useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   useHeadingFocus(screen);
   useDropCarriedTap(screen);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.

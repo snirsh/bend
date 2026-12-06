@@ -37,5 +37,13 @@ self.addEventListener("fetch", (event) => {
   // The API is live data: never answer it from the cache or let a stale build's worker touch it.
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
   const key = request.mode === "navigate" ? "/index.html" : request;
-  event.respondWith(caches.match(key, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit ?? fetch(request)));
+  const options = { ignoreSearch: true, ignoreVary: true };
+  // This build's cache first: the kept previous cache also holds an /index.html, and caches.match would answer with it.
+  event.respondWith(
+    caches
+      .open(CACHE)
+      .then((cache) => cache.match(key, options))
+      .then((hit) => hit ?? caches.match(key, options))
+      .then((hit) => hit ?? fetch(request)),
+  );
 });
