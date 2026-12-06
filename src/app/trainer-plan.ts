@@ -55,13 +55,8 @@ export const parseFeedActivePlan = (body: unknown): ActivePlan | null | undefine
  */
 export type StoredPlan = { readonly kind: "plan"; readonly plan: ActivePlan } | { readonly kind: "none" };
 
-/** The plan in a stored record, or null for none or no record. Throws for a record that does not parse: it is not none. */
-export const storedPlan = (v: unknown): ActivePlan | null => {
-  if (v === undefined || (isRecord(v) && v.kind === "none")) return null;
-  const plan = isRecord(v) && v.kind === "plan" ? parseActivePlan(v.plan) : null;
-  if (!plan) throw new Error("the stored trainer plan does not parse");
-  return plan;
-};
+/** The plan in a stored record, or null for none, no record, or one that does not parse. */
+export const storedPlan = (v: unknown): ActivePlan | null => (isRecord(v) && v.kind === "plan" ? parseActivePlan(v.plan) : null);
 
 /**
  * Whether `screen` shows `latest`, the last plan a feed read gave, in place of `shown`. Like a new build (auto-update.ts),

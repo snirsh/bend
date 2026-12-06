@@ -4,6 +4,7 @@ import type { Screen } from "../../src/app/auto-update.ts";
 import { openStore } from "../../src/app/storage.ts";
 import { parseFeedActivePlan, showsLatest, weekOf, type ActivePlan } from "../../src/app/trainer-plan.ts";
 import { today } from "../../src/app/today.ts";
+import { plan as builtIn } from "../../src/plan/plan.ts";
 import { startPhase, type Phase } from "../../src/app/ui/useSession.ts";
 import { DEFAULT_WEEK } from "../../src/plan/week.ts";
 
@@ -187,18 +188,11 @@ describe("the plan stored on the device", () => {
     );
   });
 
-  test("a stored value that no longer parses fails to load, unlike none, and the next read's answer replaces it", async () => {
+  test("a stored value that no longer parses loads as none, and the next read's answer replaces it", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
     await putRaw(idb, { kind: "plan", plan: { id: "rev-1", plan: { catalog: "nope" } } });
-    expect(
-      await quietly(() =>
-        store.loadPlan().then(
-          () => "loaded",
-          () => "failed",
-        ),
-      ),
-    ).toBe("failed");
+    expect(await quietly(() => store.loadPlan())).toBeNull();
     await store.recordPlan(first);
     expect(await store.loadPlan()).toEqual(first);
     expect(await store.loadHistory()).toEqual([]);
@@ -223,7 +217,7 @@ describe("startPhase", () => {
   test("with no trainer plan it starts on the built-in one, and it starts nothing during a workout", () => {
     const started = startPhase({ kind: "week", history: [] }, null);
     if (started.kind !== "active") throw new Error("the workout should start");
-    expect(started.workout.plan?.catalog).not.toContainEqual(first.plan.catalog[0]);
+    expect(started.workout.plan).toBe(builtIn);
     expect(startPhase(started, second)).toBe(started);
   });
 });

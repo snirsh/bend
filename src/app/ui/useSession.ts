@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nextSession } from "../../engine/prescribe.ts";
 import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/types.ts";
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
@@ -95,11 +95,6 @@ export const useSession = () => {
   const week = useMemo(() => weekOf(active), [active]);
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
-  // The plan a new workout starts on, for updates that land after the render they came from, such as an import's.
-  const planNow = useRef(applied);
-  useLayoutEffect(() => {
-    planNow.current = applied;
-  }, [applied]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const failed = (what: string) => (e: unknown) =>
     setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. Try again before closing the app.`);
@@ -225,8 +220,8 @@ export const useSession = () => {
     if (phase.kind !== "week" && phase.kind !== "finished") return;
     savingNow.current = false;
     setActive(latest);
-    setPhase(startPhase(phase, latest));
-  }, [phase, latest]);
+    setPhase((now) => startPhase(now, latest));
+  }, [phase.kind, latest]);
 
   /** Back to this week. With sets logged, the way out is Finish early. */
   const home = useCallback(() => {
@@ -261,7 +256,7 @@ export const useSession = () => {
           if (now.kind === "loading" || now.kind === "failed") return now;
           if (now.kind !== "active" || now.workout.logged.length > 0 || savingNow.current) return { ...now, history };
           try {
-            return { kind: "active", history, workout: fresh(history, planNow.current) };
+            return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
           } catch {
             // The engine refuses the history (the clock moved back past a session): This Week shows why.
             return { kind: "week", history };
