@@ -3,11 +3,13 @@ import savedV1 from "../tests/fixtures/in-progress-v1.json" with { type: "json" 
 import {
   GYM_DAY,
   gymPlan,
+  holdWrites,
   importBackup,
   logSetButton,
   mockServer,
   openWorkout,
   planRevision,
+  releaseWrites,
   repsInput,
   savedHistory,
   savedPlanId,
@@ -32,10 +34,10 @@ const more = (page: Page, name: string) => page.getByRole("button", { name: `Mor
 const sheet = (page: Page) => page.getByRole("dialog");
 const upNext = (page: Page) => page.locator(".set-card h2");
 
-const begin = async (page: Page) => {
+const begin = async (page: Page, plan: unknown = gymPlan()) => {
   await page.clock.setFixedTime(GYM_DAY);
   await mockServer(page, "signed-in");
-  const answer = await swappableFeed(page, { ...trainerFeed(), activePlan: gymPlan() });
+  const answer = await swappableFeed(page, { ...trainerFeed(), activePlan: plan });
   await serverSessions(page, [MONDAY_A]);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -455,4 +457,70 @@ test("a workout saved by a newer app does not open, and stays stored for that ap
   await page.reload();
   await expect(page.getByRole("alert")).toHaveText(/save version 3.*Update the app/);
   expect(await savedWorkout(page)).toEqual(newer);
+});
+
+test("the same change made twice is said twice: opening the sheet clears the last message", async ({ page }) => {
+  await begin(page);
+  const status = page.locator("main > p.sr[role=status]");
+  for (let i = 0; i < 2; i++) {
+    await more(page, "Push-up").click();
+    await expect(status).toHaveText("");
+    await page.getByRole("button", { name: "Add a set" }).click();
+    await expect(status).toHaveText("Set added to Push-up.");
+  }
+  await expect(chips(page, "Push-up")).toHaveCount(4);
+});
+
+test("a change while the session is being saved is refused in the sheet, which says so and stays open", async ({ page }) => {
+  await begin(page);
+  for (const [w, r] of [
+    [26, 12],
+    [26, 12],
+    [10, 10],
+    [10, 10],
+    [20, 11],
+    [20, 11],
+  ] as const)
+    await logAs(page, w, r);
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(sheet(page).getByRole("alert")).toHaveText("Not changed: the session is being saved. Try again once it has saved.");
+  await expect(sheet(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await releaseWrites(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Session B saved" })).toBeVisible();
+  const today = (await savedHistory(page)).find((s) => s.date === "2026-01-07");
+  expect(today?.exercises.find((e) => e.exerciseId === "push-up")?.sets).toHaveLength(2);
+});
+
+test("the swap picker shows the sets the swap keeps, with the new move's own weight and reps", async ({ page }) => {
+  const plan = gymPlan();
+  await begin(page, { ...plan, plan: { ...plan.plan, catalog: plan.plan.catalog.map((e) => (e.id === "split-squat" ? { ...e, sets: 4 } : e)) } });
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Swap for another move" }).click();
+  const choice = sheet(page).getByRole("button", { name: /^Split squat/ });
+  await expect(choice).toContainText("16 kg × 11 × 2");
+  await choice.click();
+  await expect(move(page, "Split squat")).toContainText("16 kg × 11 × 2");
+  await expect(chips(page, "Split squat")).toHaveCount(2);
+});
+
+test("a set logged and taken back leaves the workout as it started: an import prescribes it again, and a reload lands on This Week", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Undo last set" }).click();
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(0);
+  // Tuesday's B makes today C: the workout is prescribed again, and the B one stored before is not resumed.
+  await importBackup(page, {
+    app: "bend",
+    schemaVersion: 1,
+    exportedAt: "2026-01-07T12:00:00.000Z",
+    sessions: [{ date: "2026-01-06", letter: "B", tags: [], exercises: [{ exerciseId: "push-up", sets: [{ weight: 10, reps: 10, rir: 2 }] }] }],
+  });
+  await expect(page.getByText(/^session C/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
 });

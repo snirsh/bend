@@ -1,5 +1,5 @@
 import type { LoggedSet } from "../engine/types.ts";
-import { setProblem } from "../engine/validate.ts";
+import { readPlan, setProblem } from "../engine/validate.ts";
 import { isRecord } from "./reads.ts";
 import type { InProgress, SetSlot } from "./workout.ts";
 
@@ -63,7 +63,14 @@ export const readInProgress = (v: unknown): InProgress | null => {
   ) {
     throw damaged;
   }
-  // Checked above as far as a stored session, the set card and the day list read it; the plan snapshot was parsed when stored.
-  const workout = v as unknown as InProgress;
+  // A workout saved before workouts kept their plan has none, and runs on the app's own plan (useSession).
+  let plan;
+  try {
+    plan = v.plan === undefined ? undefined : readPlan(v.plan, "plan");
+  } catch {
+    throw damaged;
+  }
+  // Checked above as far as a stored session, the set card and the day list read it.
+  const workout = { ...(v as unknown as InProgress), ...(plan ? { plan } : {}) };
   return version === 1 ? { ...workout, version: 2, dropped: [] } : workout;
 };

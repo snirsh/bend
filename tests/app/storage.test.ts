@@ -85,6 +85,18 @@ describe("storage", () => {
     expect(await raw()).toEqual(newer);
   });
 
+  test("leaving a workout discards it only while it has no logged set, so a set another tab logged stays", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const logged = logSet(workout(), { weight: 60, reps: 8, rir: 2 });
+    await store.saveInProgress(logged);
+    await store.discardUnlogged();
+    expect(await store.loadInProgress()).toEqual(logged);
+    await store.saveInProgress(workout());
+    await store.discardUnlogged();
+    expect(await store.loadInProgress()).toBeNull();
+  });
+
   test("finishing adds the session and clears the workout in progress together", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);

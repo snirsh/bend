@@ -1602,7 +1602,8 @@ html:has(.app[data-tabs]) {
   border-color: var(--line);
   color: var(--muted);
 }
-.menu .notice {
+.menu .notice,
+.sheet .notice {
   margin: 12px 0 0;
   border-radius: var(--radius-card);
 }

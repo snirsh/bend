@@ -373,9 +373,13 @@ const Active = ({
   const current = next ? cueFor(next.exercise.exerciseId, next.exercise.name) : null;
   // The "more" sheet open on a move, once its chunk has loaded.
   const [sheet, setSheet] = useState<{ readonly Sheet: Sheet; readonly move: ExerciseId } | null>(null);
-  const openSheet = (move: ExerciseId) => void loadSheet().then((m) => setSheet({ Sheet: m.WorkoutSheet, move }));
-  // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it.
+  // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it. Cleared on each open, so
+  // the same change made twice is said twice.
   const [said, setSaid] = useState("");
+  const openSheet = (move: ExerciseId) => {
+    setSaid("");
+    void loadSheet().then((m) => setSheet({ Sheet: m.WorkoutSheet, move }));
+  };
   const sub = !current
     ? ""
     : blockIds.length > 1

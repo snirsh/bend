@@ -32,6 +32,8 @@ export type Store = {
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
+  /** Clears the workout in progress only while it has no logged set, so a set another tab logged is never lost. */
+  discardUnlogged(): Promise<void>;
   /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
   finishSession(session: LoggedSession): Promise<void>;
   /** The client keys the server has acknowledged. */
@@ -170,6 +172,12 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
     clearInProgress: () =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).delete(IN_PROGRESS);
+      }),
+    discardUnlogged: () =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        const state = tx.objectStore(STATE);
+        const stored: unknown = await done(state.get(IN_PROGRESS));
+        if (isRecord(stored) && Array.isArray(stored.logged) && stored.logged.length === 0) state.delete(IN_PROGRESS);
       }),
     finishSession: (session) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {

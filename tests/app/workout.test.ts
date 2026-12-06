@@ -290,6 +290,7 @@ describe("save versions", () => {
     ["a move with no target", { ...v1(), prescription: { ...(v1().prescription as object), exercises: [{ exerciseId: "goblet-squat" }] } }],
     ["a slot for a move not prescribed", { ...v1(), order: [{ exerciseId: "lunge", setIndex: 0, block: 0 }], logged: [] }],
     ["an unknown tag", { ...v1(), tags: ["sore"] }],
+    ["a damaged plan snapshot", { ...v1(), plan: {} }],
   ])("a record with %s is refused, never read as no workout", (_label, record) => {
     expect(() => readInProgress(record)).toThrow(UnreadableWorkout);
   });

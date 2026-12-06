@@ -102,12 +102,19 @@ export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress,
 
 const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
 
-/** Whether the workout is still as it started: nothing logged, tagged or changed. */
-const untouched = (w: InProgress): boolean =>
-  w.logged.length === 0 &&
-  w.tags.length === 0 &&
-  w.dropped.length === 0 &&
-  JSON.stringify(startWorkout(w.prescription, w.plan ?? fallbackPlan).order) === JSON.stringify(w.order);
+/**
+ * Whether the workout is still as it started: nothing logged, tagged or changed. A set logged and taken back leaves it
+ * untouched again. Such a workout is not resumed on load, and an import prescribes it again.
+ */
+const untouched = (w: InProgress): boolean => {
+  try {
+    return (
+      w.logged.length + w.tags.length + w.dropped.length === 0 && JSON.stringify(startWorkout(w.prescription, w.plan ?? fallbackPlan).order) === JSON.stringify(w.order)
+    );
+  } catch {
+    return false;
+  }
+};
 
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
@@ -123,12 +130,12 @@ export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
 };
 
 /**
- * Where the app is on load: a workout saved today resumes, so a reload mid-set lands on the set; otherwise this week. A
- * workout is saved from the lifter's first change to it (a set, a skip, a reorder), and Back clears one with nothing logged.
+ * Where the app is on load: a workout begun today resumes, so a reload mid-set lands on the set; otherwise this week. A
+ * workout has begun once a set, a skip, a swap, a reorder, an added set or a tag changed it from how it started.
  * The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
-  if (saved && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
+  if (saved && saved.prescription.date === today() && !untouched(saved)) return { kind: "active", history, workout: saved };
   nextSession(history, plan, today());
   return { kind: "week", history };
 };
@@ -271,7 +278,7 @@ export const useSession = () => {
   /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
-      if (phase.kind === "active") store?.clearInProgress().catch((e: unknown) => console.warn("bend: the workout left stayed stored.", e));
+      if (phase.kind === "active") store?.discardUnlogged().catch(failed("Leaving the workout", "It may open again on the next load."));
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
   }, [phase, store]);

@@ -40,6 +40,7 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
   const content = useRef<HTMLDivElement>(null);
   const previous = useRef<View | null>(null);
   const done = useRef("");
+  const [refused, setRefused] = useState(false);
   useLayoutEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -54,7 +55,8 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
   const close = () => dialog.current?.close();
   /** Makes the change, closes the sheet, and has `said` read out. */
   const apply = (change: Change, said: string) => {
-    onChange(change);
+    // Refused while the session is being saved: the sheet stays, so the change is not taken for made.
+    if (!onChange(change)) return setRefused(true);
     done.current = said;
     close();
   };
@@ -159,6 +161,11 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
           </button>
         </div>
         <div ref={content}>{body}</div>
+        {refused && (
+          <p className="notice" data-tone="error" role="alert">
+            Not changed: the session is being saved. Try again once it has saved.
+          </p>
+        )}
       </div>
     </dialog>
   );
@@ -259,13 +266,17 @@ const choices = (workout: InProgress, history: readonly LoggedSession[], plan: P
   // A move swapped in can go back to the day's own move.
   const original = workout.dropped.find((d) => d.kind === "swapped" && d.to === from)?.exerciseId;
   const inWorkout = new Set(workout.prescription.exercises.flatMap((e) => (e.exerciseId === original ? [] : [e.exerciseId])));
+  const sets = workout.prescription.exercises.find((e) => e.exerciseId === from)?.targetSets;
   const bridged = new Set(plan.bridgeSwaps.flatMap((s) => (s.from === from ? [s.to] : s.to === from ? [s.from] : [])));
   const chip = (id: ExerciseId): Choice["chip"] => (id === original ? "planned" : bridged.has(id) ? "plan swap" : null);
   return plan.catalog
     .filter((e) => !inWorkout.has(e.id))
     .flatMap((e) => {
       try {
-        return [{ target: prescribeExercise(history, plan, workout.prescription.date, e.id), chip: chip(e.id) }];
+        // The day's own move comes back as it was prescribed; another comes in from its own history, for the sets the swap keeps.
+        const own = e.id === original ? workout.prescription.exercises.find((x) => x.exerciseId === original) : undefined;
+        const target = own ?? { ...prescribeExercise(history, plan, workout.prescription.date, e.id), ...(sets === undefined ? {} : { targetSets: sets }) };
+        return [{ target, chip: chip(e.id) }];
       } catch {
         return [];
       }
