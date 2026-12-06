@@ -1,0 +1,131 @@
+// At 320 × 640, on every screen restyle C covers: nothing scrolls sideways, every visible control is a 44 × 44 px
+// target, and nothing shifts once the screen is on view.
+import { expect, test, type Page } from "@playwright/test";
+import {
+  CHECKINS,
+  HISTORY_SESSIONS,
+  importBackup,
+  logPrefilled,
+  mockServer,
+  mockupHistory,
+  openPreview,
+  openProgress,
+  openWeek,
+  openWorkout,
+  PREVIEW_DAY,
+  PREVIEW_SESSIONS,
+  PROGRESS_DAY,
+  PROGRESS_SESSIONS,
+  progressBody,
+} from "./helpers.ts";
+
+const screens: Record<string, (page: Page) => Promise<void>> = {
+  progress: async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByRole("region", { name: "Trainer review" }).getByRole("listitem")).toHaveCount(3);
+    await expect(page.getByRole("region", { name: "Sleep" })).toBeVisible();
+  },
+  "progress-empty": async (page) => {
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+  },
+  "session-detail": async (page) => {
+    await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Jan 5, Session A, 8 sets" }).click();
+    await expect(page.getByRole("table")).toHaveCount(3);
+  },
+  preview: async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+  },
+  "preview-not-next": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session C, Open");
+    await page.getByRole("button", { name: "Smith squat cues" }).click();
+  },
+  "sign-in": async (page) => {
+    await mockServer(page, "signed-out");
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+  },
+  setup: async (page) => {
+    await mockServer(page, "unregistered");
+    await page.route("**/api/auth/register/options", (route) => route.fulfill({ status: 403, json: { error: "wrong setup token" } }));
+    await page.goto("/");
+    await page.getByLabel("Setup token").fill("synthetic-setup-token-0123");
+    await page.getByRole("button", { name: "Set up passkey" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+  },
+  menu: async (page) => {
+    await mockServer(page, "signed-in");
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Sign out" })).toBeVisible();
+  },
+  "menu-workout": async (page) => {
+    await page.goto("/");
+    await openWorkout(page);
+    await logPrefilled(page);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("button", { name: "Finish early" }).click();
+    await expect(page.getByRole("button", { name: /^Tap again to save/ })).toBeVisible();
+  },
+  "all-logged": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    for (let i = 0; i < 9; i++) await logPrefilled(page);
+    await expect(page.getByRole("heading", { level: 1, name: "All sets logged" })).toBeVisible();
+  },
+};
+
+type Shift = { at: number; value: number };
+
+/** Layout shifts with no input in the 500 ms before them, as CLS counts them, from the start of the page. */
+const recordShifts = (page: Page) =>
+  page.addInitScript(() => {
+    const record: Shift[] = [];
+    (window as unknown as { shifts: Shift[] }).shifts = record;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+        if (!entry.hadRecentInput) record.push({ at: Math.round(entry.startTime), value: entry.value });
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+
+const shiftsSince = (page: Page, since: number) => page.evaluate((since) => (window as unknown as { shifts: Shift[] }).shifts.filter((s) => s.at >= since), since);
+
+const twoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+for (const [name, reach] of Object.entries(screens)) {
+  test(`at 320 × 640, ${name}: no sideways scroll, 44 px controls, no layout shift once on view`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await recordShifts(page);
+    await reach(page);
+    // The frame that swaps the screen in is its arrival, not a shift on it: count from the frame after.
+    await twoFrames(page);
+    const since = await page.evaluate(() => performance.now());
+    // Nothing signals that nothing more will move, so the screen gets a quiet second past the last request.
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(1_000);
+    await twoFrames(page);
+
+    const scroll = await page.evaluate(() => ({ width: document.scrollingElement!.scrollWidth, client: document.scrollingElement!.clientWidth }));
+    expect(scroll.width).toBeLessThanOrEqual(scroll.client);
+
+    // A component's own hidden form input is aria-hidden and out of the tab order: the control is the element beside it.
+    const controls = page.locator("button:visible, input:visible, a:visible, label:visible:has(> input[type=radio])").and(page.locator(':not([aria-hidden="true"])'));
+    expect(await controls.count()).toBeGreaterThan(0);
+    const small: string[] = [];
+    for (const control of await controls.all()) {
+      const box = await control.boundingBox();
+      if (!box || box.width < 44 || box.height < 44) small.push(`${await control.evaluate((el) => el.outerHTML.slice(0, 80))} ${box?.width}×${box?.height}`);
+    }
+    expect(small).toEqual([]);
+
+    expect(await shiftsSince(page, since)).toEqual([]);
+  });
+}
