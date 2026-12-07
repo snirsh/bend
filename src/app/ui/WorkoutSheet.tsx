@@ -1,5 +1,3 @@
-import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from "@ui-sdk/react/number-input";
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { INCREMENTS_KG } from "../../engine/config.ts";
 import { prescribeExercise } from "../../engine/prescribe-exercise.ts";
@@ -8,6 +6,7 @@ import { addSet, editLast, hasAddedToDo, isStarted, lastLogged, move, putBack, r
 import { dayMoves, MAX_LOGGED_RIR, type InProgress } from "../workout.ts";
 import { SWAP } from "./App.tsx";
 import { Target } from "./Dose.tsx";
+import { SetFields, type SetValues } from "./SetStage.tsx";
 import { kg } from "./format.ts";
 
 type Change = (w: InProgress) => InProgress;
@@ -27,8 +26,6 @@ type Props = {
 };
 
 type View = "actions" | "edit" | "swap" | "reorder";
-
-const RIR = Array.from({ length: MAX_LOGGED_RIR + 1 }, (_, i) => String(i));
 
 /** The workout's "more" sheet for one move: undo or edit its last set, add a set, skip, swap, and reorder the moves not started. Loaded on first open. */
 export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClose }: Props) => {
@@ -180,15 +177,16 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
 const EditLast = ({ workout, plan, onSave, onBack }: { workout: InProgress; plan: Plan; onSave: (change: Change) => void; onBack: () => void }) => {
   const last = workout.logged.at(-1);
   const slot = workout.order[workout.logged.length - 1];
-  const [weight, setWeight] = useState<number | null>(last?.weight ?? null);
-  const typed = useRef<number | null>(null);
-  const [reps, setReps] = useState<number | null>(last?.reps ?? null);
-  const [rir, setRir] = useState<string | null>(last ? String(Math.min(last.rir, MAX_LOGGED_RIR)) : null);
-  const ids = { weight: useId(), reps: useId(), rir: useId() };
+  const [values, setValues] = useState<SetValues>({
+    weight: last?.weight ?? null,
+    reps: last?.reps ?? null,
+    rir: last ? String(Math.min(last.rir, MAX_LOGGED_RIR)) : null,
+  });
   if (!last || !slot) return null;
   const equipment = plan.catalog.find((e) => e.id === slot.exerciseId)?.equipment;
   const increment = equipment ? INCREMENTS_KG[equipment] : 2.5;
-  const name = workout.prescription.exercises.find((e) => e.exerciseId === slot.exerciseId)?.name ?? slot.exerciseId;
+  const target = workout.prescription.exercises.find((e) => e.exerciseId === slot.exerciseId);
+  const { weight, reps, rir } = values;
   return (
     <form
       className="stage"
@@ -198,62 +196,14 @@ const EditLast = ({ workout, plan, onSave, onBack }: { workout: InProgress; plan
       }}
     >
       <p className="sheet-sub">
-        {name} · set {slot.setIndex + 1}
+        {target?.name ?? slot.exerciseId} · set {slot.setIndex + 1}
       </p>
-      <label className="big-lab" htmlFor={ids.weight}>
-        Weight
-      </label>
-      <NumberInput
-        value={weight}
-        onValueChange={(value, details) => {
-          // As on the set card: the steppers move by the equipment increment, and a typed weight is kept as typed.
-          if (details.reason === "input-change") typed.current = value;
-          else if (details.reason === "input-commit" && typed.current !== null && value !== null) {
-            details.cancel();
-            setWeight(typed.current);
-            typed.current = null;
-            return;
-          } else typed.current = null;
-          setWeight(value);
-        }}
-        min={increment}
-        max={500}
-        step={increment}
-      >
-        <NumberInputGroup className="big-field">
-          <NumberInputDecrement className="step" aria-label="Decrease weight">
-            −
-          </NumberInputDecrement>
-          <NumberInputControl id={ids.weight} className="big-num" inputMode="decimal" />
-          <NumberInputIncrement className="step" aria-label="Increase weight">
-            +
-          </NumberInputIncrement>
-        </NumberInputGroup>
-      </NumberInput>
-      <label className="big-lab" htmlFor={ids.reps}>
-        Reps
-      </label>
-      <NumberInput value={reps} onValueChange={setReps} min={0} max={100} step={1}>
-        <NumberInputGroup className="big-field">
-          <NumberInputDecrement className="step" aria-label="Decrease reps">
-            −
-          </NumberInputDecrement>
-          <NumberInputControl id={ids.reps} className="big-num" inputMode="numeric" />
-          <NumberInputIncrement className="step" aria-label="Increase reps">
-            +
-          </NumberInputIncrement>
-        </NumberInputGroup>
-      </NumberInput>
-      <span className="big-lab" id={ids.rir}>
-        RIR
-      </span>
-      <SegmentedControl className="rir-seg" value={rir} onValueChange={setRir} aria-labelledby={ids.rir}>
-        {RIR.map((v) => (
-          <SegmentedControlItem key={v} value={v} aria-label={v === String(MAX_LOGGED_RIR) ? `${v} or more` : v}>
-            {v === String(MAX_LOGGED_RIR) ? `${v}+` : v}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      <SetFields
+        values={values}
+        onChange={setValues}
+        increment={increment}
+        hints={{ weight: `kg · ±${kg(increment)}`, reps: target ? `target ${target.targetReps}` : "", rir: "reps in reserve" }}
+      />
       <button className="btn btn-primary" type="submit" disabled={weight === null || reps === null || rir === null}>
         Save set
       </button>

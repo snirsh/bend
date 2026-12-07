@@ -4,6 +4,7 @@ import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { parseSpreadsheet, type Spreadsheet } from "./spreadsheet.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
+import { readInProgress } from "./saved-workout.ts";
 import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
@@ -41,8 +42,11 @@ export type Store = {
   loadInProgress(): Promise<InProgress | null>;
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
-  /** Clears the workout in progress only while it has no logged set, so a set another tab logged is never lost. */
-  discardUnlogged(): Promise<void>;
+  /**
+   * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, so a
+   * set or a change another tab saved since is never lost.
+   */
+  discardIfStill(workout: InProgress): Promise<void>;
   /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
   finishSession(session: LoggedSession): Promise<void>;
   /** The client keys the server has acknowledged. */
@@ -93,6 +97,9 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
+
+/** What the lifter changes in a workout: a stored one and a tab's copy match on these even when the plan was read afresh. */
+const changes = (w: Readonly<Record<string, unknown>> | InProgress): string => JSON.stringify([w.prescription, w.order, w.logged, w.tags, w.dropped ?? []]);
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
 
@@ -177,7 +184,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       }),
     loadInProgress: async () => {
       const stored: unknown = await transact(db, [STATE], "readonly", (tx) => done(tx.objectStore(STATE).get(IN_PROGRESS)));
-      return stored === undefined ? null : (await import("./saved-workout.ts")).readInProgress(stored);
+      return stored === undefined ? null : readInProgress(stored);
     },
     saveInProgress: (workout) =>
       transact(db, [STATE], "readwrite", (tx) => {
@@ -187,11 +194,11 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).delete(IN_PROGRESS);
       }),
-    discardUnlogged: () =>
+    discardIfStill: (workout) =>
       transact(db, [STATE], "readwrite", async (tx) => {
         const state = tx.objectStore(STATE);
         const stored: unknown = await done(state.get(IN_PROGRESS));
-        if (isRecord(stored) && Array.isArray(stored.logged) && stored.logged.length === 0) state.delete(IN_PROGRESS);
+        if (isRecord(stored) && changes(stored) === changes(workout)) state.delete(IN_PROGRESS);
       }),
     finishSession: (session) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {

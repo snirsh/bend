@@ -278,7 +278,7 @@ export const useSession = () => {
   /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
-      if (phase.kind === "active") store?.discardUnlogged().catch(failed("Leaving the workout", "It may open again on the next load."));
+      if (phase.kind === "active") store?.discardIfStill(phase.workout).catch(failed("Leaving the workout", "It may open again on the next load."));
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
   }, [phase, store]);

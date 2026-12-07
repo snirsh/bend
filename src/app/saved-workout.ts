@@ -3,7 +3,7 @@ import { readPlan, setProblem } from "../engine/validate.ts";
 import { isRecord } from "./reads.ts";
 import type { InProgress, SetSlot } from "./workout.ts";
 
-// Reads a stored workout in progress. Its own chunk: storage loads it only when a workout is stored.
+// Reads a stored workout in progress: the boundary where a record from an older or newer app, or a damaged one, comes in.
 
 const ROUGH_NIGHT = "rough-night";
 

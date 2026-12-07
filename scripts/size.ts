@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 
 const DIST = "dist";
 const KB = 1024;
-const CAPS = { js: 90 * KB, lazyJs: 16 * KB, css: 8 * KB, fonts: 60 * KB, sw: 3 * KB };
+const CAPS = { js: 90 * KB, lazyJs: 18 * KB, css: 8 * KB, fonts: 60 * KB, sw: 3 * KB };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {

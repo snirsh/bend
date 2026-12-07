@@ -102,15 +102,20 @@ describe("storage", () => {
     expect((await (await openStore(idb)).loadInProgress())?.logged).toEqual(savedV1.logged);
   });
 
-  test("leaving a workout discards it only while it has no logged set, so a set another tab logged stays", async () => {
+  test("leaving a workout discards it only while the stored one is still that workout, so another tab's set or skip stays", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
-    const logged = logSet(workout(), { weight: 60, reps: 8, rir: 2 });
-    await store.saveInProgress(logged);
-    await store.discardUnlogged();
-    expect(await store.loadInProgress()).toEqual(logged);
-    await store.saveInProgress(workout());
-    await store.discardUnlogged();
+    const left = workout();
+    const otherTabsSet = logSet(left, { weight: 60, reps: 8, rir: 2 });
+    await store.saveInProgress(otherTabsSet);
+    await store.discardIfStill(left);
+    expect(await store.loadInProgress()).toEqual(otherTabsSet);
+    const otherTabsSkip = { ...left, order: left.order.slice(1), dropped: [{ kind: "skipped" as const, exerciseId: left.order[0]!.exerciseId }] };
+    await store.saveInProgress(otherTabsSkip);
+    await store.discardIfStill(left);
+    expect(await store.loadInProgress()).toEqual(otherTabsSkip);
+    await store.saveInProgress(left);
+    await store.discardIfStill(left);
     expect(await store.loadInProgress()).toBeNull();
   });
 
