@@ -103,12 +103,14 @@ export const PastSession = ({ history, session, onBack, onSaved }: Props) => {
       if (result.added === 0) return main.current?.querySelector("h1")?.focus();
       onSaved(sessionKey(logged), "Session added.");
     } catch (e) {
-      setProblem(`The session was not saved: ${e instanceof Error ? e.message : String(e)}. Try again.`);
+      setProblem(`The session was not saved (${e}). Try again.`);
     } finally {
       setSaving(false);
     }
   };
 
+  // Not while Save runs: the session it stores opens next, and an edit made meanwhile would be lost.
+  const toForm = () => saving || setStep({ kind: "form" });
   const described = (error: string | undefined, name: string) => (error ? { "aria-invalid": true, "aria-describedby": `${id}${name}-error` } : {});
   const errorLine = (error: string | undefined | null, name: string) =>
     error && (
@@ -119,12 +121,7 @@ export const PastSession = ({ history, session, onBack, onSaved }: Props) => {
 
   return (
     <>
-      <AppBar
-        meta="add a past session"
-        session={session}
-        back={step.kind === "form" ? onBack : () => setStep({ kind: "form" })}
-        backLabel={step.kind === "form" ? "Progress" : "Back to edit"}
-      />
+      <AppBar meta="add a past session" session={session} back={step.kind === "form" ? onBack : toForm} backLabel={step.kind === "form" ? "Progress" : "Back to edit"} />
       <main className="main past" ref={main}>
         {step.kind === "confirm" ? (
           <>
@@ -147,7 +144,7 @@ export const PastSession = ({ history, session, onBack, onSaved }: Props) => {
                 </button>
               </>
             )}
-            <button className="btn btn-secondary" type="button" onClick={() => setStep({ kind: "form" })}>
+            <button className="btn btn-secondary" type="button" disabled={saving} onClick={toForm}>
               Back to edit
             </button>
           </>

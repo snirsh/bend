@@ -33,14 +33,15 @@ type Intent = "auto" | "paused" | "playing";
 export const play = (stage: HTMLElement, id: string, onView: (view: LoopView) => void): Loop => {
   const raw = MOVES[`../../moves/${id}.json`];
   const move = import.meta.env.DEV ? parseMove(raw, id) : (raw as Move);
+  // Read before the canvas goes in, so a move without its key pose or steps leaves the slot as it was.
+  const keyT = move.keyframes[move.keyPose]!.t;
+  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
   const canvas = document.createElement("canvas");
   canvas.className = "loop-canvas";
   canvas.setAttribute("aria-hidden", "true");
   stage.append(canvas);
   const { width, height } = canvas.getBoundingClientRect();
   const loop = mountLoop(canvas, move, { x: 0, y: 0, w: width, h: height });
-  const keyT = move.keyframes[move.keyPose]!.t;
-  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
   /** The step a loop time belongs to: the last one at or before it, wrapping round the loop. */
   const stepAt = (t: number) => {
     for (let i = stepTs.length - 1; i >= 0; i--) if (stepTs[i]! <= t) return i;

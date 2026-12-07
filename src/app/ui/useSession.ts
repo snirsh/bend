@@ -82,6 +82,18 @@ export const withPulledHistory = (now: Phase, history: readonly LoggedSession[])
   return merged === now.history ? now : { ...now, history: merged };
 };
 
+/**
+ * Stores the sessions not already stored, as Import backup does, and resolves with the history to show and how many it
+ * stored, counted in the write itself, so a session another tab stored in the meantime counts as already here. Once the
+ * write has committed, a history read that fails falls back on the merge, so a stored session never reads as unsaved.
+ */
+export const importSessions = async (store: Pick<Store, "loadHistory" | "addSessions">, sessions: readonly LoggedSession[]) => {
+  // Against what is stored now, not the history on screen, which may be older.
+  const { merged, added } = mergeHistory(await store.loadHistory(), sessions);
+  const stored = await store.addSessions(added);
+  return { history: await store.loadHistory().catch(() => merged), stored };
+};
+
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
@@ -372,10 +384,7 @@ export const useSession = () => {
       try {
         const parsed = parseBackup(await file.text(), today());
         if (!parsed.ok) return { ok: false, message: parsed.error };
-        // Against what is stored now, not the history on screen, which may be older.
-        const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
-        await store.addSessions(added);
-        const history = await store.loadHistory();
+        const { history, stored } = await importSessions(store, parsed.backup.sessions);
         pulled.current = history;
         // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout the lifter
         // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
@@ -389,8 +398,9 @@ export const useSession = () => {
             return { kind: "week", history };
           }
         });
+        const duplicates = parsed.backup.sessions.length - stored;
         const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
-        return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.`, added: added.length };
+        return { ok: true, message: `Imported ${stored} session${stored === 1 ? "" : "s"}${skipped}.`, added: stored };
       } finally {
         importing.current = false;
       }

@@ -192,6 +192,19 @@ describe("effectsOf", () => {
     expect(effects.targets.map((t) => t.after)).toEqual(expect.arrayContaining(nextSession([last, backfill], plan, TODAY).exercises));
   });
 
+  test("a backfill that ends a bridge lists a move whose only change is its RPE", () => {
+    // Twenty days since the last session make today a bridge. A session ten days ago turns it into a deload, which keeps
+    // a never-logged three-set move at two sets of its minimum reps, but without the bridge's RPE 5.
+    const threeSets: Plan = { ...plan, catalog: plan.catalog.map((e) => (e.id === row ? { ...e, sets: 3 } : e)) };
+    const last = logged("2025-12-18", "A", 24, 10);
+    const backfill = logged("2025-12-28", "A", 24, 10);
+    const effects = effectsOf([last], backfill, threeSets, TODAY);
+    if (effects.kind !== "new") throw new Error("expected a new session");
+    const change = effects.targets.find((t) => t.after.exerciseId === row);
+    expect(change && [change.before.targetSets, change.after.targetSets, change.before.weight, change.after.weight]).toEqual([2, 2, null, null]);
+    expect(change && [change.before.targetRpe, change.after.targetRpe]).toEqual([5, undefined]);
+  });
+
   test("a backfill stored after later sessions is read in date order, as the engine reads it", () => {
     // Storage appends, so the backfill comes after Monday. The engine orders by date: no refusal, and Monday stays the last.
     const backfill = logged(FRIDAY_BEFORE, "C", 22, 9);

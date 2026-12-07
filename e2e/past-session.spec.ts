@@ -8,9 +8,11 @@ import {
   importBackup,
   GYM_DAY,
   gymPlan,
+  holdWrites,
   mockServer,
   openPastSession,
   openProgress,
+  releaseWrites,
   reviewPastSession,
   savedHistory,
   swappableFeed,
@@ -46,8 +48,10 @@ const signedIn = async (page: Page, rows: ServerSession[] = [MONDAY_A]) => {
 
 const save = async (page: Page) => {
   await page.getByRole("button", { name: "Save session" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Session added." })).toBeVisible();
-  // The session's own screen opens at its heading.
+  // Said politely, from a status line that was there before the message, after the heading that takes focus.
+  await expect(page.getByRole("status").filter({ hasText: "Session added." })).toHaveCount(1);
+  await expect(page.locator(".notice", { hasText: "Session added." })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 };
 
@@ -258,5 +262,41 @@ test("the whole form works from the keyboard", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Save session" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("alert").filter({ hasText: "Session added." })).toBeVisible();
+  await expect(page.locator(".notice", { hasText: "Session added." })).toBeVisible();
+});
+
+test("while Save runs, the way back to the form is shut, so no edit is lost when the session opens", async ({ page }) => {
+  await signedIn(page);
+  await openPastSession(page);
+  await reviewPastSession(page, "2026-01-06", "B", ["Dumbbell row", 20, 11, 2]);
+  await holdWrites(page, "sessions");
+  await page.getByRole("button", { name: "Save session" }).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  const back = page.getByRole("button", { name: "Back to edit" });
+  await expect(back.last()).toBeDisabled();
+  // The app bar's back button does nothing until the save ends.
+  await back.first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review and save" })).toHaveCount(0);
+  await releaseWrites(page);
+  await expect(page.locator(".notice", { hasText: "Session added." })).toBeVisible();
+});
+
+test("signing in from the form, or going on without, comes back to the form as it was left", async ({ page }) => {
+  await page.clock.setFixedTime(GYM_DAY);
+  await mockServer(page, "signed-out");
+  await page.goto("/");
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await expect(weekHeading(page)).toBeVisible();
+  await openProgress(page);
+  await openPastSession(page);
+  await page.getByLabel("Date").fill("2026-01-06");
+  await addPastSet(page, "Smith squat", 80, 8, 2);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeFocused();
+  await page.getByRole("button", { name: "Continue on this device" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Add a past session" })).toBeVisible();
+  await expect(page.getByLabel("Date")).toHaveValue("2026-01-06");
+  await expect(page.getByRole("table", { name: "Smith squat" }).getByRole("row")).toHaveCount(2);
 });

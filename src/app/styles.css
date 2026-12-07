@@ -1896,6 +1896,13 @@ html:has(.app[data-tabs]) {
 .past .card.stage {
   margin-top: 0;
 }
+/* The form, kept mounted under sign-in: its screen as if unwrapped, or nothing while hidden. */
+.keep {
+  display: contents;
+}
+.keep[hidden] {
+  display: none;
+}
 .field-error {
   margin: 0 4px;
   font-size: var(--text-sm);

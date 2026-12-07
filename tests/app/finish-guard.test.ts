@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { LoggedSession } from "../../src/engine/types.ts";
-import { changeWorkout, finishLoggedSession, historyWithSession, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { changeWorkout, finishLoggedSession, historyWithSession, importSessions, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
 import { logSet, startWorkout, type InProgress } from "../../src/app/workout.ts";
 import { nextSession } from "../../src/engine/prescribe.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
@@ -90,4 +90,37 @@ test("with no workout on screen a change does nothing and writes nothing", () =>
     ),
   ).toBe(week);
   expect(writes).toBe(0);
+});
+
+describe("importSessions", () => {
+  const earlier = session(day(0), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
+  const later = session(day(2), "B", [ex(ids.squat, same(1, 80, 8, 2))]);
+
+  test("a history read that fails after the sessions are stored still reports them stored, with the merged history", async () => {
+    let reads = 0;
+    const store = {
+      loadHistory: async () => {
+        reads += 1;
+        if (reads > 1) throw new Error("history read failed");
+        return [later];
+      },
+      addSessions: async (sessions: readonly LoggedSession[]) => sessions.length,
+    };
+    expect(await importSessions(store, [earlier])).toEqual({ history: [earlier, later], stored: 1 });
+  });
+
+  test("a session another tab stored after the first read counts as already here", async () => {
+    const store = { loadHistory: async () => [], addSessions: async () => 0 };
+    expect((await importSessions(store, [earlier])).stored).toBe(0);
+  });
+
+  test("a write that fails rejects, so the session is reported unsaved", async () => {
+    const store = {
+      loadHistory: async () => [],
+      addSessions: async () => {
+        throw new Error("write failed");
+      },
+    };
+    expect(importSessions(store, [earlier])).rejects.toThrow("write failed");
+  });
 });

@@ -377,14 +377,6 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               onAdd={() => setView({ kind: "add" })}
             />
           )}
-          {phase.kind === "week" && view.kind === "add" && typeof screens === "object" && (
-            <screens.PastSession
-              history={phase.history}
-              session={session}
-              onBack={() => setView({ kind: "progress", returnSession: ADD })}
-              onSaved={(key, status) => setView({ kind: "session", key, status })}
-            />
-          )}
           {phase.kind === "week" && view.kind === "session" && typeof screens === "object" && (
             <screens.SessionDetail
               history={phase.history}
@@ -424,6 +416,23 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
             </>
           )}
         </>
+      )}
+      {/* Kept mounted, only hidden, while sign-in shows, so Sign in or Continue on this device comes back to the form as left. */}
+      {phase.kind === "week" && view.kind === "add" && typeof screens === "object" && (
+        <div className="keep" hidden={signInShown}>
+          <screens.PastSession
+            history={phase.history}
+            session={session}
+            onBack={() => setView({ kind: "progress", returnSession: ADD })}
+            onSaved={(key, status) => setView({ kind: "session", key, status })}
+          />
+        </div>
+      )}
+      {/* There, empty, while the form is open, and the same line once its session opens, so Session added is read out as news. */}
+      {(view.kind === "add" || view.kind === "session") && (
+        <p className="sr" role="status">
+          {view.kind === "session" && view.status}
+        </p>
       )}
       <footer className="credit">
         <a href="https://snirsh.codes">made by Snir Sharristh</a>

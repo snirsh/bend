@@ -89,7 +89,9 @@ const prescribed = (history: readonly LoggedSession[], plan: Plan, today: Calend
 const changes = (before: readonly PrescribedExercise[], after: readonly PrescribedExercise[]): TargetChange[] =>
   after.flatMap((now) => {
     const was = before.find((b) => b.exerciseId === now.exerciseId);
-    return was && (was.weight !== now.weight || was.targetReps !== now.targetReps || was.targetSets !== now.targetSets) ? [{ before: was, after: now }] : [];
+    // Everything Target shows: a backfill can end a bridge, which takes away only a move's RPE.
+    const shown = (e: PrescribedExercise) => [e.weight, e.targetReps, e.targetSets, e.targetRpe].join();
+    return was && shown(was) !== shown(now) ? [{ before: was, after: now }] : [];
   });
 
 /** Stored sessions keep the order they were added in, and the engine orders by date, so a new one goes last on its date. */

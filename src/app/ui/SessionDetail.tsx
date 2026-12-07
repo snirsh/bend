@@ -25,9 +25,9 @@ export const SessionDetail = ({ history, sheets, session, sessionKey, status, on
     <>
       <AppBar meta="session history" session={session} back={onBack} backLabel="Progress" />
       <main className="main">
+        {/* App's status line reads it out. */}
         {status && (
-          // An alert, as a status that arrives with its text is not reliably read, and the screen's heading takes focus.
-          <p className="notice" data-tone="ok" role="alert">
+          <p className="notice" data-tone="ok">
             {status}
           </p>
         )}

@@ -19,8 +19,11 @@ const SPREADSHEET = "spreadsheet";
 export type Store = {
   /** Every stored session: in historyOrder as of the last addFetched, then in the order added. */
   loadHistory(): Promise<LoggedSession[]>;
-  /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
-  addSessions(sessions: readonly LoggedSession[]): Promise<void>;
+  /**
+   * Appends sessions that are not already stored, and resolves with how many it stored. Duplicates in the same call are
+   * stored once, and a session another tab stored first is not stored again.
+   */
+  addSessions(sessions: readonly LoggedSession[]): Promise<number>;
   /** The seq of the last server session this device has read, 0 before the first. */
   loadHistoryCursor(): Promise<number>;
   /** The seq of every server row this device has read, so a later read skips it. */
@@ -146,12 +149,15 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const store = tx.objectStore(SESSIONS);
         const stored = await done(store.getAll() as IDBRequest<LoggedSession[]>);
         const seen = new Set(stored.map(sessionKey));
+        let added = 0;
         for (const s of sessions) {
           const key = sessionKey(s);
           if (seen.has(key)) continue;
           seen.add(key);
           await done(store.add(s));
+          added += 1;
         }
+        return added;
       }),
     loadHistoryCursor: () =>
       transact(db, [STATE], "readonly", async (tx) => {

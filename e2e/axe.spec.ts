@@ -159,7 +159,7 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await pastSession(page);
     await reviewPastSession(page, "2026-01-06", "B", ["Dumbbell row", 20, 10, 2]);
     await page.getByRole("button", { name: "Save session" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Session added." })).toBeVisible();
+    await expect(page.locator(".notice", { hasText: "Session added." })).toBeVisible();
   },
   fresh: async (page) => {
     await page.goto("/");
