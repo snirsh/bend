@@ -135,6 +135,20 @@ describe("storage", () => {
     expect(await raw()).toEqual({ ...started, version: 3 });
   });
 
+  test.each([
+    ["a number", 42],
+    ["a string", "workout"],
+    ["an array", []],
+    ["a damaged record's remains", [{ logged: [] }]],
+  ])("a stored value that is not a workout (%s) is not taken for none: it is never written over or removed", async (_label, value) => {
+    const idb = new IDBFactory();
+    const raw = await storeRaw(idb, value);
+    const store = await openStore(idb);
+    await expect(store.saveInProgress(workout(), null)).rejects.toBeInstanceOf(StaleWorkout);
+    await expect(store.discardIfStill(null)).rejects.toBeInstanceOf(StaleWorkout);
+    expect(await raw()).toEqual(value);
+  });
+
   test("a finish given the workout it expects stores nothing when another tab changed it since", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);

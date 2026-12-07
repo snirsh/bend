@@ -116,7 +116,9 @@ const stillStored = async (tx: IDBTransaction, expected: InProgress | null): Pro
   const stored: unknown = await done(tx.objectStore(STATE).get(IN_PROGRESS));
   // A save version this app cannot read is a newer app's, which this tab must not write over or remove.
   if (isRecord(stored) && stored.version !== 1 && stored.version !== 2) throw new StaleWorkout("The saved workout is a newer app's");
-  if ((isRecord(stored) ? changes(stored) : null) !== (expected ? changes(expected) : null)) throw new StaleWorkout("The saved workout changed");
+  // Only nothing stored is no workout: any other value, a damaged record included, matches no expectation.
+  const held = stored === undefined || stored === null ? null : isRecord(stored) ? changes(stored) : undefined;
+  if (held === undefined || held !== (expected ? changes(expected) : null)) throw new StaleWorkout("The saved workout changed");
 };
 
 /** What the lifter changes in a workout: a stored one and a tab's copy match on these even when the plan was read afresh. */
