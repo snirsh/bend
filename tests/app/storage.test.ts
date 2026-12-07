@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession } from "../../src/engine/types.ts";
 import { sessionKey } from "../../src/app/backup.ts";
-import { openStore } from "../../src/app/storage.ts";
+import { openStore, StaleWorkout } from "../../src/app/storage.ts";
 import { UnreadableWorkout } from "../../src/app/saved-workout.ts";
 import { logSet, startWorkout, toLoggedSession } from "../../src/app/workout.ts";
 import savedV1 from "../fixtures/in-progress-v1.json";
@@ -102,17 +102,17 @@ describe("storage", () => {
     expect((await (await openStore(idb)).loadInProgress())?.logged).toEqual(savedV1.logged);
   });
 
-  test("a guarded save writes only over the workout it expects, and keeps what another tab saved since", async () => {
+  test("a save given the workout it expects writes only over that one, and keeps what another tab saved since", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
     const started = workout();
-    expect(await store.saveInProgressIf(null, started)).toBeNull();
+    await store.saveInProgress(started, null);
     const oneSet = logSet(started, { weight: 60, reps: 8, rir: 2 });
-    expect(await store.saveInProgressIf(started, oneSet)).toBeNull();
+    await store.saveInProgress(oneSet, started);
     // Another tab logs a second set; this tab, still on one set, takes it back.
     const twoSets = logSet(oneSet, { weight: 60, reps: 8, rir: 2 });
     await store.saveInProgress(twoSets);
-    expect(await store.saveInProgressIf(oneSet, started)).toEqual({ kept: twoSets });
+    await expect(store.saveInProgress(started, oneSet)).rejects.toBeInstanceOf(StaleWorkout);
     expect(await store.loadInProgress()).toEqual(twoSets);
     // A trainer plan's snapshot keeps its week minimum, which loading leaves out: the comparison is on the lifter's changes,
     // so the loaded copy still matches what is stored.
@@ -121,8 +121,26 @@ describe("storage", () => {
     const loaded = await store.loadInProgress();
     if (!loaded) throw new Error("expected a workout");
     expect(JSON.stringify(loaded)).not.toBe(JSON.stringify(onTrainerPlan));
-    expect(await store.saveInProgressIf(loaded, oneSet)).toBeNull();
-    expect(await store.saveInProgressIf(null, started)).toEqual({ kept: oneSet });
+    await store.saveInProgress(oneSet, loaded);
+    await expect(store.saveInProgress(started, null)).rejects.toBeInstanceOf(StaleWorkout);
+  });
+
+  test("a finish given the workout it expects stores nothing when another tab changed it since", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const oneSet = logSet(workout(), { weight: 60, reps: 8, rir: 2 });
+    const twoSets = logSet(oneSet, { weight: 60, reps: 8, rir: 2 });
+    await store.saveInProgress(twoSets);
+    const stale = toLoggedSession(oneSet);
+    if (!stale) throw new Error("expected a session");
+    await expect(store.finishSession(stale, oneSet)).rejects.toBeInstanceOf(StaleWorkout);
+    expect(await store.loadHistory()).toEqual([]);
+    expect(await store.loadInProgress()).toEqual(twoSets);
+    const current = toLoggedSession(twoSets);
+    if (!current) throw new Error("expected a session");
+    await store.finishSession(current, twoSets);
+    expect(await store.loadHistory()).toEqual([current]);
+    expect(await store.loadInProgress()).toBeNull();
   });
 
   test("leaving a workout discards it only while the stored one is still that workout, so another tab's set or skip stays", async () => {

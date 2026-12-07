@@ -5,6 +5,7 @@ import {
   gymPlan,
   holdWrites,
   importBackup,
+  logPrefilled,
   logSetButton,
   mockServer,
   openWorkout,
@@ -30,6 +31,7 @@ const rows = (page: Page) => dayList(page).locator(".day > li");
 const move = (page: Page, name: string) => rows(page).filter({ has: page.getByText(name, { exact: true }) });
 const chips = (page: Page, name: string) => move(page, name).getByRole("list").getByRole("listitem");
 const done = (page: Page) => page.locator('.pill[data-state="done"]');
+const STALE_NOTICE = "Your last change was not made: the saved workout had changed, in another tab or by a change that was not saved. This is the saved workout.";
 const more = (page: Page, name: string) => page.getByRole("button", { name: `More for ${name}` });
 const sheet = (page: Page) => page.getByRole("dialog");
 const upNext = (page: Page) => page.locator(".set-card h2");
@@ -602,7 +604,7 @@ test("Undo in a tab that missed another tab's set keeps that set and shows the s
   // The second tab, still on one set, takes it back.
   await more(stale, "Goblet squat").click();
   await stale.getByRole("button", { name: "Undo last set" }).click();
-  await expect(stale.getByRole("alert")).toHaveText("Your change was not made: this workout changed in another tab. It now shows the saved workout.");
+  await expect(stale.getByRole("alert")).toHaveText(STALE_NOTICE);
   await expect(done(stale)).toHaveCount(2);
   expect((await saved(page)).logged).toHaveLength(2);
   await page.reload();
@@ -625,8 +627,10 @@ test("a tab whose workout another tab finished leaves it for This Week, and the 
 
   await more(stale, "Goblet squat").click();
   await stale.getByRole("button", { name: "Add a set" }).click();
-  await expect(stale.getByRole("alert")).toHaveText("Your change was not made: this workout was finished or changed in another tab.");
+  await expect(stale.getByRole("alert")).toHaveText(STALE_NOTICE);
   await expect(stale.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  // It loaded again from storage: today's session is done, so it does not offer B again.
+  await expect(stale.getByRole("heading", { level: 2, name: "Done for today" })).toBeVisible();
   expect(await savedWorkout(page)).toBeNull();
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
@@ -652,4 +656,107 @@ test("after a set that was not saved, a change from the sheet saves the workout 
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect.poll(async () => (await saved(page)).logged).toHaveLength(2);
   expect((await saved(page)).order.filter((o) => o.exerciseId === "goblet-squat")).toHaveLength(3);
+});
+
+test("a tab left open overnight takes up the workout another tab started today, and writes nothing over it", async ({ page, context }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // The next day another tab opens: it saves yesterday's workout, starts today's and logs two sets.
+  const today = await context.newPage();
+  await today.clock.setFixedTime(new Date("2026-01-08T12:00:00"));
+  await today.goto("/");
+  await openWorkout(today);
+  await logPrefilled(today);
+  await logPrefilled(today);
+  // The first tab, still on yesterday's workout, adds a set now.
+  await page.clock.setFixedTime(new Date("2026-01-08T12:00:00"));
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(page.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await expect(done(page)).toHaveCount(2);
+  expect((await saved(page)).logged).toHaveLength(2);
+  expect((await saved(page)).order.length).toBe((await saved(today)).order.length);
+});
+
+test("the same notice twice is announced twice, and a sheet change that was not saved clears what the status line said", async ({ page }) => {
+  await begin(page);
+  const failNextWrite = () =>
+    page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore) {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException("synthetic write failure", "UnknownError");
+      } as IDBObjectStore["put"];
+    });
+  const status = page.locator("main > p.sr[role=status]");
+  await failNextWrite();
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Your last change was not saved");
+  await expect(status).toHaveText("");
+  const first = await alert.elementHandle();
+  await failNextWrite();
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect.poll(() => first?.evaluate((e) => e.isConnected)).toBe(false);
+  await expect(alert).toContainText("Your last change was not saved");
+});
+
+test("Back that could not discard the workout still lets the next workout's changes save", async ({ page }) => {
+  await begin(page);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(1);
+  await page.evaluate(() => {
+    const del = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (this: IDBObjectStore) {
+      IDBObjectStore.prototype.delete = del;
+      throw new DOMException("synthetic delete failure", "UnknownError");
+    } as IDBObjectStore["delete"];
+  });
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect(page.getByRole("alert")).toContainText("Leaving the workout was not saved");
+  await openWorkout(page);
+  await more(page, "Dumbbell row").click();
+  await page.getByRole("button", { name: "Skip Dumbbell row" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toEqual([{ kind: "skipped", exerciseId: "dumbbell-row" }]);
+  await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
+  await expect(move(page, "Push-up")).not.toHaveAttribute("data-state", "skipped");
+});
+
+/** Opens a second tab on the same workout, after the first tab has logged `sets` sets. */
+const staleTab = async (page: Page, context: import("@playwright/test").BrowserContext) => {
+  const stale = await context.newPage();
+  await stale.clock.setFixedTime(GYM_DAY);
+  await stale.goto("/");
+  await expect(done(stale)).toHaveCount(await done(page).count());
+  return stale;
+};
+
+test("Log set and Finish in a tab that missed another tab's set are refused, and nothing is lost", async ({ page, context }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  const stale = await staleTab(page, context);
+  await logAs(page, 26, 11);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(2);
+
+  // Log set in the stale tab is refused: the tab loads the saved workout, two sets, and says why.
+  await logSetButton(stale).click();
+  await expect(stale.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await expect(done(stale)).toHaveCount(2);
+  expect((await saved(page)).logged).toHaveLength(2);
+
+  // The first tab logs a third set; Finish early in the second, now one set behind, stores nothing.
+  await logAs(page, 10, 10);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(3);
+  await stale.getByRole("button", { name: "Menu" }).click();
+  await stale.getByRole("button", { name: "Finish early" }).click();
+  await stale.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(stale.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await expect(done(stale)).toHaveCount(3);
+  expect((await savedHistory(page)).filter((s) => s.date === "2026-01-07")).toEqual([]);
+  expect((await saved(page)).logged).toHaveLength(3);
 });

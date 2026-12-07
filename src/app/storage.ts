@@ -40,21 +40,21 @@ export type Store = {
   addFetched(page: FetchedPage): Promise<void>;
   /** The workout in progress, a version 1 record read as version 2. Rejects with UnreadableWorkout, leaving the record stored, when it cannot be read. */
   loadInProgress(): Promise<InProgress | null>;
-  saveInProgress(workout: InProgress): Promise<void>;
-  clearInProgress(): Promise<void>;
   /**
-   * Saves `workout` only while the stored workout is still `expected` (null for none), compared on the lifter's changes in
-   * one transaction. Resolves with null once saved, or, when another tab changed it since, keeps the stored record and
-   * resolves with it as read (undefined for none).
+   * Saves the workout in progress. Given `expected`, the workout this tab last read or wrote (null for none), it saves only
+   * while storage still holds that one, compared on the lifter's changes in the same transaction, and otherwise rejects
+   * with StaleWorkout and leaves storage as it is.
    */
-  saveInProgressIf(expected: InProgress | null, workout: InProgress): Promise<{ readonly kept: unknown } | null>;
+  saveInProgress(workout: InProgress, expected?: InProgress | null): Promise<void>;
+  clearInProgress(): Promise<void>;
   /**
    * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, so a
    * set or a change another tab saved since is never lost.
    */
   discardIfStill(workout: InProgress): Promise<void>;
   /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
-  finishSession(session: LoggedSession): Promise<void>;
+  /** Given `expected`, rejects with StaleWorkout, storing nothing, unless storage still holds that workout (as saveInProgress). */
+  finishSession(session: LoggedSession, expected?: InProgress | null): Promise<void>;
   /** The client keys the server has acknowledged. */
   loadSyncedKeys(): Promise<ReadonlySet<string>>;
   /** Adds keys to the stored set. Adding a key twice changes nothing, and sessions are never touched. */
@@ -103,6 +103,17 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
+
+/** The stored workout in progress is not the one this tab last read or wrote: another tab, or a write that failed, changed it. */
+export class StaleWorkout extends Error {
+  override readonly name = "StaleWorkout";
+}
+
+/** Rejects with StaleWorkout unless storage holds `expected` (null: no workout), compared on the lifter's changes. */
+const stillStored = async (tx: IDBTransaction, expected: InProgress | null): Promise<void> => {
+  const stored: unknown = await done(tx.objectStore(STATE).get(IN_PROGRESS));
+  if ((isRecord(stored) ? changes(stored) : null) !== (expected ? changes(expected) : null)) throw new StaleWorkout("The saved workout changed");
+};
 
 /** What the lifter changes in a workout: a stored one and a tab's copy match on these even when the plan was read afresh. */
 const changes = (w: Readonly<Record<string, unknown>> | InProgress): string => JSON.stringify([w.prescription, w.order, w.logged, w.tags, w.dropped ?? []]);
@@ -192,21 +203,14 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       const stored: unknown = await transact(db, [STATE], "readonly", (tx) => done(tx.objectStore(STATE).get(IN_PROGRESS)));
       return stored === undefined ? null : readInProgress(stored);
     },
-    saveInProgress: (workout) =>
-      transact(db, [STATE], "readwrite", (tx) => {
+    saveInProgress: (workout, expected) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        if (expected !== undefined) await stillStored(tx, expected);
         tx.objectStore(STATE).put(workout, IN_PROGRESS);
       }),
     clearInProgress: () =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).delete(IN_PROGRESS);
-      }),
-    saveInProgressIf: (expected, workout) =>
-      transact(db, [STATE], "readwrite", async (tx) => {
-        const state = tx.objectStore(STATE);
-        const stored: unknown = await done(state.get(IN_PROGRESS));
-        if ((isRecord(stored) ? changes(stored) : null) !== (expected ? changes(expected) : null)) return { kept: stored };
-        state.put(workout, IN_PROGRESS);
-        return null;
       }),
     discardIfStill: (workout) =>
       transact(db, [STATE], "readwrite", async (tx) => {
@@ -214,8 +218,9 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const stored: unknown = await done(state.get(IN_PROGRESS));
         if (isRecord(stored) && changes(stored) === changes(workout)) state.delete(IN_PROGRESS);
       }),
-    finishSession: (session) =>
+    finishSession: (session, expected) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
+        if (expected !== undefined) await stillStored(tx, expected);
         const sessions = tx.objectStore(SESSIONS);
         const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
         const key = sessionKey(session);
