@@ -512,6 +512,7 @@ const Active = ({
             plan={session.plan}
             move={sheet.move}
             onChange={session.edit}
+            problem={saveError ? { text: saveError, key: saveErrorKey } : null}
             onClose={(done) => {
               setSheet(null);
               setSaid(done);

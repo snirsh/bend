@@ -890,3 +890,56 @@ test("changes made back to back all save, none refused as another tab's", async 
   expect((await saved(page)).tags).toEqual(["rough-night"]);
   await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
 });
+
+/** Makes the next write to the workout fail once, as a full or failing disk would. */
+const failNextWrite = (page: Page) =>
+  page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore) {
+      IDBObjectStore.prototype.put = put;
+      throw new DOMException("synthetic write failure", "UnknownError");
+    } as IDBObjectStore["put"];
+  });
+
+test("Back after an Undo that was not saved keeps the stored set: the workout opens again with it", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  await failNextWrite(page);
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Undo last set" }).click();
+  await expect(page.getByRole("alert")).toContainText("Your last change was not saved");
+  await expect(done(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect(done(page)).toHaveCount(1);
+  expect((await saved(page)).logged).toHaveLength(1);
+});
+
+test("Back over a workout another tab has logged a set in keeps that set and loads it", async ({ page, context }) => {
+  await begin(page);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(1);
+  const other = await staleTab(page, context);
+  await logAs(other, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect(page.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await expect(done(page)).toHaveCount(1);
+  expect((await saved(page)).logged).toHaveLength(1);
+});
+
+test("a reorder whose save fails says so inside the open sheet, and the next move saves the order shown", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Reorder moves" }).click();
+  await failNextWrite(page);
+  await page.getByRole("button", { name: "Move Push-up down" }).click();
+  await expect(sheet(page).getByRole("alert")).toContainText("Your last change was not saved");
+  await expect(sheet(page).getByRole("status")).toHaveText("");
+  await expect(sheet(page).getByRole("listitem")).toHaveText(["Dumbbell row", "Push-up"]);
+  await page.getByRole("button", { name: "Move Dumbbell row down" }).click();
+  await expect.poll(async () => (await saved(page)).order.map((o) => o.exerciseId).slice(2)).toEqual(["push-up", "push-up", "dumbbell-row", "dumbbell-row"]);
+});

@@ -125,6 +125,16 @@ describe("storage", () => {
     await expect(store.saveInProgress(started, null)).rejects.toBeInstanceOf(StaleWorkout);
   });
 
+  test("a newer app's saved workout is never written over or removed, even when its sets match", async () => {
+    const idb = new IDBFactory();
+    const started = workout();
+    const raw = await storeRaw(idb, { ...started, version: 3 });
+    const store = await openStore(idb);
+    await expect(store.saveInProgress(logSet(started, { weight: 60, reps: 8, rir: 2 }), started)).rejects.toBeInstanceOf(StaleWorkout);
+    await expect(store.discardIfStill(started)).rejects.toBeInstanceOf(StaleWorkout);
+    expect(await raw()).toEqual({ ...started, version: 3 });
+  });
+
   test("a finish given the workout it expects stores nothing when another tab changed it since", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);
@@ -149,11 +159,11 @@ describe("storage", () => {
     const left = workout();
     const otherTabsSet = logSet(left, { weight: 60, reps: 8, rir: 2 });
     await store.saveInProgress(otherTabsSet);
-    await store.discardIfStill(left);
+    await expect(store.discardIfStill(left)).rejects.toBeInstanceOf(StaleWorkout);
     expect(await store.loadInProgress()).toEqual(otherTabsSet);
     const otherTabsSkip = { ...left, order: left.order.slice(1), dropped: [{ kind: "skipped" as const, exerciseId: left.order[0]!.exerciseId }] };
     await store.saveInProgress(otherTabsSkip);
-    await store.discardIfStill(left);
+    await expect(store.discardIfStill(left)).rejects.toBeInstanceOf(StaleWorkout);
     expect(await store.loadInProgress()).toEqual(otherTabsSkip);
     await store.saveInProgress(left);
     await store.discardIfStill(left);

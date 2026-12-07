@@ -48,8 +48,8 @@ export type Store = {
   saveInProgress(workout: InProgress, expected?: InProgress | null): Promise<void>;
   clearInProgress(): Promise<void>;
   /**
-   * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, so a
-   * set or a change another tab saved since is never lost.
+   * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, and
+   * otherwise rejects with StaleWorkout, so a set or a change another tab saved since is never lost.
    */
   discardIfStill(workout: InProgress): Promise<void>;
   /**
@@ -114,6 +114,8 @@ export class StaleWorkout extends Error {
 /** Rejects with StaleWorkout unless storage holds `expected` (null: no workout), compared on the lifter's changes. */
 const stillStored = async (tx: IDBTransaction, expected: InProgress | null): Promise<void> => {
   const stored: unknown = await done(tx.objectStore(STATE).get(IN_PROGRESS));
+  // A save version this app cannot read is a newer app's, which this tab must not write over or remove.
+  if (isRecord(stored) && stored.version !== 1 && stored.version !== 2) throw new StaleWorkout("The saved workout is a newer app's");
   if ((isRecord(stored) ? changes(stored) : null) !== (expected ? changes(expected) : null)) throw new StaleWorkout("The saved workout changed");
 };
 
@@ -216,9 +218,8 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       }),
     discardIfStill: (workout) =>
       transact(db, [STATE], "readwrite", async (tx) => {
-        const state = tx.objectStore(STATE);
-        const stored: unknown = await done(state.get(IN_PROGRESS));
-        if (isRecord(stored) && changes(stored) === changes(workout)) state.delete(IN_PROGRESS);
+        await stillStored(tx, workout);
+        tx.objectStore(STATE).delete(IN_PROGRESS);
       }),
     finishSession: (session, expected) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {

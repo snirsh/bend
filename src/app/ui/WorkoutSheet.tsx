@@ -21,6 +21,8 @@ type Props = {
   readonly move: ExerciseId;
   /** Shows the change at once and saves it in the background, as Log set does. */
   readonly onChange: (change: Change) => boolean;
+  /** The workout's save notice, shown in the sheet when it appears while the sheet is open: the page behind is inert. */
+  readonly problem: { readonly text: string; readonly key: number } | null;
   /** Called once the sheet has closed, with what its change did for a screen reader to say, or "" for none. */
   readonly onClose: (done: string) => void;
 };
@@ -28,7 +30,10 @@ type Props = {
 type View = "actions" | "edit" | "swap" | "reorder";
 
 /** The workout's "more" sheet for one move: undo or edit its last set, add a set, skip, swap, and reorder the moves not started. Loaded on first open. */
-export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClose }: Props) => {
+export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, problem, onClose }: Props) => {
+  // Only a notice that appears while the sheet is open: one shown before it opened is on the page already.
+  const openedWith = useRef(problem?.key ?? 0);
+  const fresh = problem && problem.key > openedWith.current ? problem : null;
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
   const focus = useRef(id);
@@ -82,7 +87,7 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
         onBack={() => setView("actions")}
       />
     );
-  } else if (view === "reorder") body = <Reorder workout={workout} onMove={attempt} onDone={close} />;
+  } else if (view === "reorder") body = <Reorder workout={workout} onMove={attempt} onDone={close} problem={fresh?.key ?? 0} />;
   else {
     const started = isStarted(workout, id);
     const skipped = row?.planned === 0;
@@ -166,6 +171,11 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, onClo
         {refused > 0 && (
           <p className="notice" data-tone="error" role="alert" key={refused}>
             Not changed: the session is being saved. Try again once it has saved.
+          </p>
+        )}
+        {fresh && (
+          <p className="notice" data-tone="error" role="alert" key={`problem ${fresh.key}`}>
+            {fresh.text}
           </p>
         )}
         <div ref={content}>{body}</div>
@@ -283,12 +293,16 @@ const Arrow = ({ up }: { up: boolean }) => (
 );
 
 /** The moves not started, each with Move up and Move down. Focus stays on the button pressed as its move changes place. */
-const Reorder = ({ workout, onMove, onDone }: { workout: InProgress; onMove: (change: Change) => boolean; onDone: () => void }) => {
+const Reorder = ({ workout, onMove, onDone, problem }: { workout: InProgress; onMove: (change: Change) => boolean; onDone: () => void; problem: number }) => {
   const blocks = reorderable(workout);
   const names = (ids: readonly ExerciseId[]) => ids.map((id) => workout.prescription.exercises.find((e) => e.exerciseId === id)?.name ?? id).join(" + ");
   const pressed = useRef<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const [said, setSaid] = useState("");
+  // A save that failed while a move was being announced: the announcement no longer holds.
+  useLayoutEffect(() => {
+    if (problem) setSaid("");
+  }, [problem]);
   useLayoutEffect(() => {
     if (pressed.current) list.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(pressed.current)}"]`)?.focus();
   }, [workout]);

@@ -342,9 +342,12 @@ export const useSession = () => {
       // What storage holds as far as this tab knows goes, unless another tab has changed it since.
       if (phase.kind === "active" && store) {
         queue(async (left) => {
+          // A set taken back on screen whose save failed is still stored. It is not this tab's to drop: loading again
+          // shows the workout with it.
+          if (left && left.logged.length > 0) return location.reload();
           if (left) await store.discardIfStill(left);
           seen.current = null;
-        }).catch(failed("Leaving the workout", "It may open again on the next load."));
+        }).catch((e: unknown) => (e instanceof StaleWorkout ? reloadStale() : failed("Leaving the workout", "It may open again on the next load.")(e)));
       }
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
