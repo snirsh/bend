@@ -25,11 +25,13 @@ const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
+/** A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it. */
+const withPlan = (w: InProgress | null): InProgress | null => (w && !w.plan ? { ...w, plan: fallbackPlan } : w);
+
 /** A stored record another tab saved, as this tab runs it, or null when there is none or it cannot be read. */
 const readStored = (v: unknown): InProgress | null => {
   try {
-    const w = readInProgress(v);
-    return w && !w.plan ? { ...w, plan: fallbackPlan } : w;
+    return withPlan(readInProgress(v));
   } catch {
     return null;
   }
@@ -166,7 +168,9 @@ export const useSession = () => {
   const week = useMemo(() => weekOf(active), [active]);
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  // Each notice counts, so the same words shown again are announced again.
+  const [notice, setNotice] = useState<{ readonly text: string; readonly n: number } | null>(null);
+  const setSaveError = useCallback((text: string | null) => setNotice((now) => (text === null ? null : { text, n: (now?.n ?? 0) + 1 })), []);
   const failed = (what: string, recovery: string) => (e: unknown) => setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. ${recovery}`);
 
   useEffect(() => {
@@ -182,7 +186,7 @@ export const useSession = () => {
         s.loadPlanNames().catch(() => NO_NAMES),
       ]);
       // A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it.
-      const saved = found && !found.plan ? { ...found, plan: fallbackPlan } : found;
+      const saved = withPlan(found);
       // A workout left unfinished on an earlier day is that day's session: save it, then start today fresh.
       const leftover = saved && saved.prescription.date !== today() ? toLoggedSession(saved) : null;
       if (leftover) await s.finishSession(leftover);
@@ -223,12 +227,25 @@ export const useSession = () => {
         return save.then(
           (conflict) => {
             if (!conflict) return setSaveError(null);
+            // Storage holds what another tab saved. The same day's workout shows here in place of this tab's copy; with none
+            // stored, or another day's, the workout was finished or replaced, and this tab leaves it for This Week.
             const kept = readStored(conflict.kept);
             seen.current = kept;
-            if (kept) setPhase((now) => (now.kind === "active" && kept.prescription.date === now.workout.prescription.date ? { ...now, workout: kept } : now));
-            setSaveError("This workout changed in another tab, or a change was not saved. It now shows the saved workout.");
+            const same = (now: Phase) => kept !== null && now.kind === "active" && kept.prescription.date === now.workout.prescription.date;
+            setPhase((now) =>
+              now.kind !== "active" ? now : same(now) && kept ? { ...now, workout: kept } : withPulledHistory({ kind: "week", history: now.history }, pulled.current),
+            );
+            setSaveError(
+              kept
+                ? "Your change was not made: this workout changed in another tab. It now shows the saved workout."
+                : "Your change was not made: this workout was finished or changed in another tab.",
+            );
           },
-          failed("Your last change", "Your next change or Finish saves it again."),
+          (e: unknown) => {
+            // Storage still holds what it held before this write, unless a later write has started since.
+            if (seen.current === w) seen.current = expected;
+            failed("Your last change", "Your next change or Finish saves it again.")(e);
+          },
         );
       });
       if (next.kind !== "active") return false;
@@ -312,8 +329,12 @@ export const useSession = () => {
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
       if (phase.kind === "active") {
+        const left = seen.current;
         seen.current = null;
-        store?.discardIfStill(phase.workout).catch(failed("Leaving the workout", "It may open again on the next load."));
+        store?.discardIfStill(phase.workout).catch((e: unknown) => {
+          if (seen.current === null) seen.current = left;
+          failed("Leaving the workout", "It may open again on the next load.")(e);
+        });
       }
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
@@ -364,7 +385,8 @@ export const useSession = () => {
     store,
     phase,
     saving,
-    saveError,
+    saveError: notice?.text ?? null,
+    saveErrorKey: notice?.n ?? 0,
     log,
     /** Makes a change to the workout in progress, shown at once and saved like a logged set. */
     edit,

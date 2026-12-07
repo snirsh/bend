@@ -114,9 +114,13 @@ describe("storage", () => {
     await store.saveInProgress(twoSets);
     expect(await store.saveInProgressIf(oneSet, started)).toEqual({ kept: twoSets });
     expect(await store.loadInProgress()).toEqual(twoSets);
-    // The stored plan is read afresh on load; the comparison is on the lifter's changes, so it still matches.
+    // A trainer plan's snapshot keeps its week minimum, which loading leaves out: the comparison is on the lifter's changes,
+    // so the loaded copy still matches what is stored.
+    const onTrainerPlan = { ...oneSet, plan: { ...fixturePlan, minSessionsPerWeek: 2 } };
+    await store.saveInProgress(onTrainerPlan);
     const loaded = await store.loadInProgress();
     if (!loaded) throw new Error("expected a workout");
+    expect(JSON.stringify(loaded)).not.toBe(JSON.stringify(onTrainerPlan));
     expect(await store.saveInProgressIf(loaded, oneSet)).toBeNull();
     expect(await store.saveInProgressIf(null, started)).toEqual({ kept: oneSet });
   });

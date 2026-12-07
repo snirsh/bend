@@ -566,6 +566,8 @@ test("when the sheet's code cannot load, the workout says so, and a later tap op
 });
 
 test("reorder keeps focus on the pressed button when a move's id holds a quote", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
   const plan = gymPlan();
   const quoted = (id: string | undefined) => (id === "dumbbell-row" ? 'dumbbell"row' : id);
   await begin(page, {
@@ -582,6 +584,7 @@ test("reorder keeps focus on the pressed button when a move's id holds a quote",
   await page.getByRole("button", { name: "Move Dumbbell row up" }).click();
   await expect(sheet(page).getByRole("listitem")).toHaveText(["Dumbbell row", "Push-up"]);
   await expect(page.getByRole("button", { name: "Move Dumbbell row up" })).toBeFocused();
+  expect(errors).toEqual([]);
 });
 
 test("Undo in a tab that missed another tab's set keeps that set and shows the saved workout", async ({ page, context }) => {
@@ -599,9 +602,54 @@ test("Undo in a tab that missed another tab's set keeps that set and shows the s
   // The second tab, still on one set, takes it back.
   await more(stale, "Goblet squat").click();
   await stale.getByRole("button", { name: "Undo last set" }).click();
-  await expect(stale.getByRole("alert")).toHaveText("This workout changed in another tab, or a change was not saved. It now shows the saved workout.");
+  await expect(stale.getByRole("alert")).toHaveText("Your change was not made: this workout changed in another tab. It now shows the saved workout.");
   await expect(done(stale)).toHaveCount(2);
   expect((await saved(page)).logged).toHaveLength(2);
   await page.reload();
   await expect(done(page)).toHaveCount(2);
+});
+
+test("a tab whose workout another tab finished leaves it for This Week, and the finished workout stays finished", async ({ page, context }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  const stale = await context.newPage();
+  await stale.clock.setFixedTime(GYM_DAY);
+  await stale.goto("/");
+  await expect(done(stale)).toHaveCount(1);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Session B saved" })).toBeVisible();
+  await expect.poll(() => savedWorkout(page)).toBeNull();
+
+  await more(stale, "Goblet squat").click();
+  await stale.getByRole("button", { name: "Add a set" }).click();
+  await expect(stale.getByRole("alert")).toHaveText("Your change was not made: this workout was finished or changed in another tab.");
+  await expect(stale.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  expect(await savedWorkout(page)).toBeNull();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+});
+
+test("after a set that was not saved, a change from the sheet saves the workout as shown", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // The next write to the workout fails once.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore) {
+      IDBObjectStore.prototype.put = put;
+      throw new DOMException("synthetic write failure", "UnknownError");
+    } as IDBObjectStore["put"];
+  });
+  await logAs(page, 26, 12);
+  await expect(page.getByRole("alert")).toContainText("Your last change was not saved");
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(done(page)).toHaveCount(2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(2);
+  expect((await saved(page)).order.filter((o) => o.exerciseId === "goblet-squat")).toHaveLength(3);
 });

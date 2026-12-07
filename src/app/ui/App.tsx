@@ -370,7 +370,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
             />
           )}
           {session.saveError && (
-            <p className="notice save-error" data-tone="error" role="alert">
+            <p className="notice save-error" data-tone="error" role="alert" key={session.saveErrorKey}>
               {session.saveError}
             </p>
           )}
@@ -447,6 +447,11 @@ const Active = ({
   // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it. Cleared on each open, so
   // the same change made twice is said twice.
   const [said, setSaid] = useState("");
+  // A change refused for another tab's workout, or one not saved, is no longer what the status line says.
+  const { saveError, saveErrorKey } = session;
+  useEffect(() => {
+    if (saveError) setSaid("");
+  }, [saveError, saveErrorKey]);
   // Whether the sheet's code last failed to load, as on a first visit offline before the service worker has cached it.
   const [unloaded, setUnloaded] = useState(false);
   const openSheet = (move: ExerciseId) => {
