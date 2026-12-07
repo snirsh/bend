@@ -31,7 +31,7 @@ const rows = (page: Page) => dayList(page).locator(".day > li");
 const move = (page: Page, name: string) => rows(page).filter({ has: page.getByText(name, { exact: true }) });
 const chips = (page: Page, name: string) => move(page, name).getByRole("list").getByRole("listitem");
 const done = (page: Page) => page.locator('.pill[data-state="done"]');
-const STALE_NOTICE = "Your last change was not made: the saved workout had changed, in another tab or by a change that was not saved. This is the saved workout.";
+const STALE_NOTICE = "Your last change was not made: the saved workout had changed, in another tab or by a change that was not saved. The app reloaded what is saved.";
 const more = (page: Page, name: string) => page.getByRole("button", { name: `More for ${name}` });
 const sheet = (page: Page) => page.getByRole("dialog");
 const upNext = (page: Page) => page.locator(".set-card h2");
@@ -759,4 +759,119 @@ test("Log set and Finish in a tab that missed another tab's set are refused, and
   await expect(done(stale)).toHaveCount(3);
   expect((await savedHistory(page)).filter((s) => s.date === "2026-01-07")).toEqual([]);
   expect((await saved(page)).logged).toHaveLength(3);
+});
+
+test("Back from a fresh workout over a record left from another day, then a set: the set saves", async ({ page }) => {
+  // Day one: a move skipped, nothing logged, the app closed.
+  await begin(page);
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Skip Push-up" }).click();
+  await expect.poll(async () => (await saved(page)).dropped).toHaveLength(1);
+  // Day two: that record is still stored. Start, Back, Start, Log set.
+  await page.clock.setFixedTime(new Date("2026-01-08T12:00:00"));
+  await page.reload();
+  await openWorkout(page);
+  await page.getByRole("button", { name: "This week" }).click();
+  await openWorkout(page);
+  await logPrefilled(page);
+  await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
+  await page.reload();
+  await expect(done(page)).toHaveCount(1);
+});
+
+test("a write that fails late does not get the change after it refused", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // The next write aborts, and the app hears of it 400 ms later.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: [unknown, IDBValidKey?]) {
+      IDBObjectStore.prototype.put = put;
+      const tx = this.transaction;
+      for (const name of ["onabort", "onerror"] as const) {
+        let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
+        Object.defineProperty(tx, name, {
+          configurable: true,
+          get: () => heard,
+          set: (h) => {
+            heard = h;
+          },
+        });
+        tx.addEventListener(name.slice(2), (e) => setTimeout(() => heard?.call(tx, e), 400));
+      }
+      const request = put.apply(this, args);
+      tx.abort();
+      return request;
+    } as IDBObjectStore["put"];
+  });
+  await logAs(page, 26, 11);
+  await page.getByRole("switch", { name: "Rough night" }).click();
+  await expect(page.getByRole("alert")).toContainText("Your last change was not saved");
+  await expect.poll(async () => (await saved(page)).tags).toEqual(["rough-night"]);
+  expect((await saved(page)).logged).toHaveLength(2);
+  await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
+});
+
+test("a stale reload that lands on the failed screen does not show its notice on a later load", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // A newer app saves the workout in a shape this one cannot read.
+  const putRecord = (record: unknown) =>
+    page.evaluate(
+      (r) =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("bend");
+          open.onsuccess = () => {
+            const tx = open.result.transaction("state", "readwrite");
+            if (r === null) tx.objectStore("state").delete("inProgress");
+            else tx.objectStore("state").put(r, "inProgress");
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+      record,
+    );
+  await putRecord({ ...(await saved(page)), version: 3, logged: [] });
+  await logSetButton(page).click();
+  await expect(page.getByText("could not open storage")).toBeVisible();
+  await putRecord(null);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "This Week" })).toBeVisible();
+  await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
+});
+
+test("starting the next workout clears a stale notice", async ({ page, context }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  const stale = await staleTab(page, context);
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Finish early" }).click();
+  await page.getByRole("button", { name: /^Tap again to save/ }).click();
+  await expect.poll(() => savedWorkout(page)).toBeNull();
+  await logSetButton(stale).click();
+  await expect(stale.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await openWorkout(stale);
+  await expect(stale.getByText(STALE_NOTICE)).toHaveCount(0);
+});
+
+test("changes made back to back all save, none refused as another tab's", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // Log set, Rough night and a reorder, while each write's commit reaches the app late, as on a phone's slow flush.
+  await holdWrites(page, "state");
+  await logSetButton(page).click();
+  await page.getByRole("switch", { name: "Rough night" }).click();
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Reorder moves" }).click();
+  await page.getByRole("button", { name: "Move Push-up down" }).click();
+  await page.keyboard.press("Escape");
+  await releaseWrites(page);
+  await expect.poll(async () => (await saved(page)).order.map((o) => o.exerciseId).at(-1)).toBe("push-up");
+  expect((await saved(page)).logged).toHaveLength(2);
+  expect((await saved(page)).tags).toEqual(["rough-night"]);
+  await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
 });

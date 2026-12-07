@@ -52,8 +52,10 @@ export type Store = {
    * set or a change another tab saved since is never lost.
    */
   discardIfStill(workout: InProgress): Promise<void>;
-  /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
-  /** Given `expected`, rejects with StaleWorkout, storing nothing, unless storage still holds that workout (as saveInProgress). */
+  /**
+   * Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice.
+   * Given `expected`, it rejects with StaleWorkout, storing nothing, unless storage still holds that workout (as saveInProgress).
+   */
   finishSession(session: LoggedSession, expected?: InProgress | null): Promise<void>;
   /** The client keys the server has acknowledged. */
   loadSyncedKeys(): Promise<ReadonlySet<string>>;
