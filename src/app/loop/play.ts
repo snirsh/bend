@@ -4,8 +4,12 @@
  * the move's poster (the key pose, rendered at build time by the same projector), so the
  * canvas takes over with no visible change and no layout shift.
  */
+import type { Move } from "../../moves/sample.ts";
 import { parseMove } from "../../moves/validate.ts";
 import { mountLoop } from "./render.ts";
+
+/** Every move file, in the chunk with the code that plays it, so a move and its player always come from the same build. */
+const MOVES = import.meta.glob("../../moves/*.json", { eager: true, import: "default" });
 
 /** What the slot shows: the loop moving, or a still at one of the move's labelled steps. */
 export type LoopView = { readonly kind: "playing" } | { readonly kind: "still"; readonly step: number; readonly steps: number; readonly label: string };
@@ -22,12 +26,13 @@ export type Loop = {
 type Intent = "auto" | "paused" | "playing";
 
 /**
- * Plays the move file `raw` (the parsed JSON of `<id>.json`) in `stage` while it is on screen,
- * the page is visible and motion is welcome. Throws a MoveError, before touching the DOM, when
- * the file is not a valid move. `onView` hears every change of what the slot shows, never per frame.
+ * Plays move `id` (the file `<id>.json`) in `stage` while it is on screen, the page is visible and motion is welcome.
+ * `onView` hears every change of what the slot shows, never per frame. In development it throws a MoveError, before touching
+ * the DOM, when the file is not a valid move: a build ships only files tests/moves/validate.test.ts parses to themselves.
  */
-export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView) => void): Loop => {
-  const move = parseMove(raw, id);
+export const play = (stage: HTMLElement, id: string, onView: (view: LoopView) => void): Loop => {
+  const raw = MOVES[`../../moves/${id}.json`];
+  const move = import.meta.env.DEV ? parseMove(raw, id) : (raw as Move);
   const canvas = document.createElement("canvas");
   canvas.className = "loop-canvas";
   canvas.setAttribute("aria-hidden", "true");

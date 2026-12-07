@@ -536,9 +536,6 @@ const Active = ({
   );
 };
 
-/** Move files by id, raw JSON until play.ts parses them. Only the loaders are in the critical JS; each file is its own lazy chunk. */
-const moveFiles = import.meta.glob<{ default: unknown }>("../../moves/*.json");
-
 /**
  * The slot shows the poster, then plays the move's loop once the screen is idle. Under reduced
  * motion, or once paused, it shows the key pose and steps through the move's labelled poses.
@@ -547,15 +544,16 @@ const LoopSlot = ({ id, label }: { id: ExerciseId; label: string }) => {
   const stage = useRef<HTMLDivElement>(null);
   const loop = useRef<Loop>(undefined);
   const [view, setView] = useState<LoopView | null>(null);
-  const load = moveFiles[`../../moves/${id}.json`];
+  // The moves with a file, and so a loop and a poster. Their data is in the loop's own chunk.
+  const load = __MOVES__.includes(id);
   useEffect(() => {
     const el = stage.current;
     if (!el || !load) return;
     let cancelled = false;
     const start = () =>
-      void Promise.all([import("../loop/play.ts"), load()])
-        .then(([mod, file]) => {
-          if (!cancelled) loop.current = mod.play(el, file.default, id, setView);
+      void import("../loop/play.ts")
+        .then((mod) => {
+          if (!cancelled) loop.current = mod.play(el, id, setView);
         })
         // An invalid move file, or offline with a stale cache: the poster stays, which is a fine still.
         .catch((error: unknown) => console.warn(`bend: no movement loop for ${id}, showing its poster.`, error));

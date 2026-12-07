@@ -50,8 +50,14 @@ const preact = [
   { find: /^react$/, replacement: "preact/compat" },
 ];
 
+/** Every move file's id, so the app knows which moves have a loop before it loads the loop's chunk, which holds their data. */
+const moveIds = readdirSync("src/moves")
+  .filter((f) => f.endsWith(".json"))
+  .map((f) => f.slice(0, -".json".length));
+
 export default defineConfig({
   plugins: [react(), precache()],
+  define: { __MOVES__: JSON.stringify(moveIds) },
   resolve: { alias: preact },
   build: { target: "es2022", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
   preview: { port: Number(process.env.PORT ?? 47310), strictPort: true, headers: productionHeaders() },

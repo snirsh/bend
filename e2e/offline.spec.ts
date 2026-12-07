@@ -20,8 +20,10 @@ test("after one online load, This Week reloads and stays usable offline", async 
   const chunk = (name: string) => cached.some((p) => new RegExp(`^/assets/${name}-[\\w-]+\\.js$`).test(p));
   expect(chunk("play"), "loop code cached").toBe(true);
   expect(chunk("WorkoutSheet"), "the workout's more sheet cached").toBe(true);
+  // The loop chunk holds every move file, so caching it caches them all.
+  const loop = await page.evaluate(async (path) => (await caches.match(path))?.text(), cached.find((p) => /^\/assets\/play-[\w-]+\.js$/.test(p)) ?? "");
   for (const { id } of moveFiles) {
-    expect(chunk(id), `${id} chunk cached`).toBe(true);
+    expect(loop, `${id} in the cached loop chunk`).toContain(id);
     expect(cached).toEqual(expect.arrayContaining([`/moves/${id}-dark.webp`, `/moves/${id}-light.webp`]));
   }
 
