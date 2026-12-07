@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   CHECKINS,
   finishEarly,
+  GYM_DAY,
+  gymPlan,
   HISTORY_SESSIONS,
   importBackup,
   logPrefilled,
@@ -92,6 +94,22 @@ const acceptedReview = () => ({
   checkins: [],
 });
 
+/** The workout on three straight moves, with one set of the first logged: the rest can still reorder, skip and swap. */
+const gymWorkout = async (page: Page) => {
+  await page.clock.setFixedTime(GYM_DAY);
+  await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: gymPlan() });
+  await page.goto("/");
+  await expect(page.getByText("Goblet squat").first()).toBeVisible();
+  await openWorkout(page);
+  await logPrefilled(page);
+};
+
+const openMore = async (page: Page, move: string, action?: string) => {
+  await page.getByRole("button", { name: `More for ${move}` }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  if (action) await page.getByRole("button", { name: action }).click();
+};
+
 const states: Record<string, (page: Page) => Promise<void>> = {
   fresh: async (page) => {
     await page.goto("/");
@@ -145,6 +163,36 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await openWorkout(page);
     await page.getByRole("heading", { level: 2 }).getByRole("button", { name: "Squat", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Smith squat" })).toBeVisible();
+  },
+  "workout-more-open": async (page) => {
+    await gymWorkout(page);
+    await openMore(page, "Goblet squat");
+    await expect(page.getByRole("button", { name: /^Edit last set/ })).toBeVisible();
+  },
+  "workout-edit-last-set-open": async (page) => {
+    await gymWorkout(page);
+    await openMore(page, "Goblet squat", "Edit last set");
+    await expect(page.getByRole("button", { name: "Save set" })).toBeVisible();
+  },
+  "workout-swap-open": async (page) => {
+    await gymWorkout(page);
+    await openMore(page, "Push-up", "Swap for another move");
+    await expect(page.getByRole("list", { name: "Moves to swap in" })).toBeVisible();
+  },
+  "workout-reorder-open": async (page) => {
+    await gymWorkout(page);
+    await openMore(page, "Push-up", "Reorder moves");
+    await page.getByRole("button", { name: "Move Push-up down" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "moved" })).toBeVisible();
+  },
+  "workout-skipped-and-swapped": async (page) => {
+    await gymWorkout(page);
+    await openMore(page, "Push-up", "Skip Push-up");
+    await openMore(page, "Dumbbell row", "Swap for another move");
+    await page.getByRole("button", { name: /^Inverted row/ }).click();
+    // The day list's label; the status line also says it, for a screen reader.
+    await expect(page.getByRole("region", { name: "This session" }).getByText("in place of Dumbbell row")).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeHidden();
   },
   "week-empty": (page) => openWeek(page, "2026-01-04"),
   "week-midweek-nudge": async (page) => {

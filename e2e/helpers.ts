@@ -407,7 +407,7 @@ export const seconds = (clock: string) => {
 export const savedWorkout = (page: Page) =>
   page.evaluate(
     () =>
-      new Promise<{ logged: unknown[]; tags: string[] } | null>((resolve, reject) => {
+      new Promise<{ version: number; order: { exerciseId: string }[]; logged: unknown[]; tags: string[]; dropped?: unknown[] } | null>((resolve, reject) => {
         const open = indexedDB.open("bend");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
@@ -586,6 +586,23 @@ export const failPlanStartupReads = (page: Page) =>
       return get.call(this, key);
     };
   });
+
+/** The gym-proofing plan: the day's three moves, plus two catalog moves the day does not list, one of them the squat's bridge swap. */
+export const gymPlan = () => {
+  const base = planRevision("rev-gym", "Goblet squat", "Push-up", "Dumbbell row");
+  const extra = (id: string, name: string) => ({ id, name, equipment: "dumbbell", category: "compound", repRange: { min: 8, max: 12 }, sets: 2 });
+  return {
+    ...base,
+    plan: {
+      ...base.plan,
+      catalog: [...base.plan.catalog, extra("split-squat", "Split squat"), extra("inverted-row", "Inverted row")],
+      bridgeSwaps: [{ from: "goblet-squat", to: "split-squat" }],
+    },
+  };
+};
+
+/** Wednesday, after Monday's A on the server: today is B. Split squat has history of its own; Inverted row has none. */
+export const GYM_DAY = new Date("2026-01-07T12:00:00");
 
 /** A passkey that always answers, so Sign in with passkey completes against the mocked ceremony. */
 export const fakePasskey = async (page: Page) => {

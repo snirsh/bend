@@ -11,6 +11,15 @@ const download = (text: string, name: string) => {
 };
 
 /** Out-of-the-way actions: backup export/import, finishing early, notification opt-in, signing out. */
+/** Three dots: the icon of a "more" button. */
+export const Dots = () => (
+  <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+    <circle cx="3.5" cy="9" r="1.5" />
+    <circle cx="9" cy="9" r="1.5" />
+    <circle cx="14.5" cy="9" r="1.5" />
+  </svg>
+);
+
 export const Menu = ({ session }: Props) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -49,11 +58,7 @@ export const Menu = ({ session }: Props) => {
           dialog.current?.showModal();
         }}
       >
-        <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
-          <circle cx="3.5" cy="9" r="1.5" />
-          <circle cx="9" cy="9" r="1.5" />
-          <circle cx="14.5" cy="9" r="1.5" />
-        </svg>
+        <Dots />
       </button>
       <dialog className="menu" ref={dialog} aria-labelledby="menu-title" onClick={(e) => e.target === dialog.current && dialog.current.close()}>
         <h2 id="menu-title">Menu</h2>

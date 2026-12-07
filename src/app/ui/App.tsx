@@ -16,6 +16,7 @@ import { dayMoves, upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
+import { Dots } from "./Menu.tsx";
 import { Preview } from "./Preview.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -142,6 +143,8 @@ const HistoryWait = ({ title, state, session, onBack }: { title: "Progress" | "S
 const CARRY_MS = 500;
 const CARRY_PX = 30;
 const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
+/** The event a sheet sends when it swaps the controls under the finger. */
+export const SWAP = "bend:swap";
 
 /**
  * The second tap of a double tap belongs to the screen the first tap left, and lands on whatever took the old control's
@@ -157,6 +160,8 @@ const useDropCarriedTap = (screen: string) => {
     swaps.current += 1;
   }, [screen]);
   useEffect(() => {
+    // A sheet that opens, changes view or closes swaps what is under the finger as a new screen does (WorkoutSheet).
+    const swapped = () => void (swaps.current += 1);
     let last = { releasedAt: Number.NEGATIVE_INFINITY, x: 0, y: 0, swaps: 0 };
     let held = false;
     let clicked = 0;
@@ -180,8 +185,10 @@ const useDropCarriedTap = (screen: string) => {
     };
     window.addEventListener("pointerdown", press, true);
     window.addEventListener("pointerup", release, true);
+    window.addEventListener(SWAP, swapped);
     for (const type of MOUSE_EVENTS) window.addEventListener(type, mouse, true);
     return () => {
+      window.removeEventListener(SWAP, swapped);
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("pointerup", release, true);
       for (const type of MOUSE_EVENTS) window.removeEventListener(type, mouse, true);
@@ -363,7 +370,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
             />
           )}
           {session.saveError && (
-            <p className="notice save-error" data-tone="error" role="alert">
+            <p className="notice save-error" data-tone="error" role="alert" key={session.saveErrorKey}>
               {session.saveError}
             </p>
           )}
@@ -396,7 +403,8 @@ type TimersApi = ReturnType<typeof useTimers>;
 const blockMeta = (workout: InProgress, slot: SetSlot | undefined): string => {
   const supersets = new Set(workout.order.filter((o) => isSuperset(workout, o.block)).map((o) => o.block));
   if (!slot) return "all sets logged";
-  if (!supersets.has(slot.block)) return `straight sets · block ${slot.block + 1} of ${new Set(workout.order.map((o) => o.block)).size}`;
+  const blocks = [...new Set(workout.order.map((o) => o.block))];
+  if (!supersets.has(slot.block)) return `straight sets · block ${blocks.indexOf(slot.block) + 1} of ${blocks.length}`;
   const n = [...supersets].sort((a, b) => a - b).indexOf(slot.block) + 1;
   return `superset ${n} of ${supersets.size}`;
 };
@@ -405,6 +413,10 @@ const blockMeta = (workout: InProgress, slot: SetSlot | undefined): string => {
 const nameIn = (workout: InProgress, id: ExerciseId): string => workout.prescription.exercises.find((e) => e.exerciseId === id)?.name ?? id;
 
 const isSuperset = (workout: InProgress, block: number) => new Set(workout.order.filter((o) => o.block === block).map((o) => o.exerciseId)).size > 1;
+
+/** The workout's "more" sheet, a chunk of its own loaded on first open (from the service worker's cache when offline). */
+const loadSheet = () => import("./WorkoutSheet.tsx");
+type Sheet = Awaited<ReturnType<typeof loadSheet>>["WorkoutSheet"];
 
 const Active = ({
   workout,
@@ -430,6 +442,26 @@ const Active = ({
   const pairTitle = blockIds.map((id) => cueFor(id, nameIn(workout, id)).label).join(" + ");
   const resting = timers.views.rest.kind === "running" && !timers.views.rest.done;
   const current = next ? cueFor(next.exercise.exerciseId, next.exercise.name) : null;
+  // The "more" sheet open on a move, once its chunk has loaded.
+  const [sheet, setSheet] = useState<{ readonly Sheet: Sheet; readonly move: ExerciseId } | null>(null);
+  // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it. Cleared on each open, so
+  // the same change made twice is said twice.
+  const [said, setSaid] = useState("");
+  // A change refused for another tab's workout, or one not saved, is no longer what the status line says.
+  const { saveError, saveErrorKey } = session;
+  useEffect(() => {
+    if (saveError) setSaid("");
+  }, [saveError, saveErrorKey]);
+  // Whether the sheet's code last failed to load, as on a first visit offline before the service worker has cached it.
+  const [unloaded, setUnloaded] = useState(false);
+  const openSheet = (move: ExerciseId) => {
+    setSaid("");
+    setUnloaded(false);
+    loadSheet().then(
+      (m) => setSheet({ Sheet: m.WorkoutSheet, move }),
+      () => setUnloaded(true),
+    );
+  };
   const sub = !current
     ? ""
     : blockIds.length > 1
@@ -450,7 +482,15 @@ const Active = ({
               <div className="sub">{sub}</div>
             </div>
             <LoopAndCue exercise={next.exercise} cue={current} />
-            <SetStage key={`${workout.logged.length}:${JSON.stringify(next)}`} next={next} plan={session.plan} label={current.label} mode={mode} onLog={onLog} />
+            {/* A set added or taken back changes only the count in the title: the values typed stay. */}
+            <SetStage
+              key={`${workout.logged.length}:${JSON.stringify([next.slot, next.weight, next.reps, next.last])}`}
+              next={next}
+              plan={session.plan}
+              label={current.label}
+              mode={mode}
+              onLog={onLog}
+            />
           </>
         ) : (
           <section className="card" aria-labelledby="all-logged">
@@ -464,7 +504,29 @@ const Active = ({
             </button>
           </section>
         )}
-        <DayList workout={workout} />
+        <DayList workout={workout} onMore={openSheet} />
+        {sheet && (
+          <sheet.Sheet
+            workout={workout}
+            history={history}
+            plan={session.plan}
+            move={sheet.move}
+            onChange={session.edit}
+            problem={saveError ? { text: saveError, key: saveErrorKey } : null}
+            onClose={(done) => {
+              setSheet(null);
+              setSaid(done);
+            }}
+          />
+        )}
+        <p className="sr" role="status">
+          {said}
+        </p>
+        {unloaded && (
+          <p className="notice" data-tone="error" role="alert">
+            This move’s options could not load. Check the connection, then tap its “more” button again.
+          </p>
+        )}
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
         {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
@@ -598,8 +660,8 @@ const LoopAndCue = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue 
   </div>
 );
 
-/** Every move of the day with its target, its sets logged so far as hit or miss, and the set up next. */
-const DayList = ({ workout }: { workout: InProgress }) => {
+/** Every move of the day with its target, its sets logged so far as hit or miss, and the set up next. Each has a "more" button. */
+const DayList = ({ workout, onMore }: { workout: InProgress; onMore: (id: ExerciseId) => void }) => {
   const here = workout.order[workout.logged.length];
   return (
     <section className="card" aria-labelledby="day-list">
@@ -607,40 +669,63 @@ const DayList = ({ workout }: { workout: InProgress }) => {
         This session
       </h2>
       <ol className="day">
-        {dayMoves(workout).map(({ exercise, sets }) => {
+        {dayMoves(workout).map(({ exercise, sets, planned, replaces }) => {
           const current = here?.exerciseId === exercise.exerciseId;
+          const skipped = planned === 0;
           return (
-            <li key={exercise.exerciseId} data-state={current ? "current" : sets.length === exercise.targetSets ? "done" : undefined}>
-              <span className="day-name">{exercise.name}</span>
-              <Target dose={exercise} />
-              <ol className="day-sets" aria-label={`${exercise.name} sets`}>
-                {Array.from({ length: exercise.targetSets }, (_, i) => {
-                  const done = sets[i];
-                  const now = current && here.setIndex === i;
-                  return (
-                    <li className="pill" key={i} data-state={done ? "done" : now ? "here" : "upcoming"} aria-current={now ? "step" : undefined}>
-                      {done || now ? <span className="sr">Set {i + 1}, </span> : null}
-                      {done ? (
-                        <>
-                          <span aria-hidden="true">
-                            {kg(done.set.weight)}×{done.set.reps}
-                          </span>
-                          <span className="sr">
-                            {kg(done.set.weight)} kg, {done.set.reps} reps,{" "}
-                          </span>
-                          <span className="hit" data-hit={done.hit ? "" : undefined}>
-                            {done.hit ? "hit" : "miss"}
-                          </span>
-                        </>
-                      ) : now ? (
-                        "now"
-                      ) : (
-                        `set ${i + 1}`
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+            <li key={exercise.exerciseId} data-state={current ? "current" : skipped ? "skipped" : sets.length === planned ? "done" : undefined}>
+              <span className="day-name">
+                <span>{exercise.name}</span>
+                {replaces && <span className="day-for"> in place of {replaces.name}</span>}
+              </span>
+              {skipped ? <span className="last">skipped</span> : <Target dose={exercise} />}
+              {/* Below the name and target, so the header keeps its width whatever font has loaded. */}
+              <div className="day-row">
+                {!skipped && (
+                  <ol className="day-sets" aria-label={`${exercise.name} sets`}>
+                    {Array.from({ length: planned }, (_, i) => {
+                      const done = sets[i];
+                      const now = current && here.setIndex === i;
+                      return (
+                        <li className="pill" key={i} data-state={done ? "done" : now ? "here" : "upcoming"} aria-current={now ? "step" : undefined}>
+                          {done || now ? <span className="sr">Set {i + 1}, </span> : null}
+                          {done ? (
+                            <>
+                              <span aria-hidden="true">
+                                {kg(done.set.weight)}×{done.set.reps}
+                              </span>
+                              <span className="sr">
+                                {kg(done.set.weight)} kg, {done.set.reps} reps,{" "}
+                              </span>
+                              <span className="hit" data-hit={done.hit ? "" : undefined}>
+                                {done.hit ? "hit" : "miss"}
+                              </span>
+                            </>
+                          ) : now ? (
+                            "now"
+                          ) : (
+                            `set ${i + 1}`
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <button
+                  className="icon-btn more-btn"
+                  type="button"
+                  data-more={exercise.exerciseId}
+                  aria-label={`More for ${exercise.name}`}
+                  aria-haspopup="dialog"
+                  onClick={(e) => {
+                    // Safari leaves a tapped button unfocused. Focused first, it is where the sheet gives focus back.
+                    e.currentTarget.focus();
+                    onMore(exercise.exerciseId);
+                  }}
+                >
+                  <Dots />
+                </button>
+              </div>
             </li>
           );
         })}

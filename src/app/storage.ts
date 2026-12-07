@@ -4,6 +4,7 @@ import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
 import { parseSpreadsheet, type Spreadsheet } from "./spreadsheet.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
+import { readInProgress } from "./saved-workout.ts";
 import type { InProgress } from "./workout.ts";
 
 const DB_NAME = "bend";
@@ -37,11 +38,25 @@ export type Store = {
    * the history in historyOrder and moves the cursor forward to `cursor`.
    */
   addFetched(page: FetchedPage): Promise<void>;
+  /** The workout in progress, a version 1 record read as version 2. Rejects with UnreadableWorkout, leaving the record stored, when it cannot be read. */
   loadInProgress(): Promise<InProgress | null>;
-  saveInProgress(workout: InProgress): Promise<void>;
+  /**
+   * Saves the workout in progress. Given `expected`, the workout this tab last read or wrote (null for none), it saves only
+   * while storage still holds that one, compared on the lifter's changes in the same transaction, and otherwise rejects
+   * with StaleWorkout and leaves storage as it is.
+   */
+  saveInProgress(workout: InProgress, expected?: InProgress | null): Promise<void>;
   clearInProgress(): Promise<void>;
-  /** Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice. */
-  finishSession(session: LoggedSession): Promise<void>;
+  /**
+   * Clears the workout in progress only while the stored one is still `workout` (null: none is stored), read and deleted in
+   * one transaction, and otherwise rejects with StaleWorkout, so a set or a change another tab saved since is never lost.
+   */
+  discardIfStill(workout: InProgress | null): Promise<void>;
+  /**
+   * Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice.
+   * Given `expected`, it rejects with StaleWorkout, storing nothing, unless storage still holds that workout (as saveInProgress).
+   */
+  finishSession(session: LoggedSession, expected?: InProgress | null): Promise<void>;
   /** The client keys the server has acknowledged. */
   loadSyncedKeys(): Promise<ReadonlySet<string>>;
   /** Adds keys to the stored set. Adding a key twice changes nothing, and sessions are never touched. */
@@ -90,6 +105,24 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
+
+/** The stored workout in progress is not the one this tab last read or wrote: another tab changed it. */
+export class StaleWorkout extends Error {
+  override readonly name = "StaleWorkout";
+}
+
+/** Rejects with StaleWorkout unless storage holds `expected` (null: no workout), compared on the lifter's changes. */
+const stillStored = async (tx: IDBTransaction, expected: InProgress | null): Promise<void> => {
+  const stored: unknown = await done(tx.objectStore(STATE).get(IN_PROGRESS));
+  // A save version this app cannot read is a newer app's, which this tab must not write over or remove.
+  if (isRecord(stored) && stored.version !== 1 && stored.version !== 2) throw new StaleWorkout("The saved workout is a newer app's");
+  // Only nothing stored is no workout: any other value, a damaged record included, matches no expectation.
+  const held = stored === undefined || stored === null ? null : isRecord(stored) ? changes(stored) : undefined;
+  if (held === undefined || held !== (expected ? changes(expected) : null)) throw new StaleWorkout("The saved workout changed");
+};
+
+/** What the lifter changes in a workout: a stored one and a tab's copy match on these even when the plan was read afresh. */
+const changes = (w: Readonly<Record<string, unknown>> | InProgress): string => JSON.stringify([w.prescription, w.order, w.logged, w.tags, w.dropped ?? []]);
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
 
@@ -172,21 +205,27 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         const last: unknown = await done(state.get(HISTORY_CURSOR));
         state.put(Math.max(typeof last === "number" ? last : 0, cursor), HISTORY_CURSOR);
       }),
-    loadInProgress: () =>
-      transact(db, [STATE], "readonly", async (tx) => {
-        const value = await done(tx.objectStore(STATE).get(IN_PROGRESS) as IDBRequest<InProgress | undefined>);
-        return value ?? null;
-      }),
-    saveInProgress: (workout) =>
-      transact(db, [STATE], "readwrite", (tx) => {
+    loadInProgress: async () => {
+      const stored: unknown = await transact(db, [STATE], "readonly", (tx) => done(tx.objectStore(STATE).get(IN_PROGRESS)));
+      return stored === undefined ? null : readInProgress(stored);
+    },
+    saveInProgress: (workout, expected) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        if (expected !== undefined) await stillStored(tx, expected);
         tx.objectStore(STATE).put(workout, IN_PROGRESS);
       }),
     clearInProgress: () =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).delete(IN_PROGRESS);
       }),
-    finishSession: (session) =>
+    discardIfStill: (workout) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        await stillStored(tx, workout);
+        tx.objectStore(STATE).delete(IN_PROGRESS);
+      }),
+    finishSession: (session, expected) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {
+        if (expected !== undefined) await stillStored(tx, expected);
         const sessions = tx.objectStore(SESSIONS);
         const stored = await done(sessions.getAll() as IDBRequest<LoggedSession[]>);
         const key = sessionKey(session);

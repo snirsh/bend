@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { nextSession } from "../../src/engine/index.ts";
 import type { LoggedSession, LoggedSet } from "../../src/engine/types.ts";
 import { dayMoves, type InProgress, logSet, MAX_LOGGED_RIR, setRoughNight, startWorkout, toLoggedSession, upNext } from "../../src/app/workout.ts";
+import { readInProgress, UnreadableWorkout } from "../../src/app/saved-workout.ts";
+import savedV1 from "../fixtures/in-progress-v1.json";
 import { day, ex, same, session, sets } from "../fixtures/history.ts";
 import { fixturePlan, ids } from "../fixtures/plan.ts";
 
@@ -237,4 +239,59 @@ test("after a week off the list carries the deload: a set fewer, the bottom of t
   expect(a.prescription.mode).toBe("deload");
   expect(dayMoves(a)[0]?.exercise).toMatchObject({ exerciseId: ids.bench, targetSets: 2, targetReps: 8, weight: 52.5 });
   expect(dayMoves(logAll(a, set(52.5, 8, 4)))[0]?.sets).toEqual([{ set: set(52.5, 8, 4), hit: true }]);
+});
+
+describe("save versions", () => {
+  // A workout in progress exactly as the version 1 app saved it: three sets logged, a plan snapshot and the rough-night tag.
+  const v1 = (): Record<string, unknown> => structuredClone(savedV1);
+
+  test("a version 1 workout reads as version 2 with every logged set, its plan and its tags", () => {
+    const read = readInProgress(v1());
+    expect(read).toEqual({ ...v1(), version: 2, dropped: [] } as unknown as InProgress);
+    if (!read) throw new Error("expected a workout");
+    expect(upNext(read, [])).toMatchObject({ slot: { exerciseId: "push-up", setIndex: 1 }, weight: 10, planned: 2 });
+    expect(dayMoves(read).map((m) => m.sets.map((s) => s.hit))).toEqual([[true, false], [true], []]);
+    expect(toLoggedSession(read)).toEqual({
+      date: "2026-01-07",
+      letter: "B",
+      exercises: [
+        { exerciseId: "goblet-squat", sets: [set(26, 8, 2), set(26, 7, 1)] },
+        { exerciseId: "push-up", sets: [set(10, 10, 2)] },
+      ],
+      tags: ["rough-night"],
+    } as unknown as LoggedSession);
+  });
+
+  test("a version 1 workout saved before workouts kept their plan, or with nothing logged, still reads", () => {
+    const { plan: _plan, ...planless } = v1();
+    expect(readInProgress(planless)).toEqual({ ...planless, version: 2, dropped: [] } as unknown as InProgress);
+    expect(readInProgress({ ...v1(), logged: [] })?.logged).toEqual([]);
+  });
+
+  test("a version 2 workout reads back as saved, and no record is no workout", () => {
+    const s = logSet(start([], 0), set(60, 8, 2));
+    expect(readInProgress(structuredClone(s))).toEqual(s);
+    expect(readInProgress(undefined)).toBeNull();
+    expect(readInProgress(null)).toBeNull();
+  });
+
+  test.each([
+    ["a newer save version", { ...v1(), version: 3 }],
+    ["no save version", { ...v1(), version: undefined }],
+    ["not an object", "workout"],
+    ["more sets than slots", { ...v1(), logged: Array.from({ length: 7 }, () => set(20, 8, 2)) }],
+    ["a set the engine would refuse", { ...v1(), logged: [set(0, 8, 2)] }],
+    ["a slot with no exercise", { ...v1(), order: [{ setIndex: 0, block: 0 }] }],
+    ["no prescription", { ...v1(), prescription: null }],
+    ["version 2 with no dropped moves", { ...v1(), version: 2 }],
+    ["version 2 with a dropped move of no known kind", { ...v1(), version: 2, dropped: [{ kind: "lost", exerciseId: "push-up" }] }],
+    ["no date", { ...v1(), prescription: { ...(v1().prescription as object), date: undefined } }],
+    ["no session letter", { ...v1(), prescription: { ...(v1().prescription as object), letter: "D" } }],
+    ["a move with no target", { ...v1(), prescription: { ...(v1().prescription as object), exercises: [{ exerciseId: "goblet-squat" }] } }],
+    ["a slot for a move not prescribed", { ...v1(), order: [{ exerciseId: "lunge", setIndex: 0, block: 0 }], logged: [] }],
+    ["an unknown tag", { ...v1(), tags: ["sore"] }],
+    ["a damaged plan snapshot", { ...v1(), plan: {} }],
+  ])("a record with %s is refused, never read as no workout", (_label, record) => {
+    expect(() => readInProgress(record)).toThrow(UnreadableWorkout);
+  });
 });

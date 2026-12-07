@@ -4,6 +4,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   CHECKINS,
+  GYM_DAY,
+  gymPlan,
   HISTORY_SESSIONS,
   importBackup,
   logPrefilled,
@@ -18,6 +20,7 @@ import {
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
+  trainerFeed,
   type SessionJson,
 } from "./helpers.ts";
 import { serverSessions, sheetSession, syncedSession } from "./server-history.ts";
@@ -69,6 +72,21 @@ const acceptedReview = {
   ],
   weekNotes: [],
   checkins: [],
+};
+
+/** The workout on three straight moves with a set logged, and a "more" sheet open on `move`, at `action` if given. */
+const gymSheet = async (page: Page, move: string, action?: string) => {
+  if (!page.url().startsWith("http")) {
+    await page.clock.setFixedTime(GYM_DAY);
+    await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: gymPlan() });
+    await page.goto("/");
+    await expect(page.getByText("Goblet squat").first()).toBeVisible();
+    await openWorkout(page);
+    await logPrefilled(page);
+  }
+  await page.getByRole("button", { name: `More for ${move}` }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  if (action) await page.getByRole("button", { name: action }).click();
 };
 
 const screens: Record<string, (page: Page) => Promise<void>> = {
@@ -185,6 +203,24 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     for (let i = 0; i < 9; i++) await logPrefilled(page);
     await expect(page.getByRole("heading", { level: 1, name: "All sets logged" })).toBeVisible();
   },
+  "cue detail sheet": async (page) => {
+    await page.goto("/");
+    await importBackup(page, mockupHistory());
+    await openWorkout(page);
+    await page.locator(".set-card .ex-name").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  },
+  "workout more sheet": (page) => gymSheet(page, "Goblet squat"),
+  "workout edit last set": (page) => gymSheet(page, "Goblet squat", "Edit last set"),
+  "workout swap picker": (page) => gymSheet(page, "Push-up", "Swap for another move"),
+  "workout reorder": (page) => gymSheet(page, "Push-up", "Reorder moves"),
+  "workout with a move skipped and one swapped": async (page) => {
+    await gymSheet(page, "Push-up", "Skip Push-up");
+    await gymSheet(page, "Dumbbell row", "Swap for another move");
+    await page.getByRole("button", { name: /^Inverted row/ }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.getByRole("region", { name: "This session" }).scrollIntoViewIfNeeded();
+  },
   "mid-session": async (page) => {
     await page.goto("/");
     await importBackup(page, mockupHistory());
@@ -235,6 +271,12 @@ for (const [name, reach] of Object.entries(screens)) {
 
     const scroll = await page.evaluate(() => ({ width: document.scrollingElement!.scrollWidth, client: document.scrollingElement!.clientWidth }));
     expect(scroll.width).toBeLessThanOrEqual(scroll.client);
+    // An open dialog scrolls on its own.
+    const dialog = await page.evaluate(() => {
+      const open = document.querySelector("dialog[open]");
+      return open ? { width: open.scrollWidth, client: open.clientWidth } : null;
+    });
+    if (dialog) expect(dialog.width).toBeLessThanOrEqual(dialog.client);
 
     // A component's own hidden form input is aria-hidden and out of the tab order: the control is the element beside it.
     const controls = page.locator("button:visible, input:visible, a:visible, label:visible:has(> input[type=radio])").and(page.locator(':not([aria-hidden="true"])'));

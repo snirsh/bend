@@ -4,7 +4,7 @@ import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/ty
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
-import { openStore, type Store } from "../storage.ts";
+import { openStore, StaleWorkout, type Store } from "../storage.ts";
 import { today } from "../today.ts";
 import { weekOf, type ActivePlan } from "../trainer-plan.ts";
 import { logSet, setRoughNight, startWorkout, toLoggedSession, type InProgress } from "../workout.ts";
@@ -23,6 +23,33 @@ const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId
   plan.catalog.find((e) => e.id === id)?.name ?? earlier.get(id) ?? fallbackPlan.catalog.find((e) => e.id === id)?.name ?? id;
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+const STALE = "bend-stale-workout";
+
+/**
+ * Another tab changed the stored workout since this tab last read or wrote it, so this tab's change
+ * was not made. The tab loads again from storage, as on opening, and says why once it has.
+ */
+const reloadStale = () => {
+  try {
+    sessionStorage.setItem(STALE, "1");
+  } catch {}
+  location.reload();
+};
+
+/** Whether this load follows reloadStale, which it then forgets. */
+const reloadedStale = (): boolean => {
+  try {
+    const was = sessionStorage.getItem(STALE) !== null;
+    sessionStorage.removeItem(STALE);
+    return was;
+  } catch {
+    return false;
+  }
+};
+
+/** A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it. */
+const withPlan = (w: InProgress | null): InProgress | null => (w && !w.plan ? { ...w, plan: fallbackPlan } : w);
 
 /** History for the finished screen: current sessions, plus this one if it is not already there. */
 export const historyWithSession = (history: readonly LoggedSession[], session: LoggedSession): readonly LoggedSession[] =>
@@ -63,7 +90,8 @@ export type Phase =
   | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession; readonly plan?: Plan | undefined };
 
 /**
- * Stores the session, then reloads history. `guard` is set for the whole call.
+ * Stores the session, only while storage still holds `expected` when given (StaleWorkout otherwise), then reloads history.
+ * `guard` is set for the whole call.
  * It is cleared only when finishSession itself fails, so a later update cannot
  * write the workout back after the session is already stored. A history read that
  * succeeds also becomes `pulled`, the history a server read last left.
@@ -73,11 +101,12 @@ export const finishLoggedSession = async (
   session: LoggedSession,
   guard: { current: boolean },
   pulled: { current: readonly LoggedSession[] },
+  expected?: InProgress | null,
 ): Promise<{ ok: true; history: readonly LoggedSession[] } | { ok: false; committed: boolean; error: unknown }> => {
   guard.current = true;
   let committed = false;
   try {
-    await store.finishSession(session);
+    await store.finishSession(session, expected);
     committed = true;
     const history = await store.loadHistory();
     pulled.current = history;
@@ -103,6 +132,20 @@ export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress,
 const fresh = (history: readonly LoggedSession[], plan: Plan): InProgress => startWorkout(nextSession(history, plan, today()), plan);
 
 /**
+ * Whether the workout is still as it started: nothing logged, tagged or changed. A set logged and taken back leaves it
+ * untouched again. Such a workout is not resumed on load, and an import prescribes it again.
+ */
+const untouched = (w: InProgress): boolean => {
+  try {
+    return (
+      w.logged.length + w.tags.length + w.dropped.length === 0 && JSON.stringify(startWorkout(w.prescription, w.plan ?? fallbackPlan).order) === JSON.stringify(w.order)
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
  * a plan a finished workout held back applies to it. When the engine refuses the history, This Week stays and shows why.
  */
@@ -116,11 +159,12 @@ export const startPhase = (now: Phase, held: ActivePlan | null): Phase => {
 };
 
 /**
- * Where the app is on load: a workout with sets logged today resumes, so a reload mid-set lands on the set; otherwise
- * this week. The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
+ * Where the app is on load: a workout begun today resumes, so a reload mid-set lands on the set; otherwise this week. A
+ * workout has begun once a set, a skip, a swap, a reorder, an added set or a tag changed it from how it started.
+ * The engine checks the history first, so one it rejects shows the failed screen, not a blank page.
  */
 const settle = (history: readonly LoggedSession[], saved: InProgress | null, plan: Plan): Phase => {
-  if (saved && saved.logged.length > 0 && saved.prescription.date === today()) return { kind: "active", history, workout: saved };
+  if (saved && saved.prescription.date === today() && !untouched(saved)) return { kind: "active", history, workout: saved };
   nextSession(history, plan, today());
   return { kind: "week", history };
 };
@@ -128,6 +172,16 @@ const settle = (history: readonly LoggedSession[], saved: InProgress | null, pla
 export const useSession = () => {
   const [store, setStore] = useState<Store | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  /** The workout this tab last read from storage or wrote to it, or null for none: every write saves only over it. */
+  const seen = useRef<InProgress | null>(null);
+  // The tab's workout writes, one after another: each starts once the one before has settled, over what storage then holds
+  // as far as this tab knows. Nothing on screen waits for them.
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const queue = useCallback(<T>(write: (expected: InProgress | null) => Promise<T>): Promise<T> => {
+    const run = writes.current.then(() => write(seen.current));
+    writes.current = run.catch(() => undefined);
+    return run;
+  }, []);
   /** The trainer's plan the app runs on, kept on the device. Null runs the built-in plan. */
   const [active, setActive] = useState<ActivePlan | null>(null);
   /** The last trainer plan the device knows: stored, then each feed read's answer. Shown between workouts. */
@@ -138,11 +192,17 @@ export const useSession = () => {
   const week = useMemo(() => weekOf(active), [active]);
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  // Each notice counts, so the same words shown again are announced again.
+  // The count never goes back, through clears too, so a later notice is always a new one to a reader of the key.
+  const [notice, setNotice] = useState<{ readonly text: string; readonly n: number } | null>(null);
+  const notices = useRef(0);
+  const setSaveError = useCallback((text: string | null) => setNotice(text === null ? null : { text, n: ++notices.current }), []);
   const failed = (what: string, recovery: string) => (e: unknown) => setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. ${recovery}`);
 
   useEffect(() => {
     let live = true;
+    // Read once, at the start: a load that fails forgets it too, so it never shows on a later load out of context.
+    const wasStale = reloadedStale();
     (async () => {
       const s = await openStore();
       // A plan that cannot be read is no reason to keep the workout from opening: the built-in plan runs instead.
@@ -154,18 +214,22 @@ export const useSession = () => {
         s.loadPlanNames().catch(() => NO_NAMES),
       ]);
       // A workout saved before workouts kept their plan ran on the built-in one, and keeps running on it.
-      const saved = found && !found.plan ? { ...found, plan: fallbackPlan } : found;
+      const saved = withPlan(found);
       // A workout left unfinished on an earlier day is that day's session: save it, then start today fresh.
       const leftover = saved && saved.prescription.date !== today() ? toLoggedSession(saved) : null;
-      if (leftover) await s.finishSession(leftover);
+      // Only over the workout read above: a tab left open overnight may have logged a set since, and then this load runs again.
+      if (leftover) await s.finishSession(leftover, found);
       const history = leftover ? await s.loadHistory() : stored;
+      seen.current = leftover ? null : found;
       if (!live) return;
       setStore(s);
       setActive(cached);
       setLatest(cached);
       setEarlier(names);
       setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
+      if (wasStale) setSaveError("Your last change was not made: the workout was changed in another tab. The app reloaded what is saved.");
     })().catch((e: unknown) => {
+      if (e instanceof StaleWorkout) return location.reload();
       if (live) setPhase({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
     });
     return () => {
@@ -179,19 +243,28 @@ export const useSession = () => {
   const savingNow = useRef(false);
   const importing = useRef(false);
 
-  /** Shows the changed workout at once and saves it in the background. Returns false when there is no workout to change. */
+  /**
+   * Shows the changed workout at once and saves it in the background. Returns false when there is no workout to change. The
+   * save goes through only while storage still holds the workout this tab last read or wrote; otherwise the tab reloads.
+   */
   const update = useCallback(
     (change: (w: InProgress) => InProgress): boolean => {
       if (!store || savingNow.current) return false;
       const next = changeWorkout(phase, change, (w) =>
-        store.saveInProgress(w).then(() => setSaveError(null), failed("Your last change", "Your next change or Finish saves it again.")),
+        queue(async (expected) => {
+          await store.saveInProgress(w, expected);
+          seen.current = w;
+        }).then(
+          () => setSaveError(null),
+          (e: unknown) => (e instanceof StaleWorkout ? reloadStale() : failed("Your last change", "Your next change or Finish saves it again.")(e)),
+        ),
       );
       if (next.kind !== "active") return false;
       // Onto the phase as it is now: an import may have brought in history since the last render.
       setPhase((now) => (now.kind === "active" ? { ...now, workout: next.workout } : now));
       return true;
     },
-    [store, phase],
+    [store, phase, queue],
   );
 
   const log = useCallback((set: LoggedSet) => update((w) => logSet(w, set)), [update]);
@@ -212,8 +285,11 @@ export const useSession = () => {
     // Mark this finish pending before the first await, so a Rough-night toggle (or any
     // other update) cannot write the workout back after finishSession has deleted it.
     setSaving(true);
-    const result = await finishLoggedSession(store, session, savingNow, pulled);
+    savingNow.current = true;
+    const result = await queue((expected) => finishLoggedSession(store, session, savingNow, pulled, expected));
     setSaving(false);
+    // A stored session took the workout out of storage with it.
+    if (result.ok || result.committed) seen.current = null;
     if (result.ok) {
       setSaveError(null);
       setPhase({ kind: "finished", history: result.history, session, plan: phase.workout.plan });
@@ -230,9 +306,10 @@ export const useSession = () => {
       });
       return true;
     }
-    failed("The session", "Try again before closing the app.")(result.error);
+    if (result.error instanceof StaleWorkout) reloadStale();
+    else failed("The session", "Try again before closing the app.")(result.error);
     return false;
-  }, [store, phase, saving]);
+  }, [store, phase, saving, queue]);
 
   const learn = useCallback((plan: ActivePlan | null) => {
     setLatest((now) => (now?.id === plan?.id ? now : plan));
@@ -256,16 +333,29 @@ export const useSession = () => {
   const startNext = useCallback(() => {
     if (phase.kind !== "week" && phase.kind !== "finished") return;
     savingNow.current = false;
+    setSaveError(null);
     setActive(latest);
     setPhase((now) => startPhase(now, latest));
   }, [phase.kind, latest]);
 
-  /** Back to this week. With sets logged, the way out is Finish early. */
+  /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
   const home = useCallback(() => {
     if (phase.kind === "finished" || (phase.kind === "active" && phase.workout.logged.length === 0)) {
+      // What storage holds as far as this tab knows goes, unless another tab has changed it since.
+      if (phase.kind === "active" && store) {
+        queue(async (left) => {
+          // A set taken back on screen whose save failed is still stored. It is not this tab's to drop: loading again
+          // shows the workout with it.
+          if (left && left.logged.length > 0) return location.reload();
+          // Also with none stored as far as this tab knows: a workout another tab saved since loads now, before this tab
+          // starts one of its own over it.
+          await store.discardIfStill(left);
+          seen.current = null;
+        }).catch((e: unknown) => (e instanceof StaleWorkout ? reloadStale() : failed("Leaving the workout", "It may open again on the next load.")(e)));
+      }
       setPhase(withPulledHistory({ kind: "week", history: phase.history }, pulled.current));
     }
-  }, [phase]);
+  }, [phase, store, queue]);
 
   const exportFile = useCallback((): string | null => {
     if (phase.kind === "loading" || phase.kind === "failed") return null;
@@ -287,11 +377,11 @@ export const useSession = () => {
         await store.addSessions(added);
         const history = await store.loadHistory();
         pulled.current = history;
-        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout with
-        // nothing logged is prescribed again.
+        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout the lifter
+        // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
         setPhase((now) => {
           if (now.kind === "loading" || now.kind === "failed") return now;
-          if (now.kind !== "active" || now.workout.logged.length > 0) return { ...now, history };
+          if (now.kind !== "active" || !untouched(now.workout)) return { ...now, history };
           try {
             return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
           } catch {
@@ -312,8 +402,11 @@ export const useSession = () => {
     store,
     phase,
     saving,
-    saveError,
+    saveError: notice?.text ?? null,
+    saveErrorKey: notice?.n ?? 0,
     log,
+    /** Makes a change to the workout in progress, shown at once and saved like a logged set. */
+    edit: update,
     roughNight,
     finish,
     startNext,
