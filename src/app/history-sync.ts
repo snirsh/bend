@@ -97,11 +97,12 @@ export type PageAnswer = { readonly status: number; readonly body: unknown };
 
 /**
  * How a read ended. Only a complete read lets the run send: a session the server has is then stored and marked synced on
- * this device, so no copy of it is sent back.
+ * this device, so no copy of it is sent back. A partial read `failed` when a request failed after a stored page, rather than
+ * stopping to wait for a session dated ahead or at the page cap.
  */
 export type Pull =
   | { readonly kind: "complete"; readonly history: readonly LoggedSession[] }
-  | { readonly kind: "partial"; readonly history: readonly LoggedSession[] }
+  | { readonly kind: "partial"; readonly history: readonly LoggedSession[]; readonly failed: boolean }
   | { readonly kind: "failed" }
   | { readonly kind: "signed-out" };
 
@@ -118,12 +119,12 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
   const known = await store.loadReadSeqs();
   let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
   let read = false;
-  const stopped = async (): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory() } : { kind: "failed" });
+  const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
     const answer = await fetchPage(after).catch(() => null);
     if (answer?.status === 401) return { kind: "signed-out" };
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
-    if (!page) return stopped();
+    if (!page) return stopped(true);
     read = true;
     // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
     const fresh = page.rows.filter(({ seq }) => !known.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
@@ -142,11 +143,11 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
       });
     }
     // The sessions after one that waits are not read yet, so the read is not complete.
-    if (waiting !== undefined) return stopped();
+    if (waiting !== undefined) return stopped(false);
     if (page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }
-  return stopped();
+  return stopped(false);
 };
 
 /**

@@ -2,6 +2,7 @@ import type { LoggedSession } from "../engine/types.ts";
 import { sessionKey } from "./backup.ts";
 import { historyOrder, type FetchedPage } from "./history-sync.ts";
 import { isRecord } from "./reads.ts";
+import { parseSpreadsheet, type Spreadsheet } from "./spreadsheet.ts";
 import { storedPlan, type ActivePlan, type StoredPlan } from "./trainer-plan.ts";
 import type { InProgress } from "./workout.ts";
 
@@ -12,6 +13,7 @@ const IN_PROGRESS = "inProgress";
 const SYNCED_KEYS = "syncedKeys";
 const TRAINER_PLAN = "trainerPlan";
 const PLAN_NAMES = "planNames";
+const SPREADSHEET = "spreadsheet";
 
 export type Store = {
   /** Every stored session: in historyOrder as of the last addFetched, then in the order added. */
@@ -22,6 +24,13 @@ export type Store = {
   loadHistoryCursor(): Promise<number>;
   /** The seq of every server row this device has read, so a later read skips it. */
   loadReadSeqs(): Promise<ReadonlySet<number>>;
+  /**
+   * The last GET /api/sessions/spreadsheet answer that read, or null. It is kept apart from the sessions loadHistory gives,
+   * under one key, and each new answer replaces it whole, so it never grows past one answer.
+   */
+  loadSpreadsheet(): Promise<Spreadsheet | null>;
+  /** Replaces the stored spreadsheet answer with `body`, the answer as the server sent it. */
+  saveSpreadsheet(body: unknown): Promise<void>;
   /**
    * Stores one page read from the server in one transaction, so a session the server sent is never sent back to it: adds
    * the sessions not already stored, exactly as read, marks every one synced, records each one's seq and the rows read, keeps
@@ -120,6 +129,11 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       transact(db, [STATE], "readonly", async (tx) => {
         const read: unknown = await done(tx.objectStore(STATE).get(READ_SEQS));
         return new Set(Array.isArray(read) ? read.filter((n): n is number => typeof n === "number") : []);
+      }),
+    loadSpreadsheet: () => transact(db, [STATE], "readonly", async (tx) => parseSpreadsheet(await done(tx.objectStore(STATE).get(SPREADSHEET)))),
+    saveSpreadsheet: (body) =>
+      transact(db, [STATE], "readwrite", (tx) => {
+        tx.objectStore(STATE).put(body, SPREADSHEET);
       }),
     addFetched: ({ fetched, read, cursor }) =>
       transact(db, [SESSIONS, STATE], "readwrite", async (tx) => {

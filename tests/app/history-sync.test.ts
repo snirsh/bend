@@ -227,7 +227,7 @@ describe("pullHistory", () => {
     const store = await storeWith();
     let calls = 0;
     const flaky = (after: number) => (calls++ === 1 ? Promise.resolve(null) : server(rows, 2).fetchPage(after));
-    expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a] });
+    expect(await pullHistory(store, flaky, TODAY)).toEqual({ kind: "partial", history: [a], failed: true });
     expect(await store.loadHistoryCursor()).toBe(102);
     const rest = server(rows, 2);
     expect(await pullHistory(store, rest.fetchPage, TODAY)).toEqual(complete([a, b, c]));
@@ -238,7 +238,7 @@ describe("pullHistory", () => {
     const ahead = [synced(101, a), synced(102, { ...b, date: day(31) }), synced(103, c)];
     const store = await storeWith();
     const early = server(ahead);
-    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a] });
+    expect(await pullHistory(store, early.fetchPage, TODAY)).toEqual({ kind: "partial", history: [a], failed: false });
     expect(await store.loadHistoryCursor()).toBe(101);
     const later = server(ahead);
     expect(await pullHistory(store, later.fetchPage, day(31))).toEqual(complete([a, c, { ...b, date: day(31) }]));
@@ -492,6 +492,8 @@ describe("syncRunner with history", () => {
       learn: () => undefined,
       pulled: (history) => void pulled.push(history),
       onSignedOut: () => void events.push("signed out"),
+      status: () => undefined,
+      clock: () => 0,
     });
     return { run, events, pulled };
   };

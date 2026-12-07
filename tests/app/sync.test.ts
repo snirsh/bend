@@ -4,7 +4,10 @@ import type { LoggedSession } from "../../src/engine/types.ts";
 import { sessionKey } from "../../src/app/backup.ts";
 import { openStore } from "../../src/app/storage.ts";
 import type { Auth } from "../../src/app/server.ts";
-import { deliveryOf, syncPending, syncRunner, type Delivery, type SyncNow } from "../../src/app/sync.ts";
+import type { PageAnswer } from "../../src/app/history-sync.ts";
+import { today } from "../../src/app/today.ts";
+import { plusDays } from "../../src/plan/week.ts";
+import { deliveryOf, syncPending, syncRunner, WAKE_EVERY_MS, type Delivery, type SyncNow, type SyncStatus } from "../../src/app/sync.ts";
 import { day, ex, rough, same, session } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
 
@@ -154,6 +157,8 @@ describe("syncRunner", () => {
       learn: () => undefined,
       pulled: () => undefined,
       onSignedOut: () => void signedOut++,
+      status: () => undefined,
+      clock: () => 0,
     });
     const answer = async (status: number) => {
       while (replies.length === 0) await Bun.sleep(1);
@@ -277,5 +282,221 @@ describe("syncRunner", () => {
     await sync.answer(200);
     await next;
     expect(sync.sent).toEqual([[a]]);
+  });
+});
+
+describe("syncRunner status", () => {
+  const signedIn: Auth = { kind: "signed-in" };
+  const empty: PageAnswer = { status: 200, body: { sessions: [], next: null } };
+  const ok = (complete: boolean): SyncStatus => ({ kind: "ok", complete });
+
+  /**
+   * A runner whose GET /api/sessions answers with the next of `answers` (then an empty page), on a clock the test moves, and
+   * that records each status, read and send. An answer can be a promise the test settles, to hold a read.
+   */
+  const watched = async (answers: Array<PageAnswer | "network error" | Promise<PageAnswer>> = [], now: Partial<SyncNow> = {}, history: readonly LoggedSession[] = []) => {
+    const store = await storeWith(history);
+    const statuses: SyncStatus[] = [];
+    const sent: (readonly LoggedSession[])[] = [];
+    let reads = 0;
+    let clock = 1_000;
+    let signedOut = 0;
+    const state = { store, auth: signedIn, online: true, ...now };
+    const run = syncRunner({
+      now: () => state,
+      send: async (batch) => {
+        sent.push(batch);
+        return 200;
+      },
+      fetchPage: async () => {
+        reads++;
+        const answer = await (answers.shift() ?? empty);
+        if (answer === "network error") throw new TypeError("Failed to fetch");
+        return answer;
+      },
+      learn: () => undefined,
+      pulled: () => undefined,
+      onSignedOut: () => void signedOut++,
+      status: (s) => void statuses.push(s),
+      clock: () => clock,
+    });
+    return {
+      run,
+      statuses,
+      sent,
+      reads: () => reads,
+      signedOut: () => signedOut,
+      tick: (ms: number) => {
+        clock += ms;
+      },
+    };
+  };
+
+  const page = (sessions: unknown[], next: number | null = null): PageAnswer => ({ status: 200, body: { sessions, next } });
+  const first = { seq: 1, source: "sync", key: JSON.parse(sessionKey(b)) };
+  const ahead = () => ({ seq: 2, source: "sync", key: JSON.parse(sessionKey({ ...a, date: plusDays(today(), 1) })) });
+
+  test("loading, then ok", async () => {
+    const sync = await watched();
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true)]);
+    expect(sync.reads()).toBe(1);
+  });
+
+  test("a read after an ok one keeps saying ok, and reports nothing new", async () => {
+    const sync = await watched();
+    await sync.run();
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(true)]);
+    expect(sync.reads()).toBe(2);
+  });
+
+  test("a read that fails after its first page is failed", async () => {
+    const sync = await watched([page([first], 1), "network error"]);
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
+  });
+
+  test("a held read is ok but not complete; one that then reaches the end is complete", async () => {
+    const sync = await watched([page([first, ahead()]), page([first])]);
+    await sync.run();
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, ok(false), ok(true)]);
+  });
+
+  test("a wake during a run that fails reads once more; one at the same moment as a clean run's start reads nothing more", async () => {
+    const failing = await watched(["network error", "network error"]);
+    const run = failing.run();
+    void failing.run("wake");
+    void failing.run("wake");
+    await run;
+    expect(failing.reads()).toBe(2);
+
+    const clean = await watched();
+    const cleanRun = clean.run();
+    void clean.run("wake");
+    await cleanRun;
+    expect(clean.reads()).toBe(1);
+  });
+
+  test("a wake that comes after a clean run's read started reads once more, even past the end of the quiet period", async () => {
+    let release: (answer: PageAnswer) => void = () => undefined;
+    const sync = await watched([new Promise<PageAnswer>((resolve) => (release = resolve))]);
+    const run = sync.run();
+    // The read is out; the device comes back into view later, while it is still out.
+    sync.tick(WAKE_EVERY_MS + 1_000);
+    void sync.run("wake");
+    release(empty);
+    await run;
+    expect(sync.reads()).toBe(2);
+  });
+
+  test("a wake a few milliseconds after the run's start, as the browser's next event of the same return, reads nothing more", async () => {
+    let release: (answer: PageAnswer) => void = () => undefined;
+    const sync = await watched([new Promise<PageAnswer>((resolve) => (release = resolve))]);
+    const run = sync.run("wake");
+    sync.tick(5);
+    void sync.run("wake");
+    release(empty);
+    await run;
+    expect(sync.reads()).toBe(1);
+  });
+
+  test("a wake within the quiet period after a clean run reads nothing", async () => {
+    const sync = await watched();
+    await sync.run();
+    sync.tick(WAKE_EVERY_MS - 1);
+    await sync.run("wake");
+    expect(sync.reads()).toBe(1);
+  });
+
+  test("a 401 is signed out, and signs out", async () => {
+    const sync = await watched([{ status: 401, body: undefined }]);
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "signed-out" }]);
+    expect(sync.signedOut()).toBe(1);
+  });
+
+  test.each<[string, PageAnswer | "network error"]>([
+    ["no answer", "network error"],
+    ["a 500", { status: 500, body: undefined }],
+    ["a body that is not a page", { status: 200, body: "<html>" }],
+  ])("%s is failed, and the next run loads again", async (_, answer) => {
+    const sync = await watched([answer]);
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "loading" }, { kind: "failed" }]);
+    await sync.run();
+    expect(sync.statuses.slice(2)).toEqual([{ kind: "loading" }, ok(true)]);
+  });
+
+  test("offline, no read starts and the status says so", async () => {
+    const sync = await watched([], { online: false });
+    await sync.run();
+    expect(sync.statuses).toEqual([{ kind: "offline" }]);
+    expect(sync.reads()).toBe(0);
+  });
+
+  test.each<[string, Partial<SyncNow>]>([
+    ["signed out", { auth: { kind: "signed-out", registered: true } }],
+    ["local", { auth: { kind: "local" } }],
+    ["without a store", { store: null }],
+  ])("%s, the status stays as it was", async (_, now) => {
+    const sync = await watched([], now);
+    await sync.run();
+    expect(sync.statuses).toEqual([]);
+  });
+
+  test("a wake within WAKE_EVERY_MS of a clean run starts no run; after it, or any other trigger, does", async () => {
+    const sync = await watched();
+    await sync.run();
+    sync.tick(WAKE_EVERY_MS - 1);
+    await sync.run("wake");
+    expect(sync.reads()).toBe(1);
+    await sync.run();
+    expect(sync.reads()).toBe(2);
+    sync.tick(WAKE_EVERY_MS);
+    await sync.run("wake");
+    expect(sync.reads()).toBe(3);
+  });
+
+  test("a wake right after a run whose send failed runs again", async () => {
+    const store = await storeWith([a]);
+    let clock = 0;
+    let reads = 0;
+    const answers = [500, 200];
+    const run = syncRunner({
+      now: () => ({ store, auth: signedIn, online: true }),
+      send: async () => answers.shift()!,
+      fetchPage: async () => {
+        reads++;
+        return empty;
+      },
+      learn: () => undefined,
+      pulled: () => undefined,
+      onSignedOut: () => undefined,
+      status: () => undefined,
+      clock: () => clock,
+    });
+    await run();
+    await run("wake");
+    expect(reads).toBe(2);
+    expect(await store.loadSyncedKeys()).toEqual(keys([a]));
+    clock += 1;
+    await run("wake");
+    expect(reads).toBe(2);
+  });
+
+  test("a wake right after a failed read reads again", async () => {
+    const sync = await watched(["network error"]);
+    await sync.run();
+    await sync.run("wake");
+    expect(sync.reads()).toBe(2);
+    expect(sync.statuses.at(-1)).toEqual(ok(true));
+  });
+
+  test("a wake before any read reads", async () => {
+    const sync = await watched();
+    await sync.run("wake");
+    expect(sync.reads()).toBe(1);
   });
 });

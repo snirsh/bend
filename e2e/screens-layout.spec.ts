@@ -20,6 +20,56 @@ import {
   progressBody,
   type SessionJson,
 } from "./helpers.ts";
+import { serverSessions, sheetSession, syncedSession } from "./server-history.ts";
+
+/** Spreadsheet sessions with long move names around Monday's A from the app, as GET /api/sessions sends them. */
+const SHEET_ROWS = () => [
+  sheetSession(
+    1,
+    "2025-12-15",
+    "A",
+    [
+      null,
+      "Single-arm dumbbell Romanian deadlift",
+      [
+        ["16", 10],
+        ["18.5", 8],
+      ],
+    ],
+    [null, "Push-up", [["1", 15]]],
+  ),
+  sheetSession(2, "2025-12-17", null, ["dumbbell-row", "Dumbbell row", [["22.50", 10]]]),
+  syncedSession(3, "2026-01-05", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
+];
+
+const REASON = "Add a third training day.\nKeep Thursday optional.";
+/** The trainer's proposal and its acceptance, with the same reason. */
+const acceptedReview = {
+  revisions: [
+    {
+      id: "00000000-0000-4000-8000-000000000012",
+      author: "trainer",
+      status: "active",
+      reason: REASON,
+      effectiveWeek: "2026-01-11",
+      createdAt: "2026-01-06T12:00:00.000Z",
+      basedOn: "00000000-0000-4000-8000-000000000011",
+      current: true,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000011",
+      author: "trainer",
+      status: "proposed",
+      reason: REASON,
+      effectiveWeek: "2026-01-11",
+      createdAt: "2026-01-04T12:00:00.000Z",
+      basedOn: null,
+      current: false,
+    },
+  ],
+  weekNotes: [],
+  checkins: [],
+};
 
 const screens: Record<string, (page: Page) => Promise<void>> = {
   progress: async (page) => {
@@ -52,6 +102,39 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
   "progress-empty": async (page) => {
     await openWeek(page, PROGRESS_DAY);
     await openProgress(page);
+  },
+  "progress-spreadsheet": async (page) => {
+    await mockServer(page, "signed-in", undefined, acceptedReview);
+    await serverSessions(page, SHEET_ROWS());
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await expect(page.locator(".history-line").getByRole("status")).toHaveText("3 sessions · 2 from your spreadsheet");
+    await expect(page.getByText(/^Proposed Jan 4 · Trainer · accepted/)).toBeVisible();
+  },
+  "progress-history-failed": async (page) => {
+    await mockServer(page, "signed-in");
+    await page.route(
+      (url) => url.pathname === "/api/sessions",
+      (route) => route.fulfill({ status: 500, json: { error: "internal error" } }),
+    );
+    await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
+    await openProgress(page);
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  },
+  "progress-signed-out": async (page) => {
+    await mockServer(page, "signed-out");
+    await openWeek(page, PROGRESS_DAY);
+    await page.getByRole("button", { name: "Continue on this device" }).click();
+    await openProgress(page);
+    await expect(page.locator(".history-line").getByRole("button", { name: "Sign in" })).toBeVisible();
+  },
+  "session-detail-spreadsheet": async (page) => {
+    await mockServer(page, "signed-in");
+    await serverSessions(page, SHEET_ROWS());
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Dec 15, 2025, Session A, Spreadsheet, 3 sets" }).click();
+    await expect(page.getByRole("table")).toHaveCount(2);
   },
   "session-detail": async (page) => {
     await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);

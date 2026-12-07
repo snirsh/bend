@@ -17,14 +17,13 @@ import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
 import { Preview } from "./Preview.tsx";
-import { Progress } from "./Progress.tsx";
-import { SessionDetail } from "./SessionDetail.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { TabBar, type Tab } from "./TabBar.tsx";
 import { useAuth } from "./useAuth.ts";
 import { useProgress } from "./useProgress.ts";
 import { useSession } from "./useSession.ts";
+import { useSpreadsheet } from "./useSpreadsheet.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
 import { useTrainerFeed } from "./useTrainerFeed.ts";
@@ -101,6 +100,45 @@ const useRefreshOnShow = () => {
   }, []);
 };
 
+type HistoryScreens = typeof import("./history-screens.ts");
+
+/**
+ * Progress and session history load after the first paint, apart from the code a workout needs. The service worker
+ * precaches them with the rest of the build, so they open offline too. A load that fails says so, and is tried again on the
+ * next visit.
+ */
+const useHistoryScreens = (visit: boolean): HistoryScreens | "loading" | "failed" => {
+  const [screens, setScreens] = useState<HistoryScreens | "loading" | "failed">("loading");
+  const loaded = typeof screens === "object";
+  useEffect(() => {
+    if (loaded) return;
+    let live = true;
+    import("./history-screens.ts").then(
+      (module) => live && setScreens(module),
+      () => live && setScreens("failed"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [loaded, visit]);
+  return screens;
+};
+
+/** Progress or a session while its code loads, or when it could not: the screen's bar, its title and what is happening. */
+const HistoryWait = ({ title, state, session, onBack }: { title: "Progress" | "Session"; state: "loading" | "failed"; session: SessionApi; onBack: () => void }) => (
+  <>
+    <AppBar meta={title === "Progress" ? "progress" : "session history"} session={session} back={onBack} backLabel={title === "Progress" ? "This week" : "Progress"} />
+    <main className="main">
+      <div className="title">
+        <h1>{title}</h1>
+        <p className="sub" role="status">
+          {state === "loading" ? "Loading…" : `${title} could not load. Go back and open it again.`}
+        </p>
+      </div>
+    </main>
+  </>
+);
+
 const CARRY_MS = 500;
 const CARRY_PX = 30;
 const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
@@ -169,7 +207,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const timers = useTimers();
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
-  const { synced, sync } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
+  const { synced, sync, status } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
   const { notes, approvals, answer, feed } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
   const [view, setView] = useState<View>({ kind: "week" });
   const session: SessionApi = {
@@ -198,6 +236,12 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
   const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
   const progress = useProgress(auth, progressVisit);
+  const screens = useHistoryScreens(progressVisit);
+  const spreadsheet = useSpreadsheet(base.store, auth, progressVisit);
+  // Opening Progress reads the server's history again, so what it lists is never older than the visit.
+  useEffect(() => {
+    if (progressVisit) sync();
+  }, [progressVisit, sync]);
   const screen: Screen = auth.kind === "signed-out" && signInShown ? (auth.registered ? "sign-in" : "setup") : phase.kind === "week" ? view.kind : phase.kind;
   useLayoutEffect(() => onScreen(screen), [onScreen, screen]);
   // Before paint, so This Week never shows the old plan for a frame once a workout is done.
@@ -210,8 +254,14 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   useLayoutEffect(() => {
     if (showsLatest(active, latest, screen)) showLatest();
   }, [active, latest, screen, showLatest]);
-  // Up next can swap one preview for another, which is a new screen for focus and taps.
-  const screenKey = screen === "preview" && view.kind === "preview" ? `preview ${view.letter}` : screen;
+  // Up next can swap one preview for another, which is a new screen for focus and taps. Progress or a session that waits
+  // for its code is a new screen again once it arrives or fails, so its heading takes focus.
+  const screenKey =
+    screen === "preview" && view.kind === "preview"
+      ? `preview ${view.letter}`
+      : (screen === "progress" || screen === "session") && typeof screens === "string"
+        ? `${screen} ${screens}`
+        : screen;
   useHeadingFocus(screenKey);
   useDropCarriedTap(screenKey);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
@@ -267,19 +317,40 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               }}
             />
           )}
-          {phase.kind === "week" && view.kind === "progress" && (
-            <Progress
+          {phase.kind === "week" && (view.kind === "progress" || view.kind === "session") && typeof screens === "string" && (
+            <HistoryWait
+              title={view.kind === "progress" ? "Progress" : "Session"}
+              state={screens}
+              session={session}
+              onBack={() => setView(view.kind === "progress" ? { kind: "week" } : { kind: "progress", returnSession: view.key })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "progress" && typeof screens === "object" && (
+            <screens.Progress
               history={phase.history}
+              sheets={spreadsheet.sheets}
               session={session}
               auth={auth}
+              status={status}
+              sheet={spreadsheet}
+              onRetry={() => {
+                sync();
+                spreadsheet.retry();
+              }}
               progress={progress}
               returnSession={view.returnSession}
               onBack={() => setView({ kind: "week" })}
               onSession={(key) => setView({ kind: "session", key })}
             />
           )}
-          {phase.kind === "week" && view.kind === "session" && (
-            <SessionDetail history={phase.history} session={session} sessionKey={view.key} onBack={() => setView({ kind: "progress", returnSession: view.key })} />
+          {phase.kind === "week" && view.kind === "session" && typeof screens === "object" && (
+            <screens.SessionDetail
+              history={phase.history}
+              sheets={spreadsheet.sheets}
+              session={session}
+              sessionKey={view.key}
+              onBack={() => setView({ kind: "progress", returnSession: view.key })}
+            />
           )}
           {phase.kind === "active" && (
             <Active

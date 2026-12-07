@@ -155,6 +155,11 @@ export const mockServer = (page: Page, state: ServerState, feed?: unknown, progr
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
       return route.fulfill({ json: { sessions: [], next: null } });
     }
+    if (path === "/api/sessions/spreadsheet") {
+      if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
+      if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
+      return route.fulfill({ json: { sessions: [], truncated: false } });
+    }
     if (path === "/api/sessions" && request.method() === "POST") {
       if (state === "unprovisioned") return route.fulfill({ status: 503, json: { error: "not provisioned" } });
       if (state !== "signed-in") return route.fulfill(NOT_SIGNED_IN);
@@ -581,3 +586,24 @@ export const failPlanStartupReads = (page: Page) =>
       return get.call(this, key);
     };
   });
+
+/** A passkey that always answers, so Sign in with passkey completes against the mocked ceremony. */
+export const fakePasskey = async (page: Page) => {
+  await page.addInitScript(() => {
+    const bytes = new Uint8Array([1]).buffer;
+    navigator.credentials.get = async () =>
+      ({
+        id: "c3ludGhldGlj",
+        rawId: bytes,
+        type: "public-key",
+        authenticatorAttachment: null,
+        response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes, userHandle: null },
+        getClientExtensionResults: () => ({}),
+      }) as unknown as Credential;
+  });
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/auth/login/options", (route) =>
+    route.fulfill({ json: { challenge: "c3ludGhldGljLWNoYWxsZW5nZQ", rpId: "localhost", allowCredentials: [], userVerification: "required", timeout: 60000 } }),
+  );
+  await page.route("**/api/auth/login/verify", (route) => route.fulfill({ json: { credentialId: "synthetic" } }));
+};
