@@ -15,6 +15,7 @@ import {
   openPreview,
   openProgress,
   openWeek,
+  openPastSession,
   openWorkout,
   PREVIEW_DAY,
   planApprovalFeed,
@@ -22,6 +23,8 @@ import {
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
+  reviewPastSession,
+  addPastSet,
   sessionOn,
   syncLine,
   tab,
@@ -110,7 +113,54 @@ const openMore = async (page: Page, move: string, action?: string) => {
   if (action) await page.getByRole("button", { name: action }).click();
 };
 
+/** Signed in on the gym plan with Monday's A on the server, on the add-past-session form. */
+const pastSession = async (page: Page, rows = [syncedSession(1, "2026-01-05", "A", ["goblet-squat", 24, 7, 2], ["push-up", 10, 9, 2])]) => {
+  await page.clock.setFixedTime(GYM_DAY);
+  await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: gymPlan() });
+  await serverSessions(page, rows);
+  await page.goto("/");
+  await expect(page.getByText("Goblet squat").first()).toBeVisible();
+  await openProgress(page);
+  await openPastSession(page);
+};
+
 const states: Record<string, (page: Page) => Promise<void>> = {
+  "past-session-form": pastSession,
+  "past-session-errors": async (page) => {
+    await pastSession(page);
+    await page.getByRole("button", { name: "Add set" }).click();
+    await page.getByRole("button", { name: "Review and save" }).click();
+    await expect(page.getByText("Add at least one set.")).toBeVisible();
+    await expect(page.getByText("Pick a weight to add this set.")).toBeVisible();
+  },
+  "past-session-sets": async (page) => {
+    await pastSession(page);
+    await page.getByRole("switch", { name: "Rough night" }).click();
+    await addPastSet(page, "Goblet squat", 24, 8, 2);
+    await addPastSet(page, "Goblet squat", 24, 7, 1);
+    await addPastSet(page, "Split squat", 16, 10, 3);
+  },
+  "past-session-confirm-today": async (page) => {
+    await pastSession(page);
+    await reviewPastSession(page, "2026-01-07", "B", ["Goblet squat", 24, 9, 2], ["Push-up", 10, 10, 2]);
+    await expect(page.getByText(/^This counts as today’s session/)).toBeVisible();
+  },
+  "past-session-confirm-backfill": async (page) => {
+    await pastSession(page);
+    await reviewPastSession(page, "2026-01-02", "C", ["Goblet squat", 24, 6, 2]);
+    await expect(page.getByText("From these sets, next targets change:")).toBeVisible();
+  },
+  "past-session-duplicate": async (page) => {
+    await pastSession(page);
+    await reviewPastSession(page, "2026-01-05", "A", ["Goblet squat", 24, 7, 2], ["Push-up", 10, 9, 2]);
+    await expect(page.getByRole("alert")).toBeVisible();
+  },
+  "past-session-saved": async (page) => {
+    await pastSession(page);
+    await reviewPastSession(page, "2026-01-06", "B", ["Dumbbell row", 20, 10, 2]);
+    await page.getByRole("button", { name: "Save session" }).click();
+    await expect(page.locator(".notice", { hasText: "Session added." })).toBeVisible();
+  },
   fresh: async (page) => {
     await page.goto("/");
     await openWorkout(page);

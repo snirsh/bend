@@ -5,6 +5,7 @@ import type { ExerciseId, LoggedSession, Plan, PrescribedExercise } from "../../
 import { addSet, editLast, hasAddedToDo, isStarted, lastLogged, move, putBack, removeAddedSet, reorderable, skip, swap, undoLast } from "../workout-edit.ts";
 import { dayMoves, MAX_LOGGED_RIR, type InProgress } from "../workout.ts";
 import { SWAP } from "./App.tsx";
+import { cross } from "./Cues.tsx";
 import { Target } from "./Dose.tsx";
 import { SetFields, type SetValues } from "./SetStage.tsx";
 import { kg } from "./format.ts";
@@ -163,9 +164,7 @@ export const WorkoutSheet = ({ workout, history, plan, move: id, onChange, probl
         <div className="sheet-head">
           <h2 id={title}>{view === "edit" ? "Edit last set" : view === "swap" ? `Swap ${name}` : view === "reorder" ? "Reorder moves" : name}</h2>
           <button className="icon-btn" type="button" aria-label="Close" onClick={close}>
-            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
-              <path d="m4.5 4.5 9 9m0-9-9 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
+            {cross}
           </button>
         </div>
         {refused > 0 && (

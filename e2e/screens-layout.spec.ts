@@ -1,4 +1,4 @@
-// At 320 × 640, on Progress, a past session, the preview, sign-in, setup, the menu, the workout mid-session and all sets logged,
+// At 320 × 640, on Progress, a past session, adding a past session and its confirm step, the preview, sign-in, setup, the menu, the workout mid-session and all sets logged,
 // and the finished screen:
 // nothing scrolls sideways, every visible control is a 44 × 44 px target, and nothing shifts once the screen is on view.
 import { expect, test, type Page } from "@playwright/test";
@@ -11,6 +11,8 @@ import {
   logPrefilled,
   mockServer,
   mockupHistory,
+  addPastSet,
+  openPastSession,
   openPreview,
   openProgress,
   openWeek,
@@ -20,6 +22,7 @@ import {
   PROGRESS_DAY,
   PROGRESS_SESSIONS,
   progressBody,
+  reviewPastSession,
   trainerFeed,
   type SessionJson,
 } from "./helpers.ts";
@@ -89,7 +92,35 @@ const gymSheet = async (page: Page, move: string, action?: string) => {
   if (action) await page.getByRole("button", { name: action }).click();
 };
 
+/** Signed in on the gym plan, with a Monday A the squat missed on the server, on the add-past-session form. */
+const pastSession = async (page: Page) => {
+  await page.clock.setFixedTime(GYM_DAY);
+  await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: gymPlan() });
+  await serverSessions(page, [syncedSession(1, "2026-01-05", "A", ["goblet-squat", 24, 7, 2])]);
+  await page.goto("/");
+  await expect(page.getByText("Goblet squat").first()).toBeVisible();
+  await openProgress(page);
+  await openPastSession(page);
+};
+
 const screens: Record<string, (page: Page) => Promise<void>> = {
+  // Every field in error, and two moves' sets with their remove buttons in the tables.
+  "add a past session": async (page) => {
+    await pastSession(page);
+    await addPastSet(page, "Goblet squat", 24, 6, 2);
+    await addPastSet(page, "Dumbbell row", 22.5, 10, 1);
+    await page.getByRole("button", { name: "Add set" }).click();
+    await weightInputClear(page);
+    await page.getByRole("button", { name: "Add set" }).click();
+    await page.getByRole("button", { name: "Review and save" }).click();
+    await expect(page.getByText("Pick the date of the session.")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+  },
+  "past session confirm step": async (page) => {
+    await pastSession(page);
+    await reviewPastSession(page, "2026-01-02", "C", ["Goblet squat", 24, 6, 2], ["Push-up", 10, 12, 3]);
+    await expect(page.getByText("From these sets, next targets change:")).toBeVisible();
+  },
   progress: async (page) => {
     await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
@@ -237,6 +268,9 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.getByText(/^Next time/).first()).toBeVisible();
   },
 };
+
+/** Empties the weight field, so Add set says what to pick. */
+const weightInputClear = (page: Page) => page.getByLabel("Weight", { exact: true }).fill("");
 
 type Shift = { at: number; value: number };
 

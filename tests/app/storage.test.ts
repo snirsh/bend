@@ -203,10 +203,11 @@ describe("storage", () => {
     expect(await reopened.loadInProgress()).toBeNull();
   });
 
-  test("adding a session already stored, or twice in one call, stores it once", async () => {
+  test("adding a session already stored, or twice in one call, stores it once and counts what it stored", async () => {
     const store = await openStore(new IDBFactory());
-    await store.addSessions([a0, a0]);
-    await store.addSessions([a0, b2]);
+    expect(await store.addSessions([a0, a0])).toBe(1);
+    expect(await store.addSessions([a0, b2])).toBe(1);
+    expect(await store.addSessions([b2])).toBe(0);
     expect(await store.loadHistory()).toEqual([a0, b2]);
   });
 

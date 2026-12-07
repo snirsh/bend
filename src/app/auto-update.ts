@@ -1,4 +1,4 @@
-export type Screen = "loading" | "failed" | "sign-in" | "setup" | "week" | "preview" | "progress" | "session" | "active" | "finished";
+export type Screen = "loading" | "failed" | "sign-in" | "setup" | "week" | "preview" | "progress" | "session" | "add" | "active" | "finished";
 
 /** The screens between workouts, where a change can land at once: a new build reloads, a new plan applies. */
 export const BETWEEN_WORKOUTS: ReadonlySet<Screen> = new Set(["week", "progress", "preview", "session"]);

@@ -48,7 +48,7 @@ const PENDING: Readonly<Record<Exclude<Slot["status"], "done">, string>> = { nex
 
 const statusOf = (slot: Slot): string => (slot.status === "done" ? `Done · ${DAYS[weekday(slot.date)].slice(0, 3)} ${dayOfMonth(slot.date)}` : PENDING[slot.status]);
 
-const chevron = (
+export const chevron = (
   <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
     <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>

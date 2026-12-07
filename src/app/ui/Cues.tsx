@@ -69,9 +69,7 @@ export const CueDetail = ({ cue, name, equipment, repRange, dialog }: DetailProp
         <div className="sheet-head">
           <h2 id={title}>{name}</h2>
           <button className="icon-btn" type="button" aria-label="Close" onClick={() => dialog.current?.close()}>
-            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
-              <path d="m4.5 4.5 9 9m0-9-9 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
+            {cross}
           </button>
         </div>
         <dl>
@@ -91,3 +89,10 @@ export const CueDetail = ({ cue, name, equipment, repRange, dialog }: DetailProp
     </dialog>
   );
 };
+
+/** The cross of a Close or Remove button. */
+export const cross = (
+  <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+    <path d="m4.5 4.5 9 9m0-9-9 9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);

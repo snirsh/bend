@@ -82,6 +82,29 @@ export const withPulledHistory = (now: Phase, history: readonly LoggedSession[])
   return merged === now.history ? now : { ...now, history: merged };
 };
 
+/** What an import wrote, and the history read after it, or null when that read failed. */
+export type Imported = {
+  /** The history read before the write. */
+  readonly first: readonly LoggedSession[];
+  readonly added: readonly LoggedSession[];
+  readonly stored: number;
+  readonly history: readonly LoggedSession[] | null;
+};
+
+/**
+ * Stores the sessions not already stored, as Import backup does, and resolves with them and how many it stored, counted in
+ * the write itself, so a session another tab stored in the meantime counts as already here. The history read after the
+ * write is apart from it: once the write has committed, a read that fails leaves `history` null, and the session still
+ * counts as stored.
+ */
+export const importSessions = async (store: Pick<Store, "loadHistory" | "addSessions">, sessions: readonly LoggedSession[]): Promise<Imported> => {
+  // Against what is stored now, not the history on screen, which may be older.
+  const first = await store.loadHistory();
+  const { added } = mergeHistory(first, sessions);
+  const stored = await store.addSessions(added);
+  return { first, added, stored, history: await store.loadHistory().catch(() => null) };
+};
+
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
@@ -142,6 +165,33 @@ const untouched = (w: InProgress): boolean => {
     );
   } catch {
     return false;
+  }
+};
+
+/**
+ * The history storage holds after an import, as this tab knows it: the read after the write, or, when that read failed,
+ * every session the tab has seen, each once: the newest full read (`pulled`, which a sync may have taken during the import)
+ * in its storage order, then the import's first read, then the history `shown`, then the sessions written, last, where
+ * storage appends them. So a session sync published, or another tab stored, is never dropped, and the engine reads the
+ * same sessions it would from a read that worked. The next sync reads storage again.
+ */
+export const importedHistory = (imported: Imported, pulled: readonly LoggedSession[], shown: readonly LoggedSession[]): readonly LoggedSession[] =>
+  imported.history ?? [...new Map([...pulled, ...imported.first, ...shown, ...imported.added].map((s) => [sessionKey(s), s])).values()];
+
+/**
+ * The phase as it is now with an import applied, on importedHistory, and the history and prescription both come from it.
+ * A workout the lifter has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps
+ * their changes.
+ */
+export const importedPhase = (now: Phase, imported: Imported, pulled: readonly LoggedSession[]): Phase => {
+  if (now.kind === "loading" || now.kind === "failed") return now;
+  const history = importedHistory(imported, pulled, now.history);
+  if (now.kind !== "active" || !untouched(now.workout)) return { ...now, history };
+  try {
+    return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
+  } catch {
+    // The engine refuses the history (the clock moved back past a session): This Week shows why.
+    return { kind: "week", history };
   }
 };
 
@@ -362,9 +412,9 @@ export const useSession = () => {
     return JSON.stringify(toBackup(phase.history, new Date().toISOString()), null, 2);
   }, [phase]);
 
-  /** Merges a backup file into the stored history and stays on the same screen. Returns a message for the user. */
+  /** Merges a backup file into the stored history and stays on the same screen. Returns a message for the user and how many sessions it added. */
   const importFile = useCallback(
-    async (file: Blob): Promise<{ ok: boolean; message: string }> => {
+    async (file: Blob): Promise<{ ok: true; message: string; added: number } | { ok: false; message: string }> => {
       if (!store || phase.kind === "loading" || phase.kind === "failed") return { ok: false, message: "Still loading." };
       // One at a time, held from before the file is read until its sessions are stored.
       if (importing.current) return { ok: false, message: "An import is already running." };
@@ -372,25 +422,18 @@ export const useSession = () => {
       try {
         const parsed = parseBackup(await file.text(), today());
         if (!parsed.ok) return { ok: false, message: parsed.error };
-        // Against what is stored now, not the history on screen, which may be older.
-        const { added, duplicates } = mergeHistory(await store.loadHistory(), parsed.backup.sessions);
-        await store.addSessions(added);
-        const history = await store.loadHistory();
-        pulled.current = history;
-        // Applied to the phase as it is now, since the screen may have moved on while the import ran. A workout the lifter
-        // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
+        const imported = await importSessions(store, parsed.backup.sessions);
+        const { stored } = imported;
+        // Applied to the phase as it is now, since the screen may have moved on while the import ran. The way back from a
+        // workout or the finished screen gets the same history.
         setPhase((now) => {
-          if (now.kind === "loading" || now.kind === "failed") return now;
-          if (now.kind !== "active" || !untouched(now.workout)) return { ...now, history };
-          try {
-            return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan) };
-          } catch {
-            // The engine refuses the history (the clock moved back past a session): This Week shows why.
-            return { kind: "week", history };
-          }
+          const next = importedPhase(now, imported, pulled.current);
+          pulled.current = "history" in next ? next.history : importedHistory(imported, pulled.current, []);
+          return next;
         });
+        const duplicates = parsed.backup.sessions.length - stored;
         const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
-        return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
+        return { ok: true, message: `Imported ${stored} session${stored === 1 ? "" : "s"}${skipped}.`, added: stored };
       } finally {
         importing.current = false;
       }

@@ -4,8 +4,12 @@
  * the move's poster (the key pose, rendered at build time by the same projector), so the
  * canvas takes over with no visible change and no layout shift.
  */
+import type { Move } from "../../moves/sample.ts";
 import { parseMove } from "../../moves/validate.ts";
 import { mountLoop } from "./render.ts";
+
+/** Every move file, in the chunk with the code that plays it, so a move and its player always come from the same build. */
+const MOVES = import.meta.glob("../../moves/*.json", { eager: true, import: "default" });
 
 /** What the slot shows: the loop moving, or a still at one of the move's labelled steps. */
 export type LoopView = { readonly kind: "playing" } | { readonly kind: "still"; readonly step: number; readonly steps: number; readonly label: string };
@@ -22,20 +26,22 @@ export type Loop = {
 type Intent = "auto" | "paused" | "playing";
 
 /**
- * Plays the move file `raw` (the parsed JSON of `<id>.json`) in `stage` while it is on screen,
- * the page is visible and motion is welcome. Throws a MoveError, before touching the DOM, when
- * the file is not a valid move. `onView` hears every change of what the slot shows, never per frame.
+ * Plays move `id` (the file `<id>.json`) in `stage` while it is on screen, the page is visible and motion is welcome.
+ * `onView` hears every change of what the slot shows, never per frame. In development it throws a MoveError, before touching
+ * the DOM, when the file is not a valid move: a build ships only files tests/moves/validate.test.ts parses to themselves.
  */
-export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView) => void): Loop => {
-  const move = parseMove(raw, id);
+export const play = (stage: HTMLElement, id: string, onView: (view: LoopView) => void): Loop => {
+  const raw = MOVES[`../../moves/${id}.json`];
+  const move = import.meta.env.DEV ? parseMove(raw, id) : (raw as Move);
+  // Read before the canvas goes in, so a move without its key pose or steps leaves the slot as it was.
+  const keyT = move.keyframes[move.keyPose]!.t;
+  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
   const canvas = document.createElement("canvas");
   canvas.className = "loop-canvas";
   canvas.setAttribute("aria-hidden", "true");
   stage.append(canvas);
   const { width, height } = canvas.getBoundingClientRect();
   const loop = mountLoop(canvas, move, { x: 0, y: 0, w: width, h: height });
-  const keyT = move.keyframes[move.keyPose]!.t;
-  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
   /** The step a loop time belongs to: the last one at or before it, wrapping round the loop. */
   const stepAt = (t: number) => {
     for (let i = stepTs.length - 1; i >= 0; i--) if (stepTs[i]! <= t) return i;

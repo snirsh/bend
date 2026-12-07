@@ -4,6 +4,7 @@ import type { SheetSession } from "../spreadsheet.ts";
 import { findSession, findSheet, setCount } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
+import { cross } from "./Cues.tsx";
 import { dayIn, kg, plural } from "./format.ts";
 
 type Props = {
@@ -11,10 +12,12 @@ type Props = {
   readonly sheets: readonly SheetSession[];
   readonly session: SessionApi;
   readonly sessionKey: string;
+  /** What the screen that opened this one has to say about it, such as that the session was just added. */
+  readonly status?: string | undefined;
   readonly onBack: () => void;
 };
 
-export const SessionDetail = ({ history, sheets, session, sessionKey, onBack }: Props) => {
+export const SessionDetail = ({ history, sheets, session, sessionKey, status, onBack }: Props) => {
   useLayoutEffect(() => window.scrollTo(0, 0), []);
   const logged = findSession(history, sessionKey);
   const sheet = logged ? null : findSheet(sheets, sessionKey);
@@ -22,6 +25,12 @@ export const SessionDetail = ({ history, sheets, session, sessionKey, onBack }: 
     <>
       <AppBar meta="session history" session={session} back={onBack} backLabel="Progress" />
       <main className="main">
+        {/* App's status line reads it out. */}
+        {status && (
+          <p className="notice" data-tone="ok">
+            {status}
+          </p>
+        )}
         {logged ? (
           <Logged session={logged} nameOf={session.nameOf} />
         ) : sheet ? (
@@ -46,10 +55,11 @@ type NameOf = SessionApi["nameOf"];
 
 type SetRow = { readonly weight: number; readonly reps: number; readonly rir?: number };
 
-const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf }) => (
+export const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf }) => (
   <>
     <div className="title">
-      <h1>Session {session.letter}</h1>
+      {/* It takes focus as the add-past-session confirm step opens. */}
+      <h1 tabIndex={-1}>Session {session.letter}</h1>
       <div className="sub">
         {dayIn(session.date, today())} · {plural(setCount(session), "set")} · {plural(session.exercises.length, "move")}
         {session.tags.includes("rough-night") ? " · rough night" : ""}
@@ -85,8 +95,11 @@ const Sheet = ({ sheet, nameOf }: { sheet: SheetSession; nameOf: NameOf }) => (
   </>
 );
 
-/** The RIR column shows when the sets have one: app sessions always do, spreadsheet sessions never. */
-const ExerciseLog = ({ name, sets }: { name: string; sets: readonly SetRow[] }) => {
+/**
+ * The RIR column shows when the sets have one: app sessions always do, spreadsheet sessions never. With `onRemove`, each set
+ * has a button that takes it off, as the add-past-session form lists the sets entered so far.
+ */
+export const ExerciseLog = ({ name, sets, onRemove }: { name: string; sets: readonly SetRow[]; onRemove?: (index: number) => void }) => {
   const id = useId();
   const rir = sets.some((set) => set.rir !== undefined);
   return (
@@ -102,6 +115,11 @@ const ExerciseLog = ({ name, sets }: { name: string; sets: readonly SetRow[] }) 
             </th>
             <th scope="col">Reps</th>
             {rir && <th scope="col">RIR</th>}
+            {onRemove && (
+              <th scope="col">
+                <span className="sr">Remove</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -111,6 +129,13 @@ const ExerciseLog = ({ name, sets }: { name: string; sets: readonly SetRow[] }) 
               <td>{kg(set.weight)}</td>
               <td>{set.reps}</td>
               {rir && <td>{set.rir}</td>}
+              {onRemove && (
+                <td>
+                  <button className="icon-btn" type="button" aria-label={`Remove set ${i + 1} of ${name}`} onClick={() => onRemove(i)}>
+                    {cross}
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
