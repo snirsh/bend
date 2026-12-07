@@ -106,7 +106,7 @@ const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
 
-/** The stored workout in progress is not the one this tab last read or wrote: another tab, or a write that failed, changed it. */
+/** The stored workout in progress is not the one this tab last read or wrote: another tab changed it. */
 export class StaleWorkout extends Error {
   override readonly name = "StaleWorkout";
 }

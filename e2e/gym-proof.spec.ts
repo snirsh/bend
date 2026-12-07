@@ -31,7 +31,7 @@ const rows = (page: Page) => dayList(page).locator(".day > li");
 const move = (page: Page, name: string) => rows(page).filter({ has: page.getByText(name, { exact: true }) });
 const chips = (page: Page, name: string) => move(page, name).getByRole("list").getByRole("listitem");
 const done = (page: Page) => page.locator('.pill[data-state="done"]');
-const STALE_NOTICE = "Your last change was not made: the saved workout had changed, in another tab or by a change that was not saved. The app reloaded what is saved.";
+const STALE_NOTICE = "Your last change was not made: the workout was changed in another tab. The app reloaded what is saved.";
 const more = (page: Page, name: string) => page.getByRole("button", { name: `More for ${name}` });
 const sheet = (page: Page) => page.getByRole("dialog");
 const upNext = (page: Page) => page.locator(".set-card h2");
@@ -783,12 +783,18 @@ test("a write that fails late does not get the change after it refused", async (
   await begin(page);
   await logAs(page, 26, 12);
   await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
-  // The next write aborts, and the app hears of it 400 ms later.
+  // The next readwrite transaction on "state" aborts at its put, and the app hears the abort 400 ms later.
   await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: [unknown, IDBValidKey?]) {
-      IDBObjectStore.prototype.put = put;
-      const tx = this.transaction;
+    const w = window as unknown as { alerts: string[] };
+    w.alerts = [];
+    new MutationObserver(() => {
+      for (const a of document.querySelectorAll("[role=alert]")) if (a.textContent && !w.alerts.includes(a.textContent)) w.alerts.push(a.textContent);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+      const tx = transaction.apply(this, args);
+      if (args[1] !== "readwrite" || ![args[0]].flat().includes("state")) return tx;
+      IDBDatabase.prototype.transaction = transaction;
       for (const name of ["onabort", "onerror"] as const) {
         let heard: ((this: IDBTransaction, e: Event) => unknown) | null = null;
         Object.defineProperty(tx, name, {
@@ -800,17 +806,24 @@ test("a write that fails late does not get the change after it refused", async (
         });
         tx.addEventListener(name.slice(2), (e) => setTimeout(() => heard?.call(tx, e), 400));
       }
-      const request = put.apply(this, args);
-      tx.abort();
-      return request;
-    } as IDBObjectStore["put"];
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: [unknown, IDBValidKey?]) {
+        if (this.transaction !== tx) return put.apply(this, a);
+        IDBObjectStore.prototype.put = put;
+        const request = put.apply(this, a);
+        tx.abort();
+        return request;
+      } as IDBObjectStore["put"];
+      return tx;
+    } as IDBDatabase["transaction"];
   });
   await logAs(page, 26, 11);
   await page.getByRole("switch", { name: "Rough night" }).click();
-  await expect(page.getByRole("alert")).toContainText("Your last change was not saved");
-  await expect.poll(async () => (await saved(page)).tags).toEqual(["rough-night"]);
+  await expect.poll(async () => (await saved(page)).tags, { timeout: 5000 }).toEqual(["rough-night"]);
   expect((await saved(page)).logged).toHaveLength(2);
   await expect(page.getByText(STALE_NOTICE)).toHaveCount(0);
+  const alerts = await page.evaluate(() => (window as unknown as { alerts: string[] }).alerts);
+  expect(alerts.some((a) => a.startsWith("Your last change was not saved"))).toBe(true);
 });
 
 test("a stale reload that lands on the failed screen does not show its notice on a later load", async ({ page }) => {

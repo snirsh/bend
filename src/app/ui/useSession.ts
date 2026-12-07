@@ -27,7 +27,7 @@ const NO_NAMES: ReadonlyMap<string, string> = new Map();
 const STALE = "bend-stale-workout";
 
 /**
- * Another tab, or a write that failed, changed the stored workout since this tab last read or wrote it, so this tab's change
+ * Another tab changed the stored workout since this tab last read or wrote it, so this tab's change
  * was not made. The tab loads again from storage, as on opening, and says why once it has.
  */
 const reloadStale = () => {
@@ -225,8 +225,7 @@ export const useSession = () => {
       setLatest(cached);
       setEarlier(names);
       setPhase(settle(history, saved, cached?.plan ?? fallbackPlan));
-      if (wasStale)
-        setSaveError("Your last change was not made: the saved workout had changed, in another tab or by a change that was not saved. The app reloaded what is saved.");
+      if (wasStale) setSaveError("Your last change was not made: the workout was changed in another tab. The app reloaded what is saved.");
     })().catch((e: unknown) => {
       if (e instanceof StaleWorkout) return location.reload();
       if (live) setPhase({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
