@@ -48,10 +48,10 @@ export type Store = {
   saveInProgress(workout: InProgress, expected?: InProgress | null): Promise<void>;
   clearInProgress(): Promise<void>;
   /**
-   * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, and
-   * otherwise rejects with StaleWorkout, so a set or a change another tab saved since is never lost.
+   * Clears the workout in progress only while the stored one is still `workout` (null: none is stored), read and deleted in
+   * one transaction, and otherwise rejects with StaleWorkout, so a set or a change another tab saved since is never lost.
    */
-  discardIfStill(workout: InProgress): Promise<void>;
+  discardIfStill(workout: InProgress | null): Promise<void>;
   /**
    * Adds the session and clears the workout in progress in one transaction. An identical stored session is not added twice.
    * Given `expected`, it rejects with StaleWorkout, storing nothing, unless storage still holds that workout (as saveInProgress).

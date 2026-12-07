@@ -943,3 +943,37 @@ test("a reorder whose save fails says so inside the open sheet, and the next mov
   await page.getByRole("button", { name: "Move Dumbbell row down" }).click();
   await expect.poll(async () => (await saved(page)).order.map((o) => o.exerciseId).slice(2)).toEqual(["push-up", "push-up", "dumbbell-row", "dumbbell-row"]);
 });
+
+test("Back from a workout that saved nothing, after another tab saved one, loads that tab's workout before a set can be lost", async ({ page, context }) => {
+  await begin(page);
+  // Nothing changed in this tab, so nothing is stored. Another tab starts the same day's workout and logs a set.
+  const other = await context.newPage();
+  await other.clock.setFixedTime(GYM_DAY);
+  await other.goto("/");
+  await openWorkout(other);
+  await logAs(other, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  await page.getByRole("button", { name: "This week" }).click();
+  await expect(page.getByRole("alert")).toHaveText(STALE_NOTICE);
+  await expect(done(page)).toHaveCount(1);
+});
+
+test("a save that fails in the sheet after an earlier notice cleared is still shown there", async ({ page }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // A notice is on the page when the sheet opens.
+  await failNextWrite(page);
+  await more(page, "Goblet squat").click();
+  await page.getByRole("button", { name: "Add a set" }).click();
+  await expect(page.getByRole("alert")).toContainText("Your last change was not saved");
+  await more(page, "Push-up").click();
+  await page.getByRole("button", { name: "Reorder moves" }).click();
+  // A move that saves clears it; the next one fails while the sheet is still open.
+  await page.getByRole("button", { name: "Move Push-up down" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await failNextWrite(page);
+  await page.getByRole("button", { name: "Move Push-up up" }).click();
+  await expect(sheet(page).getByRole("alert")).toContainText("Your last change was not saved");
+  await expect(sheet(page).getByRole("status")).toHaveText("");
+});

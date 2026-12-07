@@ -168,6 +168,11 @@ describe("storage", () => {
     await store.saveInProgress(left);
     await store.discardIfStill(left);
     expect(await store.loadInProgress()).toBeNull();
+    // Leaving with none stored as far as this tab knows: a workout another tab saved since stays.
+    await store.discardIfStill(null);
+    await store.saveInProgress(otherTabsSet);
+    await expect(store.discardIfStill(null)).rejects.toBeInstanceOf(StaleWorkout);
+    expect(await store.loadInProgress()).toEqual(otherTabsSet);
   });
 
   test("finishing adds the session and clears the workout in progress together", async () => {

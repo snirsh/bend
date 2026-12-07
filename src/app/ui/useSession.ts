@@ -193,8 +193,10 @@ export const useSession = () => {
   const [earlier, setEarlier] = useState(NO_NAMES);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
   // Each notice counts, so the same words shown again are announced again.
+  // The count never goes back, through clears too, so a later notice is always a new one to a reader of the key.
   const [notice, setNotice] = useState<{ readonly text: string; readonly n: number } | null>(null);
-  const setSaveError = useCallback((text: string | null) => setNotice((now) => (text === null ? null : { text, n: (now?.n ?? 0) + 1 })), []);
+  const notices = useRef(0);
+  const setSaveError = useCallback((text: string | null) => setNotice(text === null ? null : { text, n: ++notices.current }), []);
   const failed = (what: string, recovery: string) => (e: unknown) => setSaveError(`${what} was not saved: ${e instanceof Error ? e.message : String(e)}. ${recovery}`);
 
   useEffect(() => {
@@ -345,7 +347,9 @@ export const useSession = () => {
           // A set taken back on screen whose save failed is still stored. It is not this tab's to drop: loading again
           // shows the workout with it.
           if (left && left.logged.length > 0) return location.reload();
-          if (left) await store.discardIfStill(left);
+          // Also with none stored as far as this tab knows: a workout another tab saved since loads now, before this tab
+          // starts one of its own over it.
+          await store.discardIfStill(left);
           seen.current = null;
         }).catch((e: unknown) => (e instanceof StaleWorkout ? reloadStale() : failed("Leaving the workout", "It may open again on the next load.")(e)));
       }
