@@ -22,7 +22,7 @@ import type { SyncStatus } from "../sync.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
-import { useReturnFocus } from "./Week.tsx";
+import { chevron, useReturnFocus } from "./Week.tsx";
 
 type Props = {
   readonly history: readonly LoggedSession[];
@@ -307,9 +307,7 @@ const Sessions = ({ rows, returnSession, onOpen }: { rows: readonly SessionRow[]
                     {row.sheet && <span className="history-src"> Spreadsheet</span>}
                   </span>{" "}
                   <span className="last">{plural(row.sets, "set")}</span>
-                  <svg viewBox="0 0 10 10" fill="none" aria-hidden="true">
-                    <path d="m3.8 2 3 3-3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                  {chevron}
                 </button>
               </li>
             ))}
