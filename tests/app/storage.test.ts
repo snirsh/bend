@@ -102,6 +102,25 @@ describe("storage", () => {
     expect((await (await openStore(idb)).loadInProgress())?.logged).toEqual(savedV1.logged);
   });
 
+  test("a guarded save writes only over the workout it expects, and keeps what another tab saved since", async () => {
+    const idb = new IDBFactory();
+    const store = await openStore(idb);
+    const started = workout();
+    expect(await store.saveInProgressIf(null, started)).toBeNull();
+    const oneSet = logSet(started, { weight: 60, reps: 8, rir: 2 });
+    expect(await store.saveInProgressIf(started, oneSet)).toBeNull();
+    // Another tab logs a second set; this tab, still on one set, takes it back.
+    const twoSets = logSet(oneSet, { weight: 60, reps: 8, rir: 2 });
+    await store.saveInProgress(twoSets);
+    expect(await store.saveInProgressIf(oneSet, started)).toEqual({ kept: twoSets });
+    expect(await store.loadInProgress()).toEqual(twoSets);
+    // The stored plan is read afresh on load; the comparison is on the lifter's changes, so it still matches.
+    const loaded = await store.loadInProgress();
+    if (!loaded) throw new Error("expected a workout");
+    expect(await store.saveInProgressIf(loaded, oneSet)).toBeNull();
+    expect(await store.saveInProgressIf(null, started)).toEqual({ kept: oneSet });
+  });
+
   test("leaving a workout discards it only while the stored one is still that workout, so another tab's set or skip stays", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);

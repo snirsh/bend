@@ -43,6 +43,12 @@ export type Store = {
   saveInProgress(workout: InProgress): Promise<void>;
   clearInProgress(): Promise<void>;
   /**
+   * Saves `workout` only while the stored workout is still `expected` (null for none), compared on the lifter's changes in
+   * one transaction. Resolves with null once saved, or, when another tab changed it since, keeps the stored record and
+   * resolves with it as read (undefined for none).
+   */
+  saveInProgressIf(expected: InProgress | null, workout: InProgress): Promise<{ readonly kept: unknown } | null>;
+  /**
    * Clears the workout in progress only while the stored one is still `workout`, read and deleted in one transaction, so a
    * set or a change another tab saved since is never lost.
    */
@@ -193,6 +199,14 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
     clearInProgress: () =>
       transact(db, [STATE], "readwrite", (tx) => {
         tx.objectStore(STATE).delete(IN_PROGRESS);
+      }),
+    saveInProgressIf: (expected, workout) =>
+      transact(db, [STATE], "readwrite", async (tx) => {
+        const state = tx.objectStore(STATE);
+        const stored: unknown = await done(state.get(IN_PROGRESS));
+        if ((isRecord(stored) ? changes(stored) : null) !== (expected ? changes(expected) : null)) return { kept: stored };
+        state.put(workout, IN_PROGRESS);
+        return null;
       }),
     discardIfStill: (workout) =>
       transact(db, [STATE], "readwrite", async (tx) => {

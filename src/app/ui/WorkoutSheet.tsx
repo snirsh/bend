@@ -290,7 +290,7 @@ const Reorder = ({ workout, onMove, onDone }: { workout: InProgress; onMove: (ch
   const list = useRef<HTMLOListElement>(null);
   const [said, setSaid] = useState("");
   useLayoutEffect(() => {
-    if (pressed.current) list.current?.querySelector<HTMLElement>(`[data-key="${pressed.current}"]`)?.focus();
+    if (pressed.current) list.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(pressed.current)}"]`)?.focus();
   }, [workout]);
   return (
     <>

@@ -447,9 +447,15 @@ const Active = ({
   // What the last change from the sheet did, for a screen reader: the sheet is gone once it says it. Cleared on each open, so
   // the same change made twice is said twice.
   const [said, setSaid] = useState("");
+  // Whether the sheet's code last failed to load, as on a first visit offline before the service worker has cached it.
+  const [unloaded, setUnloaded] = useState(false);
   const openSheet = (move: ExerciseId) => {
     setSaid("");
-    void loadSheet().then((m) => setSheet({ Sheet: m.WorkoutSheet, move }));
+    setUnloaded(false);
+    loadSheet().then(
+      (m) => setSheet({ Sheet: m.WorkoutSheet, move }),
+      () => setUnloaded(true),
+    );
   };
   const sub = !current
     ? ""
@@ -510,6 +516,11 @@ const Active = ({
         <p className="sr" role="status">
           {said}
         </p>
+        {unloaded && (
+          <p className="notice" data-tone="error" role="alert">
+            This move’s options could not load. Check the connection, then tap its “more” button again.
+          </p>
+        )}
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
         <TimerCards timers={timers} />
         {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}

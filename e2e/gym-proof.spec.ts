@@ -551,3 +551,57 @@ test("a workout on a trainer plan with a week minimum resumes after a reload", a
   await expect(done(page)).toHaveCount(1);
   await expect(upNext(page)).toHaveText("Goblet squat · set 2 of 2");
 });
+
+test("when the sheet's code cannot load, the workout says so, and a later tap opens it", async ({ page }) => {
+  await begin(page);
+  const blocked = (url: URL) => url.pathname.includes("WorkoutSheet");
+  await page.route(blocked, (route) => route.abort("internetdisconnected"));
+  await more(page, "Push-up").click();
+  await expect(page.getByRole("alert")).toHaveText("This move’s options could not load. Check the connection, then tap its “more” button again.");
+  await expect(sheet(page)).toHaveCount(0);
+  await page.unroute(blocked);
+  await more(page, "Push-up").click();
+  await expect(sheet(page)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("reorder keeps focus on the pressed button when a move's id holds a quote", async ({ page }) => {
+  const plan = gymPlan();
+  const quoted = (id: string | undefined) => (id === "dumbbell-row" ? 'dumbbell"row' : id);
+  await begin(page, {
+    ...plan,
+    plan: {
+      ...plan.plan,
+      catalog: plan.plan.catalog.map((e) => ({ ...e, id: quoted(e.id) })),
+      days: Object.fromEntries(Object.entries(plan.plan.days).map(([k, d]) => [k, { ...d, blocks: d.blocks.map((b) => ({ ...b, exercise: quoted(b.exercise) })) }])),
+    },
+  });
+  await logAs(page, 26, 12);
+  await more(page, "Dumbbell row").click();
+  await page.getByRole("button", { name: "Reorder moves" }).click();
+  await page.getByRole("button", { name: "Move Dumbbell row up" }).click();
+  await expect(sheet(page).getByRole("listitem")).toHaveText(["Dumbbell row", "Push-up"]);
+  await expect(page.getByRole("button", { name: "Move Dumbbell row up" })).toBeFocused();
+});
+
+test("Undo in a tab that missed another tab's set keeps that set and shows the saved workout", async ({ page, context }) => {
+  await begin(page);
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(1);
+  // A second tab opens the same workout, one set logged.
+  const stale = await context.newPage();
+  await stale.clock.setFixedTime(GYM_DAY);
+  await stale.goto("/");
+  await expect(done(stale)).toHaveCount(1);
+  // The first tab logs a second set.
+  await logAs(page, 26, 12);
+  await expect.poll(async () => (await saved(page)).logged).toHaveLength(2);
+  // The second tab, still on one set, takes it back.
+  await more(stale, "Goblet squat").click();
+  await stale.getByRole("button", { name: "Undo last set" }).click();
+  await expect(stale.getByRole("alert")).toHaveText("This workout changed in another tab, or a change was not saved. It now shows the saved workout.");
+  await expect(done(stale)).toHaveCount(2);
+  expect((await saved(page)).logged).toHaveLength(2);
+  await page.reload();
+  await expect(done(page)).toHaveCount(2);
+});
