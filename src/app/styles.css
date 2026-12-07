@@ -1667,7 +1667,8 @@ html:has(.app[data-tabs]) {
   .save-error {
     margin-inline: 12px;
   }
-  .set-card {
+  .set-card,
+  .past form.card {
     padding-inline: 8px;
   }
   .title h1 {
@@ -1882,4 +1883,34 @@ html:has(.app[data-tabs]) {
   .switch-thumb[data-checked] {
     background: HighlightText;
   }
+}
+
+/* Add a past session: Sessions on Progress opens it; its form keeps to the set card's look. */
+.card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -12px 0 -12px;
+}
+.past .card.stage {
+  margin-top: 0;
+}
+.field-error {
+  margin: 0 4px;
+  font-size: var(--text-sm);
+  color: var(--rest);
+}
+.notice[data-tone="ok"] {
+  border-color: var(--accent);
+}
+.past .notice p {
+  margin: 0;
+}
+.past .notice ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.set-table .icon-btn {
+  margin: 0 -12px 0 auto;
 }

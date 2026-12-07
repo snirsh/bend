@@ -126,7 +126,17 @@ const useHistoryScreens = (visit: boolean): HistoryScreens | "loading" | "failed
 };
 
 /** Progress or a session while its code loads, or when it could not: the screen's bar, its title and what is happening. */
-const HistoryWait = ({ title, state, session, onBack }: { title: "Progress" | "Session"; state: "loading" | "failed"; session: SessionApi; onBack: () => void }) => (
+const HistoryWait = ({
+  title,
+  state,
+  session,
+  onBack,
+}: {
+  title: "Progress" | "Session" | "Add a past session";
+  state: "loading" | "failed";
+  session: SessionApi;
+  onBack: () => void;
+}) => (
   <>
     <AppBar meta={title === "Progress" ? "progress" : "session history"} session={session} back={onBack} backLabel={title === "Progress" ? "This week" : "Progress"} />
     <main className="main">
@@ -143,6 +153,12 @@ const HistoryWait = ({ title, state, session, onBack }: { title: "Progress" | "S
 const CARRY_MS = 500;
 const CARRY_PX = 30;
 const MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
+/**
+ * The way back from adding a past session, in place of a session key: Progress focuses its Add a past session button. A
+ * session key is JSON text, which starts with "[", and a spreadsheet one starts with "sheet", so none is this.
+ */
+export const ADD = "add";
+
 /** The event a sheet sends when it swaps the controls under the finger. */
 export const SWAP = "bend:swap";
 
@@ -200,7 +216,8 @@ type View =
   | { readonly kind: "week"; readonly returnSlot?: number | undefined }
   | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot?: number }
   | { readonly kind: "progress"; readonly returnSession?: string }
-  | { readonly kind: "session"; readonly key: string };
+  | { readonly kind: "session"; readonly key: string; readonly status?: string }
+  | { readonly kind: "add" };
 
 const tabOf = (view: View, next: NextPreview | null): Tab | null => {
   if (view.kind === "week") return "today";
@@ -241,7 +258,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
 
   const signInShown = auth.kind === "signed-out" && signingIn && phase.kind === "week";
   // Setup and sign-in are separate screens for focus: a 409 swaps one for the other.
-  const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session");
+  const progressVisit = phase.kind === "week" && (view.kind === "progress" || view.kind === "session" || view.kind === "add");
   const progress = useProgress(auth, progressVisit);
   const screens = useHistoryScreens(progressVisit);
   const spreadsheet = useSpreadsheet(base.store, auth, progressVisit);
@@ -266,7 +283,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screenKey =
     screen === "preview" && view.kind === "preview"
       ? `preview ${view.letter}`
-      : (screen === "progress" || screen === "session") && typeof screens === "string"
+      : (screen === "progress" || screen === "session" || screen === "add") && typeof screens === "string"
         ? `${screen} ${screens}`
         : screen;
   useHeadingFocus(screenKey);
@@ -281,7 +298,8 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   // the real layout, so nothing shifts when the workout arrives.
   if (phase.kind === "loading") return null;
 
-  const tabs = phase.kind === "week" && !signInShown;
+  // Adding a past session is a sub-flow of Progress: no tabs, so a stray tap cannot drop the form the lifter is filling in.
+  const tabs = phase.kind === "week" && !signInShown && view.kind !== "add";
   const next = tabs ? nextPreview(phase.history, session.plan, session.week, today()) : null;
   const select = (tab: Tab) => {
     // A tab opens its screen at the top, where its heading takes focus.
@@ -324,12 +342,20 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               }}
             />
           )}
-          {phase.kind === "week" && (view.kind === "progress" || view.kind === "session") && typeof screens === "string" && (
+          {phase.kind === "week" && (view.kind === "progress" || view.kind === "session" || view.kind === "add") && typeof screens === "string" && (
             <HistoryWait
-              title={view.kind === "progress" ? "Progress" : "Session"}
+              title={view.kind === "progress" ? "Progress" : view.kind === "add" ? "Add a past session" : "Session"}
               state={screens}
               session={session}
-              onBack={() => setView(view.kind === "progress" ? { kind: "week" } : { kind: "progress", returnSession: view.key })}
+              onBack={() =>
+                setView(
+                  view.kind === "session"
+                    ? { kind: "progress", returnSession: view.key }
+                    : view.kind === "add"
+                      ? { kind: "progress", returnSession: ADD }
+                      : { kind: "week" },
+                )
+              }
             />
           )}
           {phase.kind === "week" && view.kind === "progress" && typeof screens === "object" && (
@@ -348,6 +374,15 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               returnSession={view.returnSession}
               onBack={() => setView({ kind: "week" })}
               onSession={(key) => setView({ kind: "session", key })}
+              onAdd={() => setView({ kind: "add" })}
+            />
+          )}
+          {phase.kind === "week" && view.kind === "add" && typeof screens === "object" && (
+            <screens.PastSession
+              history={phase.history}
+              session={session}
+              onBack={() => setView({ kind: "progress", returnSession: ADD })}
+              onSaved={(key, status) => setView({ kind: "session", key, status })}
             />
           )}
           {phase.kind === "week" && view.kind === "session" && typeof screens === "object" && (
@@ -356,6 +391,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               sheets={spreadsheet.sheets}
               session={session}
               sessionKey={view.key}
+              status={view.status}
               onBack={() => setView({ kind: "progress", returnSession: view.key })}
             />
           )}
@@ -732,7 +768,7 @@ const DayList = ({ workout, onMore }: { workout: InProgress; onMore: (id: Exerci
   );
 };
 
-const RoughNight = ({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) => {
+export const RoughNight = ({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) => {
   const id = useId();
   return (
     <div className="switch-row">

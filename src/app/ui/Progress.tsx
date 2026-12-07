@@ -20,6 +20,7 @@ import { historyLine, type SheetLine } from "../history-line.ts";
 import { liftSessions, sessionRows, type SessionRow } from "../sessions.ts";
 import type { SyncStatus } from "../sync.ts";
 import { today } from "../today.ts";
+import { ADD } from "./App.tsx";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, dayOfMonth, kg, localDay, month, plural, shortDate } from "./format.ts";
 import { chevron, useReturnFocus } from "./Week.tsx";
@@ -37,9 +38,12 @@ type Props = {
   readonly onRetry: () => void;
   /** GET /api/progress under this sign-in: off, loading, failed, or the answer that landed. */
   readonly progress: ProgressView;
+  /** The control the way back focuses: a session's row by its key, or Add a past session for ADD. */
   readonly returnSession: string | undefined;
   readonly onBack: () => void;
   readonly onSession: (key: string) => void;
+  /** Opens the form for a session done but not logged. */
+  readonly onAdd: () => void;
 };
 
 /**
@@ -48,7 +52,7 @@ type Props = {
  * stands, so an empty list always comes with its reason. The trainer review and check-ins come from the server and sit
  * below them, so a late answer moves nothing above.
  */
-export const Progress = ({ history, sheets, session, auth, status, sheet, onRetry, progress, returnSession, onBack, onSession }: Props) => {
+export const Progress = ({ history, sheets, session, auth, status, sheet, onRetry, progress, returnSession, onBack, onSession, onAdd }: Props) => {
   const checkins = progress.kind === "loaded" ? progress.progress.checkins : [];
   const bodyweight = series(checkins, "bodyweightKg");
   const sleep = series(checkins, "sleepHours");
@@ -69,7 +73,7 @@ export const Progress = ({ history, sheets, session, auth, status, sheet, onRetr
         </div>
         <Lifts trends={liftTrends(liftSessions(history, sheets))} nameOf={nameOf} />
         <Weeks dated={dated} week={session.week} />
-        <Sessions rows={sessionRows(history, sheets)} returnSession={returnSession} onOpen={onSession} />
+        <Sessions rows={sessionRows(history, sheets)} returnSession={returnSession} onOpen={onSession} onAdd={onAdd} />
         <Review auth={auth} view={progress} />
         {bodyweight.length > 0 && <Measure title="Bodyweight" unit="kg" points={bodyweight} />}
         {sleep.length > 0 && <Measure title="Sleep" unit="h" points={sleep} />}
@@ -270,13 +274,24 @@ const SESSIONS_SHOWN = 10;
 
 const rowName = (row: SessionRow) => (row.letter ? `Session ${row.letter}` : "Session");
 
-const Sessions = ({ rows, returnSession, onOpen }: { rows: readonly SessionRow[]; returnSession: string | undefined; onOpen: (key: string) => void }) => {
+const Sessions = ({
+  rows,
+  returnSession,
+  onOpen,
+  onAdd,
+}: {
+  rows: readonly SessionRow[];
+  returnSession: string | undefined;
+  onOpen: (key: string) => void;
+  onAdd: () => void;
+}) => {
   const id = useId();
   const focused = returnSession === undefined ? -1 : rows.findIndex((row) => row.key === returnSession);
+  const add = useRef<HTMLButtonElement>(null);
   const [all, setAll] = useState(focused >= SESSIONS_SHOWN);
   const list = useRef<HTMLOListElement>(null);
   const revealed = useRef(false);
-  useReturnFocus(() => (focused < 0 ? null : list.current?.querySelectorAll("button")[focused]));
+  useReturnFocus(() => (returnSession === ADD ? add.current : focused < 0 ? null : list.current?.querySelectorAll("button")[focused]));
   useEffect(() => {
     if (!revealed.current) return;
     revealed.current = false;
@@ -285,9 +300,14 @@ const Sessions = ({ rows, returnSession, onOpen }: { rows: readonly SessionRow[]
   const now = today();
   return (
     <section className="card" aria-labelledby={id}>
-      <h2 className="card-head" id={id}>
-        Sessions
-      </h2>
+      <div className="card-row">
+        <h2 className="card-head" id={id}>
+          Sessions
+        </h2>
+        <button className="text-btn" type="button" ref={add} onClick={onAdd}>
+          Add a past session
+        </button>
+      </div>
       {rows.length === 0 ? (
         <p className="card-empty">No sessions logged yet. Finish a workout and it shows here, set by set.</p>
       ) : (

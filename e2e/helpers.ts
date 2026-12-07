@@ -624,3 +624,28 @@ export const fakePasskey = async (page: Page) => {
   );
   await page.route("**/api/auth/login/verify", (route) => route.fulfill({ json: { credentialId: "synthetic" } }));
 };
+
+/** From Progress, opens the form for a session done but not logged. */
+export const openPastSession = async (page: Page) => {
+  await page.getByRole("button", { name: "Add a past session" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Add a past session" })).toBeVisible();
+};
+
+/** In the add-past-session form, adds one set of `move`. */
+export const addPastSet = async (page: Page, move: string, weight: number, reps: number, rir: number) => {
+  await page.getByLabel("Move", { exact: true }).selectOption({ label: move });
+  await weightInput(page).fill(String(weight));
+  await repsInput(page).fill(String(reps));
+  await page.getByRole("radio", { name: String(rir), exact: true }).click();
+  await page.getByRole("button", { name: "Add set" }).click();
+  await expect(page.getByRole("table", { name: move })).toBeVisible();
+};
+
+/** Fills the form's date and session letter, adds `sets` ([move, weight, reps, rir]) and opens the confirm step. */
+export const reviewPastSession = async (page: Page, date: string, letter: Letter, ...sets: [move: string, weight: number, reps: number, rir: number][]) => {
+  await page.getByLabel("Date").fill(date);
+  await page.getByRole("radio", { name: letter, exact: true }).click();
+  for (const set of sets) await addPastSet(page, ...set);
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `Session ${letter}` })).toBeFocused();
+};

@@ -115,7 +115,8 @@ const second = parsed({ id: "rev-2", plan: enginePlan("Split squat") });
 
 describe("showsLatest", () => {
   const between: readonly Screen[] = ["week", "preview", "progress", "session"];
-  const holding: readonly Screen[] = ["loading", "failed", "sign-in", "setup", "active", "finished"];
+  // A form half filled in keeps the moves it lists: the plan changes once the lifter leaves it.
+  const holding: readonly Screen[] = ["loading", "failed", "sign-in", "setup", "active", "finished", "add"];
 
   test("another plan shows at once on a screen between workouts, and so does no plan", () => {
     for (const screen of between) expect(showsLatest(first, second, screen)).toBe(true);

@@ -362,9 +362,9 @@ export const useSession = () => {
     return JSON.stringify(toBackup(phase.history, new Date().toISOString()), null, 2);
   }, [phase]);
 
-  /** Merges a backup file into the stored history and stays on the same screen. Returns a message for the user. */
+  /** Merges a backup file into the stored history and stays on the same screen. Returns a message for the user and how many sessions it added. */
   const importFile = useCallback(
-    async (file: Blob): Promise<{ ok: boolean; message: string }> => {
+    async (file: Blob): Promise<{ ok: true; message: string; added: number } | { ok: false; message: string }> => {
       if (!store || phase.kind === "loading" || phase.kind === "failed") return { ok: false, message: "Still loading." };
       // One at a time, held from before the file is read until its sessions are stored.
       if (importing.current) return { ok: false, message: "An import is already running." };
@@ -390,7 +390,7 @@ export const useSession = () => {
           }
         });
         const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
-        return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
+        return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.`, added: added.length };
       } finally {
         importing.current = false;
       }

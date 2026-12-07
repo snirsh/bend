@@ -118,7 +118,8 @@ test("a waiting reload holds through Progress, the previews and another new work
   const { updates, calls, takeOver } = page();
   updates.show("active");
   takeOver("b");
-  for (const screen of ["progress", "session", "preview"] as const) {
+  // The add-past-session form holds it too: a reload would lose what the lifter has typed.
+  for (const screen of ["progress", "session", "preview", "add"] as const) {
     updates.show(screen);
     takeOver(`b-${screen}`);
     expect(calls.reloads).toBe(0);
@@ -134,7 +135,7 @@ test.each<Screen>(["week", "progress", "preview", "session"])("on %s a new worke
   expect(calls.reloads).toBe(1);
 });
 
-test.each<Screen>(["loading", "active", "finished", "sign-in", "setup", "failed"])("on %s a new worker waits for This Week", (screen) => {
+test.each<Screen>(["loading", "active", "finished", "sign-in", "setup", "failed", "add"])("on %s a new worker waits for This Week", (screen) => {
   const { updates, calls, takeOver } = page();
   updates.show(screen);
   takeOver("b");
