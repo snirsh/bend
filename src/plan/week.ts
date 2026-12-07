@@ -43,7 +43,8 @@ export const weekMinimum = (settings: WeekSettings): number => Math.min(settings
 export const isTrainingDay = (settings: WeekSettings, date: CalendarDate): boolean => settings.trainingDays.some((d) => d === weekday(date));
 
 /** Stable, so same-date sessions keep their input order, exactly as nextSession orders history. */
-export const byDate = (history: readonly LoggedSession[]): LoggedSession[] => [...history].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+export const byDate = <T extends Pick<LoggedSession, "date">>(history: readonly T[]): T[] =>
+  [...history].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
 const rotation = (after: SessionLetter | undefined, count: number): SessionLetter[] => {
   const letters: SessionLetter[] = [];

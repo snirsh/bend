@@ -1,26 +1,31 @@
 import { useId, useLayoutEffect } from "react";
-import type { LoggedExercise, LoggedSession } from "../../engine/types.ts";
-import { findSession, setCount } from "../sessions.ts";
+import type { LoggedSession } from "../../engine/types.ts";
+import type { SheetSession } from "../spreadsheet.ts";
+import { findSession, findSheet, setCount } from "../sessions.ts";
 import { today } from "../today.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
 import { dayIn, kg, plural } from "./format.ts";
 
 type Props = {
   readonly history: readonly LoggedSession[];
+  readonly sheets: readonly SheetSession[];
   readonly session: SessionApi;
   readonly sessionKey: string;
   readonly onBack: () => void;
 };
 
-export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) => {
+export const SessionDetail = ({ history, sheets, session, sessionKey, onBack }: Props) => {
   useLayoutEffect(() => window.scrollTo(0, 0), []);
   const logged = findSession(history, sessionKey);
+  const sheet = logged ? null : findSheet(sheets, sessionKey);
   return (
     <>
       <AppBar meta="session history" session={session} back={onBack} backLabel="Progress" />
       <main className="main">
         {logged ? (
           <Logged session={logged} nameOf={session.nameOf} />
+        ) : sheet ? (
+          <Sheet sheet={sheet} nameOf={session.nameOf} />
         ) : (
           <>
             <div className="title">
@@ -39,6 +44,8 @@ export const SessionDetail = ({ history, session, sessionKey, onBack }: Props) =
 
 type NameOf = SessionApi["nameOf"];
 
+type SetRow = { readonly weight: number; readonly reps: number; readonly rir?: number };
+
 const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf }) => (
   <>
     <div className="title">
@@ -50,17 +57,41 @@ const Logged = ({ session, nameOf }: { session: LoggedSession; nameOf: NameOf })
     </div>
     <div className="card">
       {session.exercises.map((exercise, i) => (
-        <ExerciseLog key={i} exercise={exercise} nameOf={nameOf} />
+        <ExerciseLog key={i} name={nameOf(exercise.exerciseId)} sets={exercise.sets} />
       ))}
     </div>
   </>
 );
 
-const ExerciseLog = ({ exercise, nameOf }: { exercise: LoggedExercise; nameOf: NameOf }) => {
+/** A spreadsheet session: its moves by the names the app knows them by, or the sheet's, and no RIR, which the sheet lacks. */
+const Sheet = ({ sheet, nameOf }: { sheet: SheetSession; nameOf: NameOf }) => (
+  <>
+    <div className="title">
+      <h1>{sheet.letter ? `Session ${sheet.letter}` : "Session"}</h1>
+      <div className="sub">
+        {dayIn(sheet.date, today())} · from your spreadsheet · {plural(setCount(sheet), "set")} · {plural(sheet.exercises.length, "move")}
+      </div>
+    </div>
+    <div className="card">
+      {sheet.exercises.length === 0 ? (
+        <p className="card-empty">No done sets with a weight and reps in the spreadsheet for this session.</p>
+      ) : (
+        sheet.exercises.map((exercise, i) => {
+          const known = exercise.exerciseId === null ? exercise.name : nameOf(exercise.exerciseId);
+          return <ExerciseLog key={i} name={known === exercise.exerciseId ? exercise.name : known} sets={exercise.sets} />;
+        })
+      )}
+    </div>
+  </>
+);
+
+/** The RIR column shows when the sets have one: app sessions always do, spreadsheet sessions never. */
+const ExerciseLog = ({ name, sets }: { name: string; sets: readonly SetRow[] }) => {
   const id = useId();
+  const rir = sets.some((set) => set.rir !== undefined);
   return (
     <div className="logged-ex">
-      <h2 id={id}>{nameOf(exercise.exerciseId)}</h2>
+      <h2 id={id}>{name}</h2>
       <table className="set-table" aria-labelledby={id}>
         <thead>
           <tr>
@@ -70,16 +101,16 @@ const ExerciseLog = ({ exercise, nameOf }: { exercise: LoggedExercise; nameOf: N
               <span className="sr">Weight in kg</span>
             </th>
             <th scope="col">Reps</th>
-            <th scope="col">RIR</th>
+            {rir && <th scope="col">RIR</th>}
           </tr>
         </thead>
         <tbody>
-          {exercise.sets.map((set, i) => (
+          {sets.map((set, i) => (
             <tr key={i}>
               <th scope="row">{i + 1}</th>
               <td>{kg(set.weight)}</td>
               <td>{set.reps}</td>
-              <td>{set.rir}</td>
+              {rir && <td>{set.rir}</td>}
             </tr>
           ))}
         </tbody>

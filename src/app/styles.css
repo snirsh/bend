@@ -1417,6 +1417,27 @@ html:has(.app[data-tabs]) {
     background: var(--chip);
   }
 }
+/* Under the Progress title: where the history stands, with Retry or Sign in when it needs one. Always a button's height. */
+.history-line {
+  min-height: var(--touch);
+  margin: -6px 0 -10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-line p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 17px;
+  color: var(--muted);
+}
+.history-src {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: 14px;
+  color: var(--muted);
+}
 .history-date {
   font-weight: 550;
   font-variant-numeric: tabular-nums;

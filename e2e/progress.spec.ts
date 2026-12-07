@@ -194,7 +194,7 @@ for (const [state, review] of [
     await expect(section(page, "Trainer review").getByText(review)).toBeVisible();
     if (state === "signed-out") {
       await page.getByRole("button", { name: "Menu" }).click();
-      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Sign in" })).toBeVisible();
     }
     expect(asked).toEqual([]);
   });
@@ -303,7 +303,9 @@ test("the review: the current plan's reason, then week notes and plan changes ne
   await expect(review.locator(".plan-now p")).toHaveText("Starting plan: full body A/B/C.");
   const items = review.getByRole("listitem");
   await expect(items.locator(".kicker")).toHaveText(["Plan proposed from Jan 11 · Trainer", "Week of Jan 4 · Trainer", "Plan active · App · current"]);
-  await expect(items.locator("p")).toHaveText(["Add a third training day.\nKeep Thursday optional.", "Good start to the week.", "Starting plan: full body A/B/C."]);
+  // The current plan's reason shows once, above: its own entry is a line without it.
+  await expect(items.locator("p")).toHaveText(["Add a third training day.\nKeep Thursday optional.", "Good start to the week."]);
+  await expect(review.getByText("Starting plan: full body A/B/C.")).toHaveCount(1);
   await expect(items.locator("time")).toHaveText(["Jan 6", "Jan 4", "Nov 15"]);
   expect(
     await items

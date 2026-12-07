@@ -28,6 +28,7 @@ import {
   trainerFeed,
   trainerNote,
 } from "./helpers.ts";
+import { serverSessions, sheetSession, syncedSession } from "./server-history.ts";
 
 /** Where the raw axe results go. Outside the repo by default. */
 const OUT = process.env.AXE_OUT ?? join(process.env.HOME ?? ".", "code/bend-loops-notes/proof/axe");
@@ -39,6 +40,59 @@ const NOTES = trainerFeed(
 );
 
 const menu = (page: Page) => page.getByRole("dialog", { name: "Menu" });
+const review = (page: Page) => page.getByRole("region", { name: "Trainer review" });
+const historyLine = (page: Page) => page.locator(".history-line").getByRole("status");
+
+/** Spreadsheet sessions before Monday's A from the app, as GET /api/sessions sends them. */
+const SHEET_ROWS = () => [
+  sheetSession(
+    1,
+    "2025-12-15",
+    "A",
+    [
+      "goblet-squat",
+      "Goblet squat",
+      [
+        ["16", 10],
+        ["18.5", 8],
+      ],
+    ],
+    [null, "Push-up", [["1", 15]]],
+  ),
+  sheetSession(2, "2025-12-17", null, ["dumbbell-row", "Dumbbell row", [["22.50", 10]]]),
+  syncedSession(3, "2026-01-05", "A", ["smith-squat", 80, 8, 2], ["chest-supported-row", 60, 10, 2], ["bench-press", 60, 8, 2]),
+];
+
+const ACCEPTED_REASON = "Add a third training day.\nKeep Thursday optional.";
+/** The trainer's proposal and its acceptance, with the same reason, then a week note. */
+const acceptedReview = () => ({
+  revisions: [
+    {
+      id: "00000000-0000-4000-8000-000000000012",
+      author: "trainer",
+      status: "active",
+      reason: ACCEPTED_REASON,
+      effectiveWeek: "2026-01-11",
+      createdAt: "2026-01-06T12:00:00.000Z",
+      basedOn: "00000000-0000-4000-8000-000000000011",
+      current: true,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000011",
+      author: "trainer",
+      status: "proposed",
+      reason: ACCEPTED_REASON,
+      effectiveWeek: "2026-01-11",
+      createdAt: "2026-01-04T12:00:00.000Z",
+      basedOn: null,
+      current: false,
+    },
+  ],
+  weekNotes: [
+    { id: "00000000-0000-4000-8000-000000000013", author: "trainer", weekStart: "2026-01-04", body: "Good start to the week.", createdAt: "2026-01-07T09:00:00.000Z" },
+  ],
+  checkins: [],
+});
 
 /** The workout on three straight moves, with one set of the first logged: the rest can still reorder, skip and swap. */
 const gymWorkout = async (page: Page) => {
@@ -221,12 +275,12 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole("button", { name: "Continue on this device" }).click();
     await importBackup(page, { app: "bend", schemaVersion: 1, exportedAt: "2026-01-07T10:00:00.000Z", sessions: PROGRESS_SESSIONS });
     await openProgress(page);
-    await expect(page.getByRole("status")).toHaveText("Sign in to see your trainer’s review.");
+    await expect(review(page).getByRole("status")).toHaveText("Sign in to see your trainer’s review.");
   },
   "progress-local": async (page) => {
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
-    await expect(page.getByRole("status")).toHaveText("Your trainer’s review shows here when you’re signed in and online.");
+    await expect(review(page).getByRole("status")).toHaveText("Your trainer’s review shows here when you’re signed in and online.");
   },
   "progress-later-lift": async (page) => {
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
@@ -302,14 +356,14 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.route("**/api/progress", () => {});
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
-    await expect(page.getByRole("status")).toHaveText("Loading your trainer’s review…");
+    await expect(review(page).getByRole("status")).toHaveText("Loading your trainer’s review…");
   },
   "progress-failed": async (page) => {
     await mockServer(page, "signed-in", undefined, progressBody());
     await page.route("**/api/progress", (route) => route.fulfill({ status: 500, json: { error: "internal error" } }));
     await openWeek(page, PROGRESS_DAY, PROGRESS_SESSIONS);
     await openProgress(page);
-    await expect(page.getByRole("status")).toHaveText(/^The review could not load\./);
+    await expect(review(page).getByRole("status")).toHaveText(/^The review could not load\./);
   },
   "progress-full": async (page) => {
     await mockServer(page, "signed-in", undefined, progressBody({ checkins: CHECKINS }));
@@ -345,6 +399,43 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await openProgress(page);
     await page.getByRole("button", { name: "Jan 5, Session A, 8 sets" }).click();
     await expect(page.getByRole("table")).toHaveCount(3);
+  },
+  "progress-spreadsheet": async (page) => {
+    await mockServer(page, "signed-in", undefined, acceptedReview());
+    await serverSessions(page, SHEET_ROWS());
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await expect(historyLine(page)).toHaveText("3 sessions · 2 from your spreadsheet");
+    await expect(review(page).getByText(/^Proposed Jan 4 · Trainer · accepted/)).toBeVisible();
+  },
+  "progress-history-failed": async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody());
+    await page.route(
+      (url) => url.pathname === "/api/sessions",
+      (route) => route.fulfill({ status: 500, json: { error: "internal error" } }),
+    );
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await expect(historyLine(page)).toHaveText("Couldn’t load your history.");
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  },
+  "progress-history-loading": async (page) => {
+    await mockServer(page, "signed-in", undefined, progressBody());
+    await page.route(
+      (url) => url.pathname === "/api/sessions",
+      () => {},
+    );
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await expect(historyLine(page)).toHaveText("Loading your history…");
+  },
+  "session-detail-spreadsheet": async (page) => {
+    await mockServer(page, "signed-in");
+    await serverSessions(page, SHEET_ROWS());
+    await openWeek(page, PROGRESS_DAY);
+    await openProgress(page);
+    await page.getByRole("button", { name: "Dec 15, 2025, Session A, Spreadsheet, 3 sets" }).click();
+    await expect(page.getByRole("table")).toHaveCount(2);
   },
   "session-detail-rough-night": async (page) => {
     await openWeek(page, PREVIEW_DAY, HISTORY_SESSIONS);

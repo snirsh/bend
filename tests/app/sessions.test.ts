@@ -30,9 +30,8 @@ describe("sessionRows", () => {
     expect(sessionRows([benchDay, squatDay, sameDaySecond]).map((r) => r.sets)).toEqual([1, 6, 6]);
   });
 
-  test("each row carries its session and that session's key", () => {
+  test("each row carries its session's key", () => {
     const [row] = sessionRows([benchDay]);
-    expect(row?.session).toBe(benchDay);
     expect(row?.key).toBe(sessionKey(benchDay));
   });
 

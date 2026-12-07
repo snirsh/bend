@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { mockServer, openWeek, PLAN_QUESTION_ID, planApprovalFeed, tab, todayCard, weekHeading } from "./helpers.ts";
+import { fakePasskey, mockServer, openWeek, PLAN_QUESTION_ID, planApprovalFeed, tab, todayCard, weekHeading } from "./helpers.ts";
 
 // Sunday 2026-01-04 with nothing logged. The trainer proposed a plan from the week of Jan 11 and asks Snir to approve it.
 const SUNDAY = "2026-01-04";
@@ -166,27 +166,6 @@ test("an answer on its way stays on its way after leaving This Week: both button
   await expect(card(page).getByRole("status")).toHaveText("Accepted. Your trainer can now switch to this plan.");
   expect(seen.posted).toEqual([{ questionId: PLAN_QUESTION_ID, body: "accept" }]);
 });
-
-/** A passkey that always answers, so Sign in with passkey completes against the mocked ceremony. */
-const fakePasskey = async (page: Page) => {
-  await page.addInitScript(() => {
-    const bytes = new Uint8Array([1]).buffer;
-    navigator.credentials.get = async () =>
-      ({
-        id: "c3ludGhldGlj",
-        rawId: bytes,
-        type: "public-key",
-        authenticatorAttachment: null,
-        response: { authenticatorData: bytes, clientDataJSON: bytes, signature: bytes, userHandle: null },
-        getClientExtensionResults: () => ({}),
-      }) as unknown as Credential;
-  });
-  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/auth/login/options", (route) =>
-    route.fulfill({ json: { challenge: "c3ludGhldGljLWNoYWxsZW5nZQ", rpId: "localhost", allowCredentials: [], userVerification: "required", timeout: 60000 } }),
-  );
-  await page.route("**/api/auth/login/verify", (route) => route.fulfill({ json: { credentialId: "synthetic" } }));
-};
 
 const signOutAndIn = async (page: Page) => {
   await page.getByRole("button", { name: "Menu" }).click();
