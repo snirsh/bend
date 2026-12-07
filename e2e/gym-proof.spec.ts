@@ -361,6 +361,8 @@ test("a screen reader hears what each change did, and focus comes back to the co
   await expect(sheet(page)).toBeHidden();
   await expect(more(page, "Dumbbell row")).toBeFocused();
   await more(page, "Dumbbell row").click();
+  // The sheet opens once its code has loaded: tap the backdrop once it is there.
+  await expect(sheet(page)).toBeVisible();
   await page.mouse.click(4, 4);
   await expect(sheet(page)).toBeHidden();
 });
