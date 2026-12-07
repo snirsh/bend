@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { LoggedSession } from "../../src/engine/types.ts";
-import { changeWorkout, finishLoggedSession, historyWithSession, importSessions, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { changeWorkout, finishLoggedSession, historyWithSession, importedPhase, importSessions, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
 import { logSet, startWorkout, type InProgress } from "../../src/app/workout.ts";
 import { nextSession } from "../../src/engine/prescribe.ts";
 import { day, ex, same, session } from "../fixtures/history.ts";
@@ -95,10 +95,12 @@ test("with no workout on screen a change does nothing and writes nothing", () =>
 describe("importSessions", () => {
   const earlier = session(day(0), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
   const later = session(day(2), "B", [ex(ids.squat, same(1, 80, 8, 2))]);
-
-  test("a history read that fails after the sessions are stored still reports them stored, with the merged history", async () => {
+  /** Sync's session, stored after the import's first read and shown before its write ends. */
+  const synced = session(day(3), "C", [ex(ids.rdl, same(1, 100, 5, 2))]);
+  /** Storage holding `later`, whose reads after the first fail. */
+  const failingRefresh = () => {
     let reads = 0;
-    const store = {
+    return {
       loadHistory: async () => {
         reads += 1;
         if (reads > 1) throw new Error("history read failed");
@@ -106,7 +108,22 @@ describe("importSessions", () => {
       },
       addSessions: async (sessions: readonly LoggedSession[]) => sessions.length,
     };
-    expect(await importSessions(store, [earlier])).toEqual({ history: [earlier, later], stored: 1 });
+  };
+
+  test("a history read that fails after the write still counts the session stored, with no history to show", async () => {
+    expect(await importSessions(failingRefresh(), [earlier])).toEqual({ added: [earlier], stored: 1, history: null });
+  });
+
+  test("after a failed history read, the history shown keeps what sync published meanwhile and gains the import", async () => {
+    const imported = await importSessions(failingRefresh(), [earlier]);
+    const now: Phase = { kind: "week", history: [later, synced] };
+    expect(importedPhase(now, imported)).toEqual({ kind: "week", history: [later, synced, earlier] });
+  });
+
+  test("a history read that works is the history shown", async () => {
+    const store = { loadHistory: async () => [earlier, later, synced], addSessions: async () => 1 };
+    const imported = await importSessions(store, [earlier]);
+    expect(importedPhase({ kind: "week", history: [later] }, imported)).toEqual({ kind: "week", history: [earlier, later, synced] });
   });
 
   test("a session another tab stored after the first read counts as already here", async () => {
