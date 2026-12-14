@@ -786,10 +786,28 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
     expect(phase.kind === "active" && phase.history).toEqual([sessionA, sessionB]);
   });
 
-  test("a workout with nothing changed for the session that is still next stays as it is when history lands", () => {
+  test("a workout with nothing changed is prescribed again when history keeps its session next but changes its weights", () => {
     const c = startWorkout(nextSession([sessionA, sessionB], fixturePlan, today()), fixturePlan);
+    expect(c.prescription.exercises.find((e) => e.exerciseId === ids.rdl)?.weight).toBeNull();
+    // An older C, read late, logs RDL: C is still next, now with a weight.
+    const olderC = session(calendarDate("2026-12-01"), "C", [ex(ids.rdl, same(1, 90, 6, 2))]);
+    const phase = withPulledHistory({ kind: "active", history: [sessionA, sessionB], workout: c }, [olderC, sessionA, sessionB]);
+    expect(phase.kind === "active" && phase.workout.prescription.letter).toBe("C");
+    expect(phase.kind === "active" && phase.workout.prescription.exercises.find((e) => e.exerciseId === ids.rdl)?.weight).toBeGreaterThan(0);
+  });
+
+  test("a workout with nothing changed stays as it is when history lands that prescribes it the same", () => {
+    const c = startWorkout(nextSession([sessionA, sessionB], fixturePlan, today()), fixturePlan);
+    const phase: Phase = { kind: "active", history: [sessionB], workout: c };
+    expect(withPulledHistory(phase, [sessionA, sessionB])).toBe(phase);
+  });
+
+  test("a workout with a set logged keeps the session, weights and set it has when history changes its weights", () => {
+    const set = { weight: 50, reps: 6, rir: 2 };
+    const c = logSet(startWorkout(nextSession([sessionA, sessionB], fixturePlan, today()), fixturePlan), set);
     const phase: Phase = { kind: "active", history: [sessionA, sessionB], workout: c };
-    expect(withPulledHistory(phase, [sessionA, sessionB, session(calendarDate("2026-12-01"), "C", [ex(ids.rdl, same(1, 90, 6, 2))])])).toBe(phase);
+    const olderC = session(calendarDate("2026-12-01"), "C", [ex(ids.rdl, same(1, 90, 6, 2))]);
+    expect(withPulledHistory(phase, [olderC, sessionA, sessionB])).toBe(phase);
   });
 
   test("a workout started as A with a set logged keeps the set", () => {

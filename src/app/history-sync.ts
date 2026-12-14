@@ -123,9 +123,9 @@ export type Pull =
  */
 export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
   const known = await store.loadReadSeqs();
-  const retry = [...(await store.loadRetrySeqs())];
+  const retry = await store.loadRetrySeqs();
   // A row whose key did not decode on an earlier run is read again from its own seq, wherever the cursor is.
-  let after = Math.max(0, Math.min((await store.loadHistoryCursor()) - REREAD + 1, ...retry) - 1);
+  let after = Math.max(0, Math.min((await store.loadHistoryCursor()) - (REREAD - 1), ...retry) - 1);
   let read = false;
   const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
@@ -134,8 +134,9 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped(true);
     read = true;
-    // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
-    const fresh = page.rows.filter(({ seq }) => !known.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
+    // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice. A row
+    // to read again is, even when an older app in another tab recorded it as read.
+    const fresh = page.rows.filter(({ seq }) => !known.has(seq) || retry.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
     const daysAhead = (session: LoggedSession | null) => (session ? daysBetween(today, session.date) : 0);
     const ahead = (session: LoggedSession | null) => daysAhead(session) > 0;
     const waiting = fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq;
@@ -148,7 +149,7 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
         // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
         // A seq to read again that the server no longer has is done with.
         read: [
-          ...retry.filter((seq) => seq > after && seq <= cursor && !page.rows.some((row) => row.seq === seq)),
+          ...[...retry].filter((seq) => seq > after && seq <= cursor && !page.rows.some((row) => row.seq === seq)),
           ...ready.filter(({ key, session }) => key === null || (session !== null && !ahead(session))).map(({ seq }) => seq),
         ],
         retry: ready.filter(({ key, session }) => key !== null && session === null).map(({ seq }) => seq),

@@ -121,7 +121,7 @@ export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress,
 };
 
 /** `sheets`: the spreadsheet history, whose last weight for a move is the start weight of a move the app never logged. */
-const fresh = (history: readonly LoggedSession[], plan: Plan, sheets: Spreadsheet = NO_SHEETS): InProgress =>
+const fresh = (history: readonly LoggedSession[], plan: Plan, sheets: Spreadsheet): InProgress =>
   startWorkout(nextSession(history, plan, today(), sheetSeed(sheets, plan)), plan);
 
 /**
@@ -140,24 +140,26 @@ const untouched = (w: InProgress): boolean => {
 
 /**
  * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
- * prescribe from it. A workout the lifter has not changed yet, for a session the new history no longer makes next, is
- * prescribed again as the one that is, so one started before the read landed becomes the right session. Any other workout
- * keeps the history it started with and every change, so new history only changes the next prescription.
+ * prescribe from it. A workout the lifter has not changed yet is prescribed again from it whenever that prescribes it
+ * differently (another session, or other weights), so one started before the read landed becomes the right session. A
+ * workout they changed keeps the history it started with and every change, so new history only changes the next
+ * prescription.
  */
 export const withPulledHistory = (now: Phase, history: readonly LoggedSession[], sheets: Spreadsheet = NO_SHEETS): Phase => {
   if (now.kind === "loading" || now.kind === "failed" || (now.kind === "active" && !untouched(now.workout))) return now;
   const merged = mergePulled(now.history, history);
   if (merged === now.history) return now;
-  if (now.kind !== "active") return { ...now, history: merged };
-  const again = prescribeAgain(now.workout, merged, sheets);
-  // The same session is still next: the workout on screen stays as it is.
-  return again.kind === "active" && again.workout.prescription.letter === now.workout.prescription.letter ? now : again;
+  return now.kind === "active" ? prescribeAgain(now, merged, sheets) : { ...now, history: merged };
 };
 
-/** A workout the lifter has not changed, prescribed again from `history`, or This Week when the engine refuses it (the clock moved back past a session). */
-const prescribeAgain = (workout: InProgress, history: readonly LoggedSession[], sheets: Spreadsheet): Phase => {
+/**
+ * A workout the lifter has not changed, prescribed again from `history`: the phase as it is when that gives the same
+ * prescription, or This Week when the engine refuses the history (the clock moved back past a session).
+ */
+const prescribeAgain = (now: Phase & { kind: "active" }, history: readonly LoggedSession[], sheets: Spreadsheet): Phase => {
   try {
-    return { kind: "active", history, workout: fresh(history, workout.plan ?? fallbackPlan, sheets) };
+    const workout = fresh(history, now.workout.plan ?? fallbackPlan, sheets);
+    return JSON.stringify(workout.prescription) === JSON.stringify(now.workout.prescription) ? now : { kind: "active", history, workout };
   } catch {
     return { kind: "week", history };
   }
@@ -167,9 +169,7 @@ const prescribeAgain = (workout: InProgress, history: readonly LoggedSession[], 
  * The phase with start weights from `sheets`: a workout the lifter has not changed yet is prescribed again with them, so
  * spreadsheet history that arrives after Start still reaches it. Any other phase is left as it is.
  */
-export const withSheets = (now: Phase, sheets: Spreadsheet): Phase => {
-  return now.kind === "active" && untouched(now.workout) ? prescribeAgain(now.workout, now.history, sheets) : now;
-};
+export const withSheets = (now: Phase, sheets: Spreadsheet): Phase => (now.kind === "active" && untouched(now.workout) ? prescribeAgain(now, now.history, sheets) : now);
 
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
@@ -416,7 +416,7 @@ export const useSession = () => {
         // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
         setPhase((now) => {
           if (now.kind === "loading" || now.kind === "failed") return now;
-          return now.kind === "active" && untouched(now.workout) ? prescribeAgain(now.workout, history, sheetsNow.current) : { ...now, history };
+          return now.kind === "active" && untouched(now.workout) ? prescribeAgain(now, history, sheetsNow.current) : { ...now, history };
         });
         const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
         return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
