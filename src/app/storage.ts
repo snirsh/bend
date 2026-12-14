@@ -153,9 +153,7 @@ const repairReadSeqs = (db: IDBDatabase) =>
         read.filter((seq) => stored.has(seq)),
         READ_SEQS,
       );
-      // Rows to read again are written only by an app that ran this repair first, in an earlier transaction that also set
-      // the flag above, so none are stored yet.
-      state.put(lost, RETRY_SEQS);
+      state.put([...new Set([...numbers(await done(state.get(RETRY_SEQS))), ...lost])], RETRY_SEQS);
     }
     state.put(true, READ_SEQS_REPAIRED);
   });

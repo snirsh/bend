@@ -153,13 +153,15 @@ export const withPulledHistory = (now: Phase, history: readonly LoggedSession[],
 };
 
 /**
- * A workout the lifter has not changed, prescribed again from `history`: the phase as it is when that gives the same
- * prescription, or This Week when the engine refuses the history (the clock moved back past a session).
+ * A workout the lifter has not changed, prescribed again from `history`: the same workout with `history` when that gives
+ * the same prescription, or This Week when the engine refuses the history (the clock moved back past a session).
  */
 const prescribeAgain = (now: Phase & { kind: "active" }, history: readonly LoggedSession[], sheets: Spreadsheet): Phase => {
   try {
     const workout = fresh(history, now.workout.plan ?? fallbackPlan, sheets);
-    return JSON.stringify(workout.prescription) === JSON.stringify(now.workout.prescription) ? now : { kind: "active", history, workout };
+    // The same prescription keeps the workout on screen, with the newest history for what comes after it.
+    if (JSON.stringify(workout.prescription) !== JSON.stringify(now.workout.prescription)) return { kind: "active", history, workout };
+    return history === now.history ? now : { ...now, history };
   } catch {
     return { kind: "week", history };
   }
