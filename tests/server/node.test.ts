@@ -24,6 +24,18 @@ describe("toRequest", () => {
     expect(await request.text()).toBe('{"id":"abc"}');
   });
 
+  test("drops the path=<route> that the /api/:path* rewrite adds, and keeps the app's own query", async () => {
+    const added = await toRequest(incoming({ method: "GET", url: "/api/sessions/spreadsheet?path=sessions%2Fspreadsheet", headers: { host: "bend.test" } }));
+    expect(added.url).toBe("https://bend.test/api/sessions/spreadsheet");
+    const paged = await toRequest(incoming({ method: "GET", url: "/api/sessions?after=20&limit=50&path=sessions", headers: { host: "bend.test" } }));
+    expect(paged.url).toBe("https://bend.test/api/sessions?after=20&limit=50");
+    // A path parameter that is not the rewrite's own is left for the route to refuse.
+    const other = await toRequest(incoming({ method: "GET", url: "/api/sessions?path=x", headers: { host: "bend.test" } }));
+    expect(other.url).toBe("https://bend.test/api/sessions?path=x");
+    const both = await toRequest(incoming({ method: "GET", url: "/api/sessions?path=sessions&path=x", headers: { host: "bend.test" } }));
+    expect(both.url).toBe("https://bend.test/api/sessions?path=x");
+  });
+
   test("uses a body the platform already parsed, whose stream is empty", async () => {
     const request = await toRequest(incoming({ method: "POST", url: "/api/sessions", headers: { host: "bend.test" }, body: { app: "bend" } }));
     expect(await request.json()).toEqual({ app: "bend" });
