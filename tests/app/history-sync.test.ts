@@ -693,9 +693,19 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
 
   test("a device whose read seqs hold a seq that stored nothing gets seq 19 and seq 20 on its next pull", async () => {
     const idb = new IDBFactory();
-    // What an earlier app left: seqs 1-19 recorded as read with nothing stored for seq 19, and the cursor at 19.
-    const before = await openStore(idb);
-    await before.addFetched({ fetched: [], read: Array.from({ length: 19 }, (_, i) => i + 1), cursor: 19 });
+    // What an earlier app left in IndexedDB: seqs 1-19 recorded as read with nothing stored for seq 19, and the cursor at 19.
+    const open = idb.open("bend", 1);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore("sessions", { autoIncrement: true });
+      const state = open.result.createObjectStore("state");
+      state.put(
+        Array.from({ length: 19 }, (_, i) => i + 1),
+        "readSeqs",
+      );
+      state.put(19, "historyCursor");
+    };
+    await new Promise((resolve) => (open.onsuccess = resolve));
+    open.result.close();
     expect(await pullHistory(await openStore(idb), server(server19and20).fetchPage, monday)).toEqual(complete([sessionA, sessionB]));
     // The repair runs once: reopening and pulling again changes nothing.
     const again = await openStore(idb);

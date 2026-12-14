@@ -71,17 +71,6 @@ export const mergePulled = (shown: readonly LoggedSession[], pulled: readonly Lo
   return same ? shown : merged;
 };
 
-/**
- * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
- * prescribe from it. A workout in progress keeps the history it started with, so new history only changes the next
- * prescription.
- */
-export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase => {
-  if (now.kind !== "week" && now.kind !== "finished") return now;
-  const merged = mergePulled(now.history, history);
-  return merged === now.history ? now : { ...now, history: merged };
-};
-
 export type Phase =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
@@ -142,6 +131,26 @@ const untouched = (w: InProgress): boolean => {
     );
   } catch {
     return false;
+  }
+};
+
+/**
+ * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
+ * prescribe from it. A workout the lifter has not changed yet is prescribed again from it, as an import does, so one started
+ * before the read landed becomes the session that is next. A workout they changed keeps the history it started with and
+ * every change, so new history only changes the next prescription.
+ */
+export const withPulledHistory = (now: Phase, history: readonly LoggedSession[]): Phase => {
+  if (now.kind === "loading" || now.kind === "failed") return now;
+  if (now.kind === "active" && !untouched(now.workout)) return now;
+  const merged = mergePulled(now.history, history);
+  if (merged === now.history) return now;
+  if (now.kind !== "active") return { ...now, history: merged };
+  try {
+    return { kind: "active", history: merged, workout: fresh(merged, now.workout.plan ?? fallbackPlan) };
+  } catch {
+    // The engine refuses the history (the clock moved back past a session): This Week shows why.
+    return { kind: "week", history: merged };
   }
 };
 

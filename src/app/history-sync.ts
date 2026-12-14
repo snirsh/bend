@@ -73,7 +73,10 @@ const readPage = (body: unknown, after: number): Page | null => {
 /** A session read from the server, with its seq there. */
 type Fetched = { readonly session: LoggedSession; readonly seq: number };
 
-/** What one page leaves stored: its sessions, the seq of every row it read, decoded or not, and the new cursor. */
+/**
+ * What one page leaves stored: its sessions, the seq of every row it is done with (stored, or a row with no key, which is
+ * read past), and the new cursor. A row whose key does not decode is not done with: it is read again by every later run.
+ */
 export type FetchedPage = { readonly fetched: readonly Fetched[]; readonly read: readonly number[]; readonly cursor: number };
 
 /**
@@ -85,7 +88,7 @@ const MAX_PAGES = 50;
 /**
  * Each read starts this many seqs before the cursor. Seqs are given out at insert but can commit out of order, so a session
  * can become visible after one with a higher seq was read. One POST /api/sessions statement takes up to 25 seqs, so this
- * covers two syncs from different devices committing out of order. Rows this device already read are skipped, so they are
+ * covers two syncs from different devices committing out of order. Rows this device is done with are skipped, so they are
  * never decoded again.
  */
 export const REREAD = 50;
@@ -109,9 +112,10 @@ export type Pull =
 /**
  * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its
  * cursor in one transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page, and the
- * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row, or a key that does not
- * decode, is read past. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before
- * it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
+ * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row is read past. A key that
+ * does not decode, such as one a newer app wrote, is read past too, but the cursor waits before it, so every later run reads
+ * it again until it decodes. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the cursor wait
+ * before it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
  * a failure before any page is failed. `fetchPage` rejects or resolves null when
  * there is no answer.
  */
@@ -119,6 +123,8 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
   const known = await store.loadReadSeqs();
   let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
   let read = false;
+  // The first row this run could not decode: the cursor stays before it for the rest of the run.
+  let undecoded = Number.POSITIVE_INFINITY;
   const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
     const answer = await fetchPage(after).catch(() => null);
@@ -133,13 +139,14 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     const waiting = fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq;
     const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
     const ready = fresh.filter(before);
-    const cursor = page.rows.filter(before).at(-1)?.seq;
-    if (cursor !== undefined) {
+    undecoded = Math.min(undecoded, ...ready.filter(({ key, session }) => key !== null && session === null).map(({ seq }) => seq));
+    const last = page.rows.filter(before).at(-1)?.seq;
+    if (last !== undefined) {
       await store.addFetched({
         fetched: ready.flatMap(({ session, seq }): Fetched[] => (session && !ahead(session) ? [{ session, seq }] : [])),
         // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
-        read: ready.filter(({ session }) => !ahead(session)).map(({ seq }) => seq),
-        cursor,
+        read: ready.filter(({ key, session }) => key === null || (session !== null && !ahead(session))).map(({ seq }) => seq),
+        cursor: Math.min(last, undecoded - 1),
       });
     }
     // The sessions after one that waits are not read yet, so the read is not complete.

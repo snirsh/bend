@@ -23,7 +23,7 @@ export type Store = {
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   /** The seq of the last server session this device has read, 0 before the first. */
   loadHistoryCursor(): Promise<number>;
-  /** The seq of every server row this device has read, so a later read skips it. */
+  /** The seq of every server row this device is done with, so a later read skips it. */
   loadReadSeqs(): Promise<ReadonlySet<number>>;
   /**
    * The last GET /api/sessions/spreadsheet answer that read, or null. It is kept apart from the sessions loadHistory gives,
@@ -105,6 +105,7 @@ const transact = async <T>(db: IDBDatabase, stores: string[], mode: IDBTransacti
 const HISTORY_CURSOR = "historyCursor";
 const SERVER_SEQS = "serverSeqs";
 const READ_SEQS = "readSeqs";
+const READ_SEQS_REPAIRED = "readSeqsRepaired";
 
 /** The stored workout in progress is not the one this tab last read or wrote: another tab changed it. */
 export class StaleWorkout extends Error {
@@ -129,6 +130,32 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is
 /** The stored seq of each session read from the server, by sessionKey. */
 const isSeqs = (v: unknown): v is Readonly<Record<string, number>> => isRecord(v) && Object.values(v).every((n) => typeof n === "number");
 
+const numbers = (v: unknown): number[] => (Array.isArray(v) ? v.filter((n): n is number => typeof n === "number") : []);
+
+/**
+ * Once per device: an app before this one recorded a row whose key did not decode as read, so no later run read it again.
+ * Every read seq that stored no session is forgotten and the cursor goes back before the first of them, so the next read
+ * decodes them again. Spreadsheet rows among them are read past again and recorded once more.
+ */
+const repairReadSeqs = (db: IDBDatabase) =>
+  transact(db, [STATE], "readwrite", async (tx) => {
+    const state = tx.objectStore(STATE);
+    if ((await done(state.get(READ_SEQS_REPAIRED))) === true) return;
+    const read = numbers(await done(state.get(READ_SEQS)));
+    const known: unknown = await done(state.get(SERVER_SEQS));
+    const stored = new Set(isSeqs(known) ? Object.values(known) : []);
+    const lost = read.filter((seq) => !stored.has(seq));
+    if (lost.length > 0) {
+      state.put(
+        read.filter((seq) => stored.has(seq)),
+        READ_SEQS,
+      );
+      const cursor: unknown = await done(state.get(HISTORY_CURSOR));
+      if (typeof cursor === "number") state.put(Math.min(cursor, Math.min(...lost) - 1), HISTORY_CURSOR);
+    }
+    state.put(true, READ_SEQS_REPAIRED);
+  });
+
 export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise<Store> => {
   const request = idb.open(DB_NAME, 1);
   request.onupgradeneeded = () => {
@@ -136,6 +163,8 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
     request.result.createObjectStore(STATE);
   };
   const db = await done(request);
+  // A repair that fails keeps no flag, so the next load tries again; the app opens either way.
+  await repairReadSeqs(db).catch((e: unknown) => console.warn("bend: history this device skipped was not marked to be read again.", e));
 
   const loadHistory = () => transact(db, [SESSIONS], "readonly", (tx) => done(tx.objectStore(SESSIONS).getAll() as IDBRequest<LoggedSession[]>));
 
@@ -160,8 +189,7 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
       }),
     loadReadSeqs: () =>
       transact(db, [STATE], "readonly", async (tx) => {
-        const read: unknown = await done(tx.objectStore(STATE).get(READ_SEQS));
-        return new Set(Array.isArray(read) ? read.filter((n): n is number => typeof n === "number") : []);
+        return new Set(numbers(await done(tx.objectStore(STATE).get(READ_SEQS))));
       }),
     loadSpreadsheet: () => transact(db, [STATE], "readonly", async (tx) => parseSpreadsheet(await done(tx.objectStore(STATE).get(SPREADSHEET)))),
     saveSpreadsheet: (body) =>
