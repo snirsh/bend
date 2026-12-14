@@ -2,7 +2,7 @@ import { INCREMENTS_KG, MODE } from "./config.ts";
 import { classifyModes } from "./mode.ts";
 import { atLeastOneStep, progression, type CountedSession, type Progression } from "./progression.ts";
 import { slots } from "./slots.ts";
-import type { CalendarDate, Exercise, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "./types.ts";
+import type { CalendarDate, Exercise, ExerciseId, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "./types.ts";
 import { validateHistory } from "./validate.ts";
 
 const NEXT_LETTER: Readonly<Record<SessionLetter, SessionLetter>> = { A: "B", B: "C", C: "A" };
@@ -44,9 +44,17 @@ const byDate = (history: readonly LoggedSession[]): LoggedSession[] => [...histo
 
 /**
  * The prescription for session `letter` on `today`, whichever letter is next: the mode comes from the dates and each
- * exercise's weight from its own history, so any letter gets the sets and weights it would get as the next session.
+ * exercise's weight from its own history, so any letter gets the sets and weights it would get as the next session. An
+ * exercise the history never logged starts from its `seed` weight, scaled by the mode like any other; the seed never
+ * touches the letter or the mode.
  */
-export const prescribeDay = (history: readonly LoggedSession[], plan: Plan, today: CalendarDate, letter: SessionLetter): Prescription => {
+export const prescribeDay = (
+  history: readonly LoggedSession[],
+  plan: Plan,
+  today: CalendarDate,
+  letter: SessionLetter,
+  seed?: ReadonlyMap<ExerciseId, number>,
+): Prescription => {
   validateHistory(history);
   const sessions = byDate(history);
   const modes = classifyModes(
@@ -65,13 +73,13 @@ export const prescribeDay = (history: readonly LoggedSession[], plan: Plan, toda
       ...slot,
       name: exercise.name,
       repRange: exercise.repRange,
-      ...dose(exercise, modes.today, progression(exercise, counted)),
+      ...dose(exercise, modes.today, progression(exercise, counted, seed)),
     };
   });
   return { date: today, letter, mode: modes.today, exercises };
 };
 
-export const nextSession = (history: readonly LoggedSession[], plan: Plan, today: CalendarDate): Prescription => {
+export const nextSession = (history: readonly LoggedSession[], plan: Plan, today: CalendarDate, seed?: ReadonlyMap<ExerciseId, number>): Prescription => {
   const last = byDate(history).at(-1);
-  return prescribeDay(history, plan, today, last ? NEXT_LETTER[last.letter] : "A");
+  return prescribeDay(history, plan, today, last ? NEXT_LETTER[last.letter] : "A", seed);
 };

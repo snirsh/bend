@@ -6,8 +6,9 @@ import type { Store } from "../storage.ts";
 const NONE: Spreadsheet = { sessions: [], truncated: false };
 
 /**
- * The spreadsheet history for Progress, apart from the sync: it is read when `open` turns true while signed in and online,
- * when the device comes back online while `open`, and on `retry`, never on the sync's triggers, so it never holds up a read or a send. The last answer that read is kept as
+ * The spreadsheet history for Progress and for start weights, apart from the sync: it is read once the store is open while
+ * signed in and online, when `open` turns true, when the device comes back online while `open`, and on `retry`, never on
+ * the sync's triggers, so it never holds up a read or a send. The last answer that read is kept as
  * one stored copy, replaced whole, so Progress shows it offline and signed out. A failed read leaves that copy and only sets
  * `state` to "failed"; a copy that could not be stored sets it to "unsaved".
  */
@@ -41,6 +42,11 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
       );
     });
   }, [auth.kind, store]);
+
+  // Once the store is open and signed in, so a move only the spreadsheet logged starts from its weight there.
+  useEffect(() => {
+    if (store) read();
+  }, [store, read]);
 
   useEffect(() => {
     if (!open) return;

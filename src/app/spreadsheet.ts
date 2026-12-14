@@ -2,8 +2,9 @@ import { exerciseId, type CalendarDate, type ExerciseId, type SessionLetter } fr
 import { dateOrNull, isRecord } from "./reads.ts";
 
 /**
- * A spreadsheet session as GET /api/sessions/spreadsheet sends it: history for Progress to show, never engine input. It is
- * read and stored apart from the app's sessions and the sync, so the rotation, prescriptions, sync and backup never see it.
+ * A spreadsheet session as GET /api/sessions/spreadsheet sends it: history for Progress to show. The engine sees it only
+ * through `sheetSeed`, as a starting weight for an exercise the app never logged, never for rotation, mode or sync. It is
+ * read and stored apart from the app's sessions and the sync, so the rotation, mode, sync and backup never see it.
  * A weight is the kilograms the sheet holds, sent as numeric text and read here exactly.
  */
 export type SheetSession = {
@@ -60,4 +61,19 @@ export const parseSpreadsheet = (body: unknown): Spreadsheet | null => {
   if (!isRecord(body) || !Array.isArray(body.sessions) || typeof body.truncated !== "boolean") return null;
   const sessions = body.sessions.flatMap((raw: unknown) => readSheet(raw) ?? []);
   return { sessions, truncated: body.truncated || sessions.length < body.sessions.length };
+};
+
+/**
+ * The engine's seed: for each exercise the sheet names, the heaviest set of the latest session that has it, the higher
+ * `seq` winning a date tie. Rows with no exercise id are left out.
+ */
+export const sheetSeed = (sessions: readonly SheetSession[]): ReadonlyMap<ExerciseId, number> => {
+  const seed = new Map<ExerciseId, number>();
+  const oldestFirst = [...sessions].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
+  for (const { exercises } of oldestFirst) {
+    const heaviest = new Map<ExerciseId, number>();
+    for (const { exerciseId: id, sets } of exercises) if (id !== null) heaviest.set(id, Math.max(heaviest.get(id) ?? 0, ...sets.map((s) => s.weight)));
+    for (const [id, kg] of heaviest) seed.set(id, kg);
+  }
+  return seed;
 };

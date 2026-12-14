@@ -5,7 +5,9 @@ import { fromKey, pullHistory, REREAD, type PageAnswer, type Pull } from "../../
 import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
-import { historyWithSession, mergePulled, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { historyWithSession, mergePulled, startPhase, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { sheetSeed, type SheetSession } from "../../src/app/spreadsheet.ts";
+import type { ActivePlan } from "../../src/app/trainer-plan.ts";
 import { today } from "../../src/app/today.ts";
 import { logSet, startWorkout } from "../../src/app/workout.ts";
 import { previewDay } from "../../src/app/preview.ts";
@@ -744,5 +746,57 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
     const stale = logSet(startWorkout(nextSession([], fixturePlan, today()), fixturePlan), set);
     const phase = withPulledHistory({ kind: "active", history: [], workout: stale }, [sessionA, sessionB]);
     expect(phase.kind === "active" && phase.workout.logged).toEqual([set]);
+  });
+});
+
+describe("Session C on 2026-12-14, with C last done only in the spreadsheet", () => {
+  const sessionA = session(calendarDate("2026-12-06"), "A", [ex(ids.bench, same(3, 60, 8, 2))]);
+  const sessionB = session(calendarDate("2026-12-13"), "B", [ex(ids.squat, same(3, 80, 8, 2))]);
+  const held: ActivePlan = { id: "plan", trainingDays: DEFAULT_WEEK.trainingDays, slotsPerWeek: 3, plan: fixturePlan as ActivePlan["plan"] };
+  const lastC: SheetSession = {
+    seq: 18,
+    date: calendarDate("2026-11-04"),
+    letter: "C",
+    exercises: [
+      {
+        exerciseId: ids.rdl,
+        name: "RDL",
+        sets: [
+          { weight: 95, reps: 8 },
+          { weight: 100, reps: 6 },
+        ],
+      },
+      { exerciseId: null, name: "Something unmapped", sets: [{ weight: 20, reps: 10 }] },
+    ],
+  };
+
+  test("Start opens C with the spreadsheet's weight where it has one, an open weight where not, and a set logs", () => {
+    const phase = startPhase({ kind: "week", history: [sessionA, sessionB] }, held, sheetSeed([lastC]));
+    if (phase.kind !== "active") throw new Error(`expected a workout, got ${phase.kind}`);
+    const { prescription } = phase.workout;
+    expect(prescription.letter).toBe("C");
+    const weightOf = (id: string) => prescription.exercises.find((e) => e.exerciseId === id)?.weight;
+    // Seeded from the spreadsheet (the mode may scale it on a later clock), never left without a weight.
+    expect(weightOf(ids.rdl)).toBeGreaterThan(0);
+    expect(weightOf(ids.curl)).toBeNull();
+    const set = { weight: 100, reps: 6, rir: 2 };
+    expect(logSet(phase.workout, set).logged).toEqual([set]);
+  });
+
+  test("on 2026-12-14 C prescribes the spreadsheet's heaviest RDL set, 100 kg", () => {
+    const c = nextSession([sessionA, sessionB], fixturePlan, calendarDate("2026-12-14"), sheetSeed([lastC]));
+    expect([c.letter, c.mode, c.exercises.map((e) => [e.exerciseId, e.weight])]).toEqual([
+      "C",
+      "normal",
+      [
+        [ids.rdl, 100],
+        [ids.curl, null],
+      ],
+    ]);
+  });
+
+  test("the spreadsheet never changes which session is next", () => {
+    const phase = startPhase({ kind: "week", history: [sessionA] }, held, sheetSeed([lastC]));
+    expect(phase.kind === "active" && phase.workout.prescription.letter).toBe("B");
   });
 });

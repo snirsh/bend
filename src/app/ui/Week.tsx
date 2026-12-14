@@ -103,7 +103,7 @@ export const Week = ({ history, session, notes, approvals, onAnswer, returnSlot,
   const day: Today = history.some((s) => s.date === now) ? "done" : isTrainingDay(week, now) ? "training" : "rest";
   const start = todaysStart(history, plan, week, now);
   // The session Start opens, as its preview lists it: the same doses, start rule and notes.
-  const next = start.kind === "refused" ? start : previewDay(history, plan, week, now, start.letter, notes, movementCues);
+  const next = start.kind === "refused" ? start : previewDay(history, plan, week, now, start.letter, notes, movementCues, session.seed);
   return (
     <>
       <AppBar title="This Week" meta={weekRange(now)} session={session} />

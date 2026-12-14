@@ -21,7 +21,7 @@ type Props = {
 
 export const Preview = ({ history, session, notes, letter, onBack, onStart }: Props) => {
   useLayoutEffect(() => window.scrollTo(0, 0), []);
-  const preview = previewDay(history, session.plan, session.week, today(), letter, notes, movementCues);
+  const preview = previewDay(history, session.plan, session.week, today(), letter, notes, movementCues, session.seed);
   const mode = preview.kind === "ready" && preview.mode !== "normal" ? ` · ${preview.mode}` : "";
   return (
     <>
