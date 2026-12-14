@@ -25,6 +25,9 @@ export const toRequest = async (req: VercelRequest): Promise<Request> => {
   }
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", `https://${req.headers.host ?? "localhost"}`);
+  // vercel.json rewrites /api/:path* to the one function, and Vercel adds the name it matched (path=sessions/spreadsheet) to the
+  // query. No route takes it, and the two that check their query (GET /api/sessions and /api/sessions/spreadsheet) answered 400.
+  if (url.searchParams.get("path") === url.pathname.replace(/^\/api\//, "")) url.searchParams.delete("path");
   return new Request(url.href, { method, headers, ...(method === "GET" || method === "HEAD" ? {} : { body: new Uint8Array(await readBody(req)) }) });
 };
 

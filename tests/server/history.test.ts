@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
 import type { PGlite } from "@electric-sql/pglite";
 import { sessionKey, toBackup } from "../../src/app/backup.ts";
 import { exerciseId, type LoggedSession } from "../../src/engine/types.ts";
+import { handle } from "../../server/app.ts";
 import type { Db, Query, Row } from "../../server/db.ts";
+import { toRequest } from "../../server/node.ts";
 import { pgliteDb } from "../db/harness.ts";
 import { day, ex, rough, same, session, sets } from "../fixtures/history.ts";
 import { ids } from "../fixtures/plan.ts";
@@ -252,5 +256,25 @@ describe("GET /api/sessions", () => {
     const { status, body } = await tab.get("/api/sessions");
     expect(status).toBe(200);
     expect(body.sessions).toHaveLength(history.length);
+  });
+});
+
+describe("GET /api/sessions behind the Vercel rewrite", () => {
+  test("history and spreadsheet history answer 200 when the platform adds path=<route> to the query", async () => {
+    const { tab, deps } = await signedIn();
+    expect((await tab.post("/api/sessions", file(history))).status).toBe(200);
+    const cookie = [...tab.jar].map(([name, value]) => name + "=" + value).join("; ");
+    const through = async (url: string) => {
+      const req = Object.assign(Readable.from([]), { method: "GET", url, headers: { host: "bend.test", cookie } }) as unknown as IncomingMessage;
+      const response = await handle(await toRequest(req), deps);
+      return { status: response.status, body: (await response.json()) as any };
+    };
+    const page = await through("/api/sessions?after=0&limit=50&path=sessions");
+    expect(page.status).toBe(200);
+    expect(page.body.sessions).toHaveLength(history.length);
+    expect((await through("/api/sessions?path=sessions")).status).toBe(200);
+    expect((await through("/api/sessions/spreadsheet?path=sessions%2Fspreadsheet")).status).toBe(200);
+    // The route still refuses a parameter of the app's own that it does not know.
+    expect((await through("/api/sessions?since=1&path=sessions")).status).toBe(400);
   });
 });
