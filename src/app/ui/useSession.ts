@@ -4,7 +4,7 @@ import type { ExerciseId, LoggedSession, LoggedSet, Plan } from "../../engine/ty
 import { mergeHistory, parseBackup, sessionKey, toBackup } from "../backup.ts";
 import { devFixturePlan } from "../dev-fixture.ts";
 import { plan as realPlan } from "../../plan/plan.ts";
-import { sheetSeed, type SheetSession } from "../spreadsheet.ts";
+import { sheetSeed, type Spreadsheet } from "../spreadsheet.ts";
 import { openStore, StaleWorkout, type Store } from "../storage.ts";
 import { today } from "../today.ts";
 import { weekOf, type ActivePlan } from "../trainer-plan.ts";
@@ -24,7 +24,7 @@ const nameIn = (plan: Plan, earlier: ReadonlyMap<string, string>, id: ExerciseId
   plan.catalog.find((e) => e.id === id)?.name ?? earlier.get(id) ?? fallbackPlan.catalog.find((e) => e.id === id)?.name ?? id;
 
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
-const NO_SEED: ReadonlyMap<ExerciseId, number> = new Map();
+const NO_SHEETS: Spreadsheet = { sessions: [], truncated: false };
 
 const STALE = "bend-stale-workout";
 
@@ -120,9 +120,9 @@ export const changeWorkout = (now: Phase, change: (w: InProgress) => InProgress,
   return { ...now, workout };
 };
 
-/** `seed`: the spreadsheet's last weight for each move, the start weight of a move the app never logged. */
-const fresh = (history: readonly LoggedSession[], plan: Plan, seed: ReadonlyMap<ExerciseId, number> = NO_SEED): InProgress =>
-  startWorkout(nextSession(history, plan, today(), seed), plan);
+/** `sheets`: the spreadsheet history, whose last weight for a move is the start weight of a move the app never logged. */
+const fresh = (history: readonly LoggedSession[], plan: Plan, sheets: Spreadsheet = NO_SHEETS): InProgress =>
+  startWorkout(nextSession(history, plan, today(), sheetSeed(sheets, plan)), plan);
 
 /**
  * Whether the workout is still as it started: nothing logged, tagged or changed. A set logged and taken back leaves it
@@ -140,32 +140,45 @@ const untouched = (w: InProgress): boolean => {
 
 /**
  * The phase with the history a server read left stored (mergePulled). This Week and the finished screen show it and
- * prescribe from it. A workout the lifter has not changed yet is prescribed again from it, as an import does, so one started
- * before the read landed becomes the session that is next. A workout they changed keeps the history it started with and
- * every change, so new history only changes the next prescription.
+ * prescribe from it. A workout the lifter has not changed yet, for a session the new history no longer makes next, is
+ * prescribed again as the one that is, so one started before the read landed becomes the right session. Any other workout
+ * keeps the history it started with and every change, so new history only changes the next prescription.
  */
-export const withPulledHistory = (now: Phase, history: readonly LoggedSession[], seed: ReadonlyMap<ExerciseId, number> = NO_SEED): Phase => {
-  if (now.kind === "loading" || now.kind === "failed") return now;
-  if (now.kind === "active" && !untouched(now.workout)) return now;
+export const withPulledHistory = (now: Phase, history: readonly LoggedSession[], sheets: Spreadsheet = NO_SHEETS): Phase => {
+  if (now.kind === "loading" || now.kind === "failed" || (now.kind === "active" && !untouched(now.workout))) return now;
   const merged = mergePulled(now.history, history);
   if (merged === now.history) return now;
   if (now.kind !== "active") return { ...now, history: merged };
+  const again = prescribeAgain(now.workout, merged, sheets);
+  // The same session is still next: the workout on screen stays as it is.
+  return again.kind === "active" && again.workout.prescription.letter === now.workout.prescription.letter ? now : again;
+};
+
+/** A workout the lifter has not changed, prescribed again from `history`, or This Week when the engine refuses it (the clock moved back past a session). */
+const prescribeAgain = (workout: InProgress, history: readonly LoggedSession[], sheets: Spreadsheet): Phase => {
   try {
-    return { kind: "active", history: merged, workout: fresh(merged, now.workout.plan ?? fallbackPlan, seed) };
+    return { kind: "active", history, workout: fresh(history, workout.plan ?? fallbackPlan, sheets) };
   } catch {
-    // The engine refuses the history (the clock moved back past a session): This Week shows why.
-    return { kind: "week", history: merged };
+    return { kind: "week", history };
   }
+};
+
+/**
+ * The phase with start weights from `sheets`: a workout the lifter has not changed yet is prescribed again with them, so
+ * spreadsheet history that arrives after Start still reaches it. Any other phase is left as it is.
+ */
+export const withSheets = (now: Phase, sheets: Spreadsheet): Phase => {
+  return now.kind === "active" && untouched(now.workout) ? prescribeAgain(now.workout, now.history, sheets) : now;
 };
 
 /**
  * The phase a new workout starts in, on `held`, the last trainer plan this tab read: a new workout is between workouts, so
  * a plan a finished workout held back applies to it. When the engine refuses the history, This Week stays and shows why.
  */
-export const startPhase = (now: Phase, held: ActivePlan | null, seed: ReadonlyMap<ExerciseId, number> = NO_SEED): Phase => {
+export const startPhase = (now: Phase, held: ActivePlan | null, sheets: Spreadsheet = NO_SHEETS): Phase => {
   if (now.kind !== "week" && now.kind !== "finished") return now;
   try {
-    return { kind: "active", history: now.history, workout: fresh(now.history, held?.plan ?? fallbackPlan, seed) };
+    return { kind: "active", history: now.history, workout: fresh(now.history, held?.plan ?? fallbackPlan, sheets) };
   } catch {
     return { kind: "week", history: now.history };
   }
@@ -204,14 +217,14 @@ export const useSession = () => {
   const plan = (phase.kind === "active" ? phase.workout.plan : phase.kind === "finished" ? phase.plan : undefined) ?? applied;
   const week = useMemo(() => weekOf(active), [active]);
   const [earlier, setEarlier] = useState(NO_NAMES);
-  const [seed, setSeed] = useState(NO_SEED);
-  // The same seed, for callbacks that outlive the render they came from.
-  const seedNow = useRef(NO_SEED);
-  /** Takes the spreadsheet sessions on the device as start weights for moves the app never logged. */
-  const adoptSheets = useCallback((sheets: readonly SheetSession[]) => {
-    const next = sheetSeed(sheets);
-    seedNow.current = next;
-    setSeed(next);
+  const [sheets, setSheets] = useState(NO_SHEETS);
+  // The same sheets, for callbacks that outlive the render they came from.
+  const sheetsNow = useRef(NO_SHEETS);
+  /** Takes the spreadsheet history on the device as start weights for moves the app never logged. */
+  const adoptSheets = useCallback((next: Spreadsheet) => {
+    sheetsNow.current = next;
+    setSheets(next);
+    setPhase((now) => withSheets(now, next));
   }, []);
   const nameOf = useCallback((id: ExerciseId) => nameIn(plan, earlier, id), [plan, earlier]);
   // Each notice counts, so the same words shown again are announced again.
@@ -296,7 +309,7 @@ export const useSession = () => {
   const pulled = useRef<readonly LoggedSession[]>([]);
   const adoptHistory = useCallback((history: readonly LoggedSession[]) => {
     pulled.current = history;
-    setPhase((now) => withPulledHistory(now, history, seedNow.current));
+    setPhase((now) => withPulledHistory(now, history, sheetsNow.current));
   }, []);
 
   /** Saves the session. Returns false when nothing was logged, so there is nothing to save. */
@@ -357,7 +370,7 @@ export const useSession = () => {
     savingNow.current = false;
     setSaveError(null);
     setActive(latest);
-    setPhase((now) => startPhase(now, latest, seedNow.current));
+    setPhase((now) => startPhase(now, latest, sheetsNow.current));
   }, [phase.kind, latest]);
 
   /** Back to this week. With sets logged, the way out is Finish early. A workout left with nothing logged is dropped. */
@@ -403,13 +416,7 @@ export const useSession = () => {
         // has not changed yet is prescribed again; one they skipped, swapped, reordered or logged in keeps their changes.
         setPhase((now) => {
           if (now.kind === "loading" || now.kind === "failed") return now;
-          if (now.kind !== "active" || !untouched(now.workout)) return { ...now, history };
-          try {
-            return { kind: "active", history, workout: fresh(history, now.workout.plan ?? fallbackPlan, seedNow.current) };
-          } catch {
-            // The engine refuses the history (the clock moved back past a session): This Week shows why.
-            return { kind: "week", history };
-          }
+          return now.kind === "active" && untouched(now.workout) ? prescribeAgain(now.workout, history, sheetsNow.current) : { ...now, history };
         });
         const skipped = duplicates > 0 ? `, ${duplicates} already here` : "";
         return { ok: true, message: `Imported ${added.length} session${added.length === 1 ? "" : "s"}${skipped}.` };
@@ -437,8 +444,8 @@ export const useSession = () => {
     importFile,
     adoptHistory,
     adoptSheets,
-    /** Start weights from the spreadsheet for moves the app never logged: Start and the previews prescribe with it. */
-    seed,
+    /** The spreadsheet history: Start and the previews take a move's start weight from it when the app never logged it. */
+    sheets,
     active,
     latest,
     plan,

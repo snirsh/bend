@@ -246,7 +246,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const screens = useHistoryScreens(progressVisit);
   const spreadsheet = useSpreadsheet(base.store, auth, progressVisit);
   const { adoptSheets } = base;
-  useEffect(() => adoptSheets(spreadsheet.sheets), [adoptSheets, spreadsheet.sheets]);
+  useEffect(() => adoptSheets(spreadsheet.answer), [adoptSheets, spreadsheet.answer]);
   // Opening Progress reads the server's history again, so what it lists is never older than the visit.
   useEffect(() => {
     if (progressVisit) sync();

@@ -65,7 +65,7 @@ describe("GET /api/sessions/spreadsheet", () => {
     await sheetSession(pg, "s3", "2026-11-22", "C", `(1, null, 'Push-up', 1, null::numeric, null::text, null::int, null::int, false)`);
     expect((await tab.get(PATH)).body).toEqual({
       sessions: [
-        { seq: 1, date: "2026-11-20", letter: null, exercises: [{ exerciseId: "goblet-squat", name: "Goblet squat", sets: [["24", 10]] }] },
+        { seq: 1, date: "2026-11-20", letter: null, exercises: [{ exerciseId: "goblet-squat", name: "Goblet squat", sets: [["24", 10]], bases: ["combined"] }] },
         {
           seq: 2,
           date: "2026-11-21",
@@ -78,6 +78,7 @@ describe("GET /api/sessions/spreadsheet", () => {
                 ["0.1", 12],
                 ["22.50", 10],
               ],
+              bases: ["per_hand", "per_hand"],
             },
             {
               exerciseId: null,
@@ -86,6 +87,7 @@ describe("GET /api/sessions/spreadsheet", () => {
                 ["16.125", 8],
                 ["16", 0],
               ],
+              bases: [null, null],
             },
           ],
         },

@@ -1,4 +1,4 @@
-import { exerciseId, type CalendarDate, type ExerciseId, type SessionLetter } from "../engine/types.ts";
+import { exerciseId, type CalendarDate, type ExerciseId, type Plan, type SessionLetter } from "../engine/types.ts";
 import { dateOrNull, isRecord } from "./reads.ts";
 
 /**
@@ -14,7 +14,8 @@ export type SheetSession = {
   readonly exercises: readonly {
     readonly exerciseId: ExerciseId | null;
     readonly name: string;
-    readonly sets: readonly { readonly weight: number; readonly reps: number }[];
+    /** `basis` "combined": the answer marks the weight as both hands together, so a dumbbell weight is not one hand's. */
+    readonly sets: readonly { readonly weight: number; readonly reps: number; readonly basis?: "combined" }[];
   }[];
 };
 
@@ -42,11 +43,13 @@ export const readSheet = (raw: unknown): SheetSession | null => {
   for (const e of raw.exercises) {
     if (!isRecord(e) || !isName(e.name) || (e.exerciseId !== null && !isName(e.exerciseId)) || !Array.isArray(e.sets) || e.sets.length === 0) return null;
     const sets: SheetSession["exercises"][number]["sets"][number][] = [];
-    for (const set of e.sets) {
+    // An answer from before the server sent `bases`, or one that does not line up with the sets, gives no basis.
+    const bases: readonly unknown[] = Array.isArray(e.bases) && e.bases.length === e.sets.length ? e.bases : [];
+    for (const [i, set] of e.sets.entries()) {
       const [text, reps]: readonly unknown[] = Array.isArray(set) && set.length === 2 ? set : [];
       const weight = typeof text === "string" && WEIGHT.test(text) ? Number(text) : 0;
       if (!(weight > 0 && Number.isFinite(weight) && isWhole(reps) && reps >= 0)) return null;
-      sets.push({ weight, reps });
+      sets.push(bases[i] === "combined" ? { weight, reps, basis: "combined" } : { weight, reps });
     }
     exercises.push({ exerciseId: e.exerciseId === null ? null : exerciseId(e.exerciseId), name: e.name, sets });
   }
@@ -64,15 +67,23 @@ export const parseSpreadsheet = (body: unknown): Spreadsheet | null => {
 };
 
 /**
- * The engine's seed: for each exercise the sheet names, the heaviest set of the latest session that has it, the higher
- * `seq` winning a date tie. Rows with no exercise id are left out.
+ * The engine's seed for `plan`: for each exercise the sheet names, the heaviest set of the latest session that has a set to
+ * use, the higher `seq` winning a date tie. A set of a dumbbell move counts only when its weight is marked as both hands
+ * together, since the sheet may hold one hand's weight. Rows with no exercise id are left out. An answer that stopped
+ * short holds the oldest sessions, not the latest, so it seeds nothing.
  */
-export const sheetSeed = (sessions: readonly SheetSession[]): ReadonlyMap<ExerciseId, number> => {
+export const sheetSeed = ({ sessions, truncated }: Spreadsheet, plan: Plan): ReadonlyMap<ExerciseId, number> => {
   const seed = new Map<ExerciseId, number>();
+  if (truncated) return seed;
+  const dumbbell = new Set(plan.catalog.filter((e) => e.equipment === "dumbbell").map((e) => e.id));
   const oldestFirst = [...sessions].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
   for (const { exercises } of oldestFirst) {
     const heaviest = new Map<ExerciseId, number>();
-    for (const { exerciseId: id, sets } of exercises) if (id !== null) heaviest.set(id, Math.max(heaviest.get(id) ?? 0, ...sets.map((s) => s.weight)));
+    for (const { exerciseId: id, sets } of exercises) {
+      if (id === null) continue;
+      const usable = sets.filter((s) => !dumbbell.has(id) || s.basis === "combined").map((s) => s.weight);
+      if (usable.length > 0) heaviest.set(id, Math.max(heaviest.get(id) ?? 0, ...usable));
+    }
     for (const [id, kg] of heaviest) seed.set(id, kg);
   }
   return seed;

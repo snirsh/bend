@@ -17,14 +17,6 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
   const [state, setState] = useState<SheetState>("idle");
   const reads = useRef(0);
 
-  useEffect(() => {
-    if (!store) return;
-    void store.loadSpreadsheet().then(
-      (stored) => stored && setSheets((now) => (now === NONE ? stored : now)),
-      () => undefined,
-    );
-  }, [store]);
-
   const read = useCallback(() => {
     if (auth.kind !== "signed-in" || !navigator.onLine) return;
     const mine = ++reads.current;
@@ -43,9 +35,15 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
     });
   }, [auth.kind, store]);
 
-  // Once the store is open and signed in, so a move only the spreadsheet logged starts from its weight there.
+  // Once the store is open: the stored copy, and a read while signed in, so a move only the spreadsheet logged starts from
+  // its weight there. A read that lands first keeps its answer over the stored copy.
   useEffect(() => {
-    if (store) read();
+    if (!store) return;
+    void store.loadSpreadsheet().then(
+      (stored) => stored && setSheets((now) => (now === NONE ? stored : now)),
+      () => undefined,
+    );
+    read();
   }, [store, read]);
 
   useEffect(() => {
@@ -55,5 +53,5 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
     return () => window.removeEventListener("online", read);
   }, [open, read]);
 
-  return { sheets: sheets.sessions, truncated: sheets.truncated, state, retry: read };
+  return { sheets: sheets.sessions, truncated: sheets.truncated, answer: sheets, state, retry: read };
 };

@@ -5,7 +5,7 @@ import { fromKey, pullHistory, REREAD, type PageAnswer, type Pull } from "../../
 import { fetchHistoryPage, type Auth } from "../../src/app/server.ts";
 import { openStore, type Store } from "../../src/app/storage.ts";
 import { syncPending, syncRunner } from "../../src/app/sync.ts";
-import { historyWithSession, mergePulled, startPhase, withPulledHistory, type Phase } from "../../src/app/ui/useSession.ts";
+import { historyWithSession, mergePulled, startPhase, withPulledHistory, withSheets, type Phase } from "../../src/app/ui/useSession.ts";
 import { sheetSeed, type SheetSession } from "../../src/app/spreadsheet.ts";
 import type { ActivePlan } from "../../src/app/trainer-plan.ts";
 import { today } from "../../src/app/today.ts";
@@ -445,6 +445,7 @@ describe("same-date order", () => {
     const page = (cursor: number, ...rows: [LoggedSession, number][]) => ({
       fetched: rows.map(([session, seq]) => ({ session, seq })),
       read: rows.map(([, seq]) => seq),
+      retry: [],
       cursor,
     });
     await inOrder.addFetched(page(4, [A, 3], [B, 4]));
@@ -470,8 +471,8 @@ describe("same-date order", () => {
 describe("addFetched", () => {
   test("never moves the cursor back", async () => {
     const store = await storeWith();
-    await store.addFetched({ fetched: [{ session: a, seq: 9 }], read: [9], cursor: 9 });
-    await store.addFetched({ fetched: [{ session: b, seq: 4 }], read: [4], cursor: 4 });
+    await store.addFetched({ fetched: [{ session: a, seq: 9 }], read: [9], retry: [], cursor: 9 });
+    await store.addFetched({ fetched: [{ session: b, seq: 4 }], read: [4], retry: [], cursor: 4 });
     expect(await snapshot(store)).toEqual({ history: [a, b], synced: new Set([a, b].map(sessionKey)), cursor: 9, read: new Set([9, 4]) });
   });
 });
@@ -715,6 +716,50 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
     expect(await again.loadReadSeqs()).toEqual(new Set(Array.from({ length: 20 }, (_, i) => i + 1)));
   });
 
+  test("a key that does not decode is read again even when the cursor is already more than REREAD seqs past it", async () => {
+    const store = await storeWith();
+    const unreadable = { seq: 19, source: "sync", key: [...JSON.parse(sessionKey(sessionA)).slice(0, 3), "not tags"] };
+    const later = Array.from({ length: REREAD + 30 }, (_, i) => sheet(20 + i));
+    await pullHistory(store, server([...sheets, unreadable]).fetchPage, monday);
+    // The cursor moves on past it, far beyond the re-read window.
+    expect(await pullHistory(store, server([...sheets, unreadable, ...later]).fetchPage, monday)).toEqual(complete([]));
+    expect(await store.loadHistoryCursor()).toBe(19 + REREAD + 30);
+    const fixed = server([...sheets, synced(19, sessionA), ...later]);
+    expect(await pullHistory(store, fixed.fetchPage, monday)).toEqual(complete([sessionA]));
+    // Read again from its own seq, wherever the cursor is.
+    expect(fixed.asked).toEqual([18]);
+  });
+
+  test("a key that never decodes keeps every read complete, and each run reads again from it", async () => {
+    const store = await storeWith();
+    const unreadable = { seq: 19, source: "sync", key: [...JSON.parse(sessionKey(sessionA)).slice(0, 3), "not tags"] };
+    const later = Array.from({ length: REREAD + 30 }, (_, i) => sheet(20 + i));
+    const rows = server([...sheets, unreadable, ...later, synced(100, sessionB)]);
+    for (let run = 0; run < 3; run++) expect(await pullHistory(store, rows.fetchPage, monday)).toEqual(complete([sessionB]));
+    expect(rows.asked).toEqual([0, 18, 18]);
+    expect(await store.loadHistoryCursor()).toBe(100);
+  });
+
+  test("a device whose cursor is far past a seq that stored nothing gets that session on its next pull", async () => {
+    const idb = new IDBFactory();
+    // An earlier app read seqs 1-100, stored nothing for seq 19, and left the cursor at 100.
+    const open = idb.open("bend", 1);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore("sessions", { autoIncrement: true });
+      const state = open.result.createObjectStore("state");
+      state.put(
+        Array.from({ length: 100 }, (_, i) => i + 1),
+        "readSeqs",
+      );
+      state.put(100, "historyCursor");
+    };
+    await new Promise((resolve) => (open.onsuccess = resolve));
+    open.result.close();
+    const rows = [...sheets, synced(19, sessionA), ...Array.from({ length: 80 }, (_, i) => sheet(20 + i)), synced(100, sessionB)];
+    // Seq 100 stored nothing on that device either, so both come back.
+    expect(await pullHistory(await openStore(idb), server(rows).fetchPage, monday)).toEqual(complete([sessionA, sessionB]));
+  });
+
   test("after A on 2026-12-06 and B on 2026-12-13, with the spreadsheet rows on the server, the next session is C", async () => {
     const store = await storeWith();
     const pulled = await pullHistory(store, server(server19and20).fetchPage, monday);
@@ -739,6 +784,12 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
     const phase = withPulledHistory({ kind: "active", history: [], workout: stale }, [sessionA, sessionB]);
     expect(phase.kind === "active" && phase.workout.prescription.letter).toBe("C");
     expect(phase.kind === "active" && phase.history).toEqual([sessionA, sessionB]);
+  });
+
+  test("a workout with nothing changed for the session that is still next stays as it is when history lands", () => {
+    const c = startWorkout(nextSession([sessionA, sessionB], fixturePlan, today()), fixturePlan);
+    const phase: Phase = { kind: "active", history: [sessionA, sessionB], workout: c };
+    expect(withPulledHistory(phase, [sessionA, sessionB, session(calendarDate("2026-12-01"), "C", [ex(ids.rdl, same(1, 90, 6, 2))])])).toBe(phase);
   });
 
   test("a workout started as A with a set logged keeps the set", () => {
@@ -771,7 +822,7 @@ describe("Session C on 2026-12-14, with C last done only in the spreadsheet", ()
   };
 
   test("Start opens C with the spreadsheet's weight where it has one, an open weight where not, and a set logs", () => {
-    const phase = startPhase({ kind: "week", history: [sessionA, sessionB] }, held, sheetSeed([lastC]));
+    const phase = startPhase({ kind: "week", history: [sessionA, sessionB] }, held, { sessions: [lastC], truncated: false });
     if (phase.kind !== "active") throw new Error(`expected a workout, got ${phase.kind}`);
     const { prescription } = phase.workout;
     expect(prescription.letter).toBe("C");
@@ -784,7 +835,7 @@ describe("Session C on 2026-12-14, with C last done only in the spreadsheet", ()
   });
 
   test("on 2026-12-14 C prescribes the spreadsheet's heaviest RDL set, 100 kg", () => {
-    const c = nextSession([sessionA, sessionB], fixturePlan, calendarDate("2026-12-14"), sheetSeed([lastC]));
+    const c = nextSession([sessionA, sessionB], fixturePlan, calendarDate("2026-12-14"), sheetSeed({ sessions: [lastC], truncated: false }, fixturePlan));
     expect([c.letter, c.mode, c.exercises.map((e) => [e.exerciseId, e.weight])]).toEqual([
       "C",
       "normal",
@@ -795,8 +846,18 @@ describe("Session C on 2026-12-14, with C last done only in the spreadsheet", ()
     ]);
   });
 
+  test("spreadsheet history that lands after Start reaches a workout with nothing changed, and never one with a set logged", () => {
+    const started = startPhase({ kind: "week", history: [sessionA, sessionB] }, held);
+    if (started.kind !== "active") throw new Error(`expected a workout, got ${started.kind}`);
+    const sheets = { sessions: [lastC], truncated: false };
+    const seeded = withSheets(started, sheets);
+    expect(seeded.kind === "active" && seeded.workout.prescription.exercises.find((e) => e.exerciseId === ids.rdl)?.weight).toBeGreaterThan(0);
+    const logged: Phase = { ...started, workout: logSet(started.workout, { weight: 90, reps: 6, rir: 2 }) };
+    expect(withSheets(logged, sheets)).toBe(logged);
+  });
+
   test("the spreadsheet never changes which session is next", () => {
-    const phase = startPhase({ kind: "week", history: [sessionA] }, held, sheetSeed([lastC]));
+    const phase = startPhase({ kind: "week", history: [sessionA] }, held, { sessions: [lastC], truncated: false });
     expect(phase.kind === "active" && phase.workout.prescription.letter).toBe("B");
   });
 });
