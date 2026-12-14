@@ -772,6 +772,26 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
     expect((await nothingSent(store)).sent).toEqual([[localOnlyC]]);
   });
 
+  test("rows to read again that never decode, spaced a page apart, do not keep a later one from being read", async () => {
+    const store = await storeWith();
+    const target = session(calendarDate("2026-12-01"), "A", [ex(ids.bench, same(1, 60, 8, 2))]);
+    const handWritten = [1, 100, 200];
+    const rows = Array.from({ length: 400 }, (_, i) =>
+      handWritten.includes(i + 1) ? { seq: i + 1, source: "sync", key: "hand-written" } : i + 1 === 300 ? synced(300, target) : sheet(i + 1),
+    );
+    // An earlier run read every row and kept 1, 100, 200 and 300 (written by a newer app) to read again.
+    await store.addFetched({
+      fetched: [],
+      read: rows.map((r) => r.seq).filter((seq) => ![...handWritten, 300].includes(seq)),
+      retry: [...handWritten, 300],
+      cursor: 400,
+    });
+    const { fetchPage } = server(rows, 50);
+    await pullHistory(store, fetchPage, monday);
+    expect(await pullHistory(store, fetchPage, monday)).toEqual(complete([target]));
+    expect(await store.loadRetrySeqs()).toEqual(new Set(handWritten));
+  });
+
   test("a row to read again is still read when an older app in another tab records it as read after the repair", async () => {
     const idb = new IDBFactory();
     const store = await openStore(idb);

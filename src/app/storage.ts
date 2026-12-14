@@ -223,11 +223,8 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
         state.put(Object.fromEntries(seqs), SERVER_SEQS);
         const before: unknown = await done(state.get(READ_SEQS));
         state.put([...new Set([...(Array.isArray(before) ? before : []), ...read])], READ_SEQS);
-        const again = new Set([...numbers(await done(state.get(RETRY_SEQS))), ...retry]);
-        state.put(
-          [...again].filter((seq) => !read.includes(seq)),
-          RETRY_SEQS,
-        );
+        // A row read again that still does not decode goes to the back, so the next read starts with the others.
+        state.put([...numbers(await done(state.get(RETRY_SEQS))).filter((seq) => !read.includes(seq) && !retry.includes(seq)), ...retry], RETRY_SEQS);
         // Rewritten only when a stored session moves; otherwise the new sessions go at the end.
         const ordered = historyOrder(all, seqs, synced);
         if (stored.some((s, i) => s !== ordered[i])) {

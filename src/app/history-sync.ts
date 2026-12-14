@@ -159,13 +159,15 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     return waiting;
   };
 
-  // Rows whose key did not decode on an earlier run, read again first: at most RETRY_PAGES pages, each from the first such
+  // Rows whose key did not decode on an earlier run, read again first: at most RETRY_PAGES pages, each from the next such
   // row the run has not read yet. They never count against the read from the cursor, so one that never decodes costs at
   // most that and never holds the read or the sends after it.
-  let covered = 0;
+  const tried = new Set<number>();
   let tries = 0;
-  for (const seq of [...retry].sort((x, y) => x - y)) {
-    if (seq <= covered) continue;
+  // In stored order: a row read again that still does not decode goes to the back (Store.addFetched), so the next run
+  // starts with the others and every row to read again is reached within a few runs.
+  for (const seq of retry) {
+    if (tried.has(seq)) continue;
     if (tries++ === RETRY_PAGES) break;
     const answer = await fetchPage(seq - 1).catch(() => null);
     if (answer?.status === 401) return { kind: "signed-out" };
@@ -173,7 +175,7 @@ export const pullHistory = async (store: HistoryStore, fetchPage: (after: number
     // The next run tries again.
     if (!page) break;
     await take(page, seq - 1, false);
-    covered = page.rows.at(-1)?.seq ?? seq;
+    for (const row of page.rows) tried.add(row.seq);
   }
 
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
