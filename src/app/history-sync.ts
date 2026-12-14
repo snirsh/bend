@@ -60,8 +60,8 @@ const readPage = (body: unknown, after: number): Page | null => {
   for (const raw of body.sessions) {
     const seq = isRecord(raw) ? raw.seq : undefined;
     if (!isWhole(seq) || seq <= (rows.at(-1)?.seq ?? after)) return null;
-    // Spreadsheet history is not used by the engine. Seeding lifts from the spreadsheet is a possible follow-up. The server
-    // sends the key as JSON, so it is written back to the text it was stored as.
+    // A spreadsheet row has no key: its weights reach the app only through GET /api/sessions/spreadsheet (sheetSeed). The
+    // server sends the key as JSON, so it is written back to the text it was stored as.
     const key = isRecord(raw) && raw.source !== "import_xlsx" && raw.key !== null && raw.key !== undefined ? JSON.stringify(raw.key) : null;
     rows.push({ seq, key });
   }
@@ -73,8 +73,14 @@ const readPage = (body: unknown, after: number): Page | null => {
 /** A session read from the server, with its seq there. */
 type Fetched = { readonly session: LoggedSession; readonly seq: number };
 
-/** What one page leaves stored: its sessions, the seq of every row it read, decoded or not, and the new cursor. */
-export type FetchedPage = { readonly fetched: readonly Fetched[]; readonly read: readonly number[]; readonly cursor: number };
+/**
+ * What one page leaves stored: its sessions, the seq of every row it is done with (stored, or a row with no key, which is
+ * read past), the seq of each row whose key did not decode, to read again on later runs, and the new cursor.
+ */
+export type FetchedPage = { readonly fetched: readonly Fetched[]; readonly read: readonly number[]; readonly retry: readonly number[]; readonly cursor: number };
+
+/** Pages a run reads at most for rows to read again, before and apart from its read from the cursor. */
+const RETRY_PAGES = 3;
 
 /**
  * At 50 sessions a page, 2,500 sessions a run. A run may also spend up to REREAD pages inside the re-read window, so each run
@@ -85,12 +91,12 @@ const MAX_PAGES = 50;
 /**
  * Each read starts this many seqs before the cursor. Seqs are given out at insert but can commit out of order, so a session
  * can become visible after one with a higher seq was read. One POST /api/sessions statement takes up to 25 seqs, so this
- * covers two syncs from different devices committing out of order. Rows this device already read are skipped, so they are
+ * covers two syncs from different devices committing out of order. Rows this device is done with are skipped, so they are
  * never decoded again.
  */
 export const REREAD = 50;
 
-export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "loadReadSeqs" | "addFetched">;
+export type HistoryStore = Pick<Store, "loadHistory" | "loadHistoryCursor" | "loadReadSeqs" | "loadRetrySeqs" | "addFetched">;
 
 /** One GET /api/sessions request: the status and, for a 200, the body. */
 export type PageAnswer = { readonly status: number; readonly body: unknown };
@@ -109,41 +115,77 @@ export type Pull =
 /**
  * Reads the sessions the server has after this device's cursor, less REREAD, page by page, and stores each page with its
  * cursor in one transaction (Store.addFetched), so a crash between pages leaves the cursor at the last stored page, and the
- * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row, or a key that does not
- * decode, is read past. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the cursor wait before
- * it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
+ * next run goes on from there. Each app row is decoded from its key (fromKey); a spreadsheet row is read past. A key that
+ * does not decode is read past too, and kept to read again: each later run first reads those rows again, up to
+ * RETRY_PAGES pages, until they decode. A session dated after today is left out; one at most AHEAD_DAYS ahead makes the
+ * cursor wait before it. The read is complete at the last page. A wait, a failure after a stored page, or the page cap leaves it partial, and
  * a failure before any page is failed. `fetchPage` rejects or resolves null when
  * there is no answer.
  */
 export const pullHistory = async (store: HistoryStore, fetchPage: (after: number) => Promise<PageAnswer | null>, today: CalendarDate): Promise<Pull> => {
-  const known = await store.loadReadSeqs();
+  const known = new Set(await store.loadReadSeqs());
+  const retry = await store.loadRetrySeqs();
   let after = Math.max(0, (await store.loadHistoryCursor()) - REREAD);
   let read = false;
   const stopped = async (failed: boolean): Promise<Pull> => (read ? { kind: "partial", history: await store.loadHistory(), failed } : { kind: "failed" });
+  const daysAhead = (session: LoggedSession | null) => (session ? daysBetween(today, session.date) : 0);
+  const ahead = (session: LoggedSession | null) => daysAhead(session) > 0;
+  /**
+   * Stores what a page read after `from` holds and returns the seq of a session that waits, if any. Only the read from the
+   * cursor (`main`) moves the cursor and waits; a page read for rows to read again stores what it can and moves nothing.
+   */
+  const take = async (page: Page, from: number, main: boolean) => {
+    // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice. A
+    // row to read again is, even when an older app in another tab recorded it as read.
+    const fresh = page.rows.filter(({ seq }) => !known.has(seq) || retry.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
+    const waiting = main ? fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq : undefined;
+    const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
+    const ready = fresh.filter(before);
+    const last = page.rows.filter(before).at(-1)?.seq ?? (main ? undefined : from + 1);
+    if (last === undefined) return waiting;
+    // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
+    // A seq to read again that the server no longer has is done with.
+    const done = [
+      ...[...retry].filter((seq) => seq > from && seq <= last && !page.rows.some((row) => row.seq === seq)),
+      ...ready.filter(({ key, session }) => key === null || (session !== null && !ahead(session))).map(({ seq }) => seq),
+    ];
+    await store.addFetched({
+      fetched: ready.flatMap(({ session, seq }): Fetched[] => (session && !ahead(session) ? [{ session, seq }] : [])),
+      read: done,
+      retry: ready.filter(({ key, session }) => key !== null && session === null).map(({ seq }) => seq),
+      cursor: main ? last : 0,
+    });
+    for (const seq of done) known.add(seq);
+    return waiting;
+  };
+
+  // Rows whose key did not decode on an earlier run, read again first: at most RETRY_PAGES pages, each from the next such
+  // row the run has not read yet. They never count against the read from the cursor, so one that never decodes costs at
+  // most that and never holds the read or the sends after it.
+  const tried = new Set<number>();
+  let tries = 0;
+  // In stored order: a row read again that still does not decode goes to the back (Store.addFetched), so the next run
+  // starts with the others and every row to read again is reached within a few runs.
+  for (const seq of retry) {
+    if (tried.has(seq)) continue;
+    if (tries++ === RETRY_PAGES) break;
+    const answer = await fetchPage(seq - 1).catch(() => null);
+    if (answer?.status === 401) return { kind: "signed-out" };
+    const page = answer?.status === 200 ? readPage(answer.body, seq - 1) : null;
+    // The next run tries again.
+    if (!page) break;
+    await take(page, seq - 1, false);
+    for (const row of page.rows) tried.add(row.seq);
+  }
+
   for (let pages = 0; pages < MAX_PAGES + REREAD; pages++) {
     const answer = await fetchPage(after).catch(() => null);
     if (answer?.status === 401) return { kind: "signed-out" };
     const page = answer?.status === 200 ? readPage(answer.body, after) : null;
     if (!page) return stopped(true);
     read = true;
-    // A row read before is not decoded or dated again, so a later change to the rules or the clock cannot add it twice.
-    const fresh = page.rows.filter(({ seq }) => !known.has(seq)).map((row) => ({ ...row, session: row.key === null ? null : fromKey(row.key) }));
-    const daysAhead = (session: LoggedSession | null) => (session ? daysBetween(today, session.date) : 0);
-    const ahead = (session: LoggedSession | null) => daysAhead(session) > 0;
-    const waiting = fresh.find(({ session }) => ahead(session) && daysAhead(session) <= AHEAD_DAYS)?.seq;
-    const before = ({ seq }: Row) => waiting === undefined || seq < waiting;
-    const ready = fresh.filter(before);
-    const cursor = page.rows.filter(before).at(-1)?.seq;
-    if (cursor !== undefined) {
-      await store.addFetched({
-        fetched: ready.flatMap(({ session, seq }): Fetched[] => (session && !ahead(session) ? [{ session, seq }] : [])),
-        // A session dated after today is not stored or recorded as read yet: a later read inside the window can still find it.
-        read: ready.filter(({ session }) => !ahead(session)).map(({ seq }) => seq),
-        cursor,
-      });
-    }
     // The sessions after one that waits are not read yet, so the read is not complete.
-    if (waiting !== undefined) return stopped(false);
+    if ((await take(page, after, true)) !== undefined) return stopped(false);
     if (page.next === null) return { kind: "complete", history: await store.loadHistory() };
     after = page.next;
   }

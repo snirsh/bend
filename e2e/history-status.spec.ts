@@ -146,9 +146,14 @@ test("spreadsheet history that cannot load is said apart: the app's history load
   await mockServer(page, "signed-in");
   const rows = ROWS();
   const server = await serverSessions(page, rows);
+  let answered = 0;
+  page.on("response", (r) => void (new URL(r.url()).pathname === "/api/sessions/spreadsheet" && answered++));
   await page.goto("/");
   await openProgress(page);
   await expect(historyLine(page).getByRole("status")).toHaveText(LOADED);
+  // The app reads the spreadsheet when it opens signed in, for start weights, and again when Progress opens: the first can
+  // show it loaded before the second is asked, so both answer before the server starts failing.
+  await expect.poll(() => answered).toBe(2);
 
   let failing = true;
   await page.route(
@@ -161,6 +166,7 @@ test("spreadsheet history that cannot load is said apart: the app's history load
   await expect.poll(() => server.posts.length).toBe(1);
   await page.getByRole("button", { name: "Back to this week" }).click();
   await openProgress(page);
+  await expect.poll(() => answered).toBe(3);
   // The copy read last time stays, and only the spreadsheet part says it could not load.
   await expect(historyLine(page).getByRole("status")).toHaveText("5 sessions · 3 from your spreadsheet. Spreadsheet history couldn’t load.");
   await expect(page.locator(".history-row").filter({ hasText: "Spreadsheet" })).toHaveCount(3);
@@ -186,7 +192,8 @@ test("a spreadsheet read still out holds up nothing: a workout finished meanwhil
   );
   await page.goto("/");
   await openProgress(page);
-  await expect.poll(() => asked).toBe(1);
+  // One read when the app opens signed in, for start weights, and one when Progress opens: both held.
+  await expect.poll(() => asked).toBe(2);
   await tab(page, "Today").click();
   await openWorkout(page);
   await finishEarly(page);

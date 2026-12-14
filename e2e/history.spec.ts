@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { sessionKey } from "../src/app/backup.ts";
 import type { LoggedSession } from "../src/engine/types.ts";
-import { finishEarly, mockServer, openWorkout, savedHistory, savedSyncedKeys, syncLine, tab, weightInput } from "./helpers.ts";
+import { finishEarly, logPrefilled, mockServer, openWorkout, savedHistory, savedSyncedKeys, savedWorkout, syncLine, tab, weightInput } from "./helpers.ts";
 import { savedCursor, serverSessions, sheetSession, syncedSession, wake } from "./server-history.ts";
 
 // Wednesday. The last session on the server was Monday's A, so today is B.
@@ -115,7 +115,7 @@ test("a session logged here comes back from the server once, and one whose sync 
   expect(server.rows).toHaveLength(2);
 });
 
-test("history that lands during a workout leaves the workout as it started, and This Week prescribes from it after", async ({ page }) => {
+test("history that lands during a workout with nothing changed prescribes it again, and This Week prescribes from it after", async ({ page }) => {
   await mockServer(page, "signed-in");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -127,12 +127,28 @@ test("history that lands during a workout leaves the workout as it started, and 
 
   release();
   await expect.poll(async () => (await savedHistory(page)).length).toBe(1);
-  await expect(page.getByText(/^session A/)).toBeVisible();
-  await expect(weightInput(page)).toHaveValue("");
-  await expect(page.getByText("pick a starting weight")).toBeVisible();
+  // The history makes B next, and nothing was changed yet, so the workout becomes B.
+  await expect(page.getByText(/^session B/)).toBeVisible();
 
   await page.getByRole("button", { name: "This week" }).click();
   await tab(page, "Up next").click();
   await expect(page.getByRole("heading", { level: 1, name: "Session B" })).toBeVisible();
   await expect(upNextTarget(page, "Smith squat")).toHaveText("80 kg");
+});
+
+test("history that lands during a workout with a set logged leaves the workout and its set as they were", async ({ page }) => {
+  await mockServer(page, "signed-in");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await serverSessions(page, [...HISTORY], () => 200, held);
+  await page.goto("/");
+  await openWorkout(page);
+  await expect(page.getByText(/^session A/)).toBeVisible();
+  await logPrefilled(page);
+
+  release();
+  await expect.poll(async () => (await savedHistory(page)).length).toBe(1);
+  await expect(page.getByText(/^session A/)).toBeVisible();
+  await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
+  expect((await savedWorkout(page))?.logged).toHaveLength(1);
 });

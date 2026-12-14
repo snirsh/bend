@@ -1,5 +1,5 @@
 import { INCREMENTS_KG } from "./config.ts";
-import type { Exercise, LoggedSession, LoggedSet, Mode, PrescribedExercise, RepRange } from "./types.ts";
+import type { Exercise, ExerciseId, LoggedSession, LoggedSet, Mode, PrescribedExercise, RepRange } from "./types.ts";
 
 const MAX_RIR_TO_PROGRESS = 2;
 const MISSES_TO_STEP_DOWN = 2;
@@ -54,14 +54,18 @@ const fold = (exercise: Exercise, state: State, sets: readonly LoggedSet[]): Sta
 export const hitsTarget = (set: LoggedSet, { weight, targetReps, repRange }: Pick<PrescribedExercise, "weight" | "targetReps" | "repRange">, mode: Mode): boolean =>
   set.weight >= (weight ?? 0) && set.reps >= targetReps && (mode !== "normal" || targetReps < repRange.max || tops(set, repRange.max));
 
-export const progression = (exercise: Exercise, history: readonly CountedSession[]): Progression => {
+/**
+ * `seed` holds starting weights from outside the app's history, such as the spreadsheet's. It counts only for an exercise
+ * the history never logged: a counted log replaces the start weight and an uncounted one is the start weight.
+ */
+export const progression = (exercise: Exercise, history: readonly CountedSession[], seed?: ReadonlyMap<ExerciseId, number>): Progression => {
   const logs = history.flatMap(({ session, counted }) => {
     const sets = session.exercises.filter((e) => e.exerciseId === exercise.id).flatMap((e) => e.sets);
     return sets.length > 0 ? [{ sets, counted }] : [];
   });
   const lastUncounted = logs.filter((log) => !log.counted).at(-1);
   const start: State = {
-    weight: lastUncounted ? heaviest(lastUncounted.sets) : null,
+    weight: lastUncounted ? heaviest(lastUncounted.sets) : (seed?.get(exercise.id) ?? null),
     targetReps: exercise.repRange.min,
     missStreak: 0,
   };

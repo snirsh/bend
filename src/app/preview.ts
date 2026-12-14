@@ -1,4 +1,5 @@
 import { nextSession, prescribeDay } from "../engine/prescribe.ts";
+import { sheetSeed, type Spreadsheet } from "./spreadsheet.ts";
 import type { CalendarDate, LoggedSession, Mode, Plan, PrescribedExercise, Prescription, SessionLetter } from "../engine/types.ts";
 import { isTrainingDay, weekSlots, type WeekSettings } from "../plan/week.ts";
 import type { MovementCue } from "./cues.ts";
@@ -75,10 +76,11 @@ export const previewDay = (
   letter: SessionLetter,
   notes: readonly TrainerNote[],
   cues: ReadonlyMap<string, MovementCue>,
+  sheets?: Spreadsheet,
 ): DayPreview => {
   let prescription: Prescription;
   try {
-    prescription = prescribeDay(history, plan, today, letter);
+    prescription = prescribeDay(history, plan, today, letter, sheets && sheetSeed(sheets, plan));
   } catch (e) {
     return { kind: "refused", letter, message: messageOf(e) };
   }
