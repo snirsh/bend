@@ -32,6 +32,8 @@ describe("toRequest", () => {
     // A path parameter that is not the rewrite's own is left for the route to refuse.
     const other = await toRequest(incoming({ method: "GET", url: "/api/sessions?path=x", headers: { host: "bend.test" } }));
     expect(other.url).toBe("https://bend.test/api/sessions?path=x");
+    const both = await toRequest(incoming({ method: "GET", url: "/api/sessions?path=sessions&path=x", headers: { host: "bend.test" } }));
+    expect(both.url).toBe("https://bend.test/api/sessions?path=x");
   });
 
   test("uses a body the platform already parsed, whose stream is empty", async () => {
