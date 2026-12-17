@@ -13,6 +13,7 @@ const NONE: Spreadsheet = { sessions: [], truncated: false };
  * `state` to "failed"; a copy that could not be stored sets it to "unsaved".
  */
 export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) => {
+  const [cached, setCached] = useState(false);
   const [sheets, setSheets] = useState(NONE);
   const [state, setState] = useState<SheetState>("idle");
   const reads = useRef(0);
@@ -39,10 +40,13 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
   // its weight there. A read that lands first keeps its answer over the stored copy.
   useEffect(() => {
     if (!store) return;
-    void store.loadSpreadsheet().then(
-      (stored) => stored && setSheets((now) => (now === NONE ? stored : now)),
-      () => undefined,
-    );
+    void store
+      .loadSpreadsheet()
+      .then(
+        (stored) => stored && setSheets((now) => (now === NONE ? stored : now)),
+        () => undefined,
+      )
+      .finally(() => setCached(true));
     read();
   }, [store, read]);
 
@@ -53,5 +57,5 @@ export const useSpreadsheet = (store: Store | null, auth: Auth, open: boolean) =
     return () => window.removeEventListener("online", read);
   }, [open, read]);
 
-  return { sheets: sheets.sessions, truncated: sheets.truncated, answer: sheets, state, retry: read };
+  return { cached, sheets: sheets.sessions, truncated: sheets.truncated, answer: sheets, state, retry: read };
 };

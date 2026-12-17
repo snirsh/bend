@@ -457,6 +457,7 @@ describe("context", () => {
     expect(output.sessions).toEqual([
       {
         id: "00000000-0000-4000-8000-0000000000b1",
+        seq: 2,
         date: "2026-11-20",
         label: "M",
         letter: null,
@@ -471,6 +472,7 @@ describe("context", () => {
       },
       {
         id: "00000000-0000-4000-8000-0000000000b2",
+        seq: 3,
         date: "2026-11-25",
         label: "B",
         letter: "B",

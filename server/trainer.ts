@@ -81,7 +81,7 @@ const notesSince = (since: string): Query => ({
 const sessionsSince = (since: string): Query => ({
   text: `
     select coalesce(json_agg(json_build_object(
-      'id', s.id, 'date', s.date, 'label', s.label, 'letter', s.letter, 'source', s.source, 'tags', s.tags,
+      'id', s.id, 'seq', s.seq, 'date', s.date, 'label', s.label, 'letter', s.letter, 'source', s.source, 'tags', s.tags,
       'recovery', s.recovery, 'note', s.note,
       'sets', coalesce((
         select json_agg(json_build_object(

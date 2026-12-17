@@ -60,3 +60,17 @@ test("offline after one online load, the workout's more sheet opens from the cac
   await expect(pushUp).toHaveAttribute("data-state", "skipped");
   await expect(page.locator('.pill[data-state="done"]')).toHaveCount(1);
 });
+
+test("a cached navigation and reload keep the History query", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) await new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
+  });
+  await context.setOffline(true);
+  await page.goto("/?tab=history&from=coach");
+  await expect(page.locator("h1")).toHaveText("Progress");
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Progress");
+  await expect(page).toHaveURL(/\?tab=history&from=coach$/);
+});

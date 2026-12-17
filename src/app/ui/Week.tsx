@@ -22,7 +22,7 @@ const weekRange = (date: CalendarDate): string => {
 export const TrainerNotes = ({ notes }: { notes: readonly TrainerNote[] }) => {
   const id = useId();
   return (
-    <section className="card note-card" aria-labelledby={id}>
+    <section data-trainer="notes" className="card note-card" aria-labelledby={id}>
       <h2 className="card-head" id={id}>
         Trainer notes
       </h2>
@@ -84,6 +84,7 @@ type Props = {
   history: readonly LoggedSession[];
   session: SessionApi;
   notes: readonly TrainerNote[];
+  message?: { title: string; text: string } | undefined;
   approvals: readonly ShownApproval[];
   onAnswer: (approval: PlanApproval, verdict: Verdict) => Promise<void>;
   returnSlot: number | undefined;
@@ -91,7 +92,7 @@ type Props = {
   onProgress: () => void;
 };
 
-export const Week = ({ history, session, notes, approvals, onAnswer, returnSlot, onPreview, onProgress }: Props) => {
+export const Week = ({ message, history, session, notes, approvals, onAnswer, returnSlot, onPreview, onProgress }: Props) => {
   const id = useId();
   const list = useRef<HTMLOListElement>(null);
   useReturnFocus(() => (returnSlot === undefined ? null : list.current?.querySelectorAll("button")[returnSlot]));
@@ -149,6 +150,12 @@ export const Week = ({ history, session, notes, approvals, onAnswer, returnSlot,
           </p>
         ) : (
           <TodayCard day={day} next={next} onStart={session.startNext} />
+        )}
+        {message && (
+          <section className="card note-card" data-trainer="message">
+            <h2 className="card-head">{message.title}</h2>
+            <p className="plan-body">{message.text}</p>
+          </section>
         )}
         {approvals.map(({ approval, state }) => (
           <PlanChange key={approval.questionId} approval={approval} state={state} onAnswer={onAnswer} />
@@ -233,7 +240,7 @@ const PlanChange = ({ approval, state, onAnswer }: { approval: PlanApproval; sta
     void onAnswer(approval, answer);
   };
   return (
-    <section className="card note-card plan-card" aria-labelledby={id}>
+    <section data-trainer={approval.questionId} className="card note-card plan-card" aria-labelledby={id}>
       <h2 className="card-head" id={id}>
         Plan change
       </h2>

@@ -155,6 +155,20 @@ bun scripts/import-xlsx.ts ~/bend-private/history.xlsx --map ~/bend-private/map.
 
 ## Trainer
 
+**Coach links.** Append one query to `https://bend.snirsh.codes/`.
+
+| Query                             | Opens                                                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `?tab=week` or `?tab=today`       | Today (This Week)                                                                                                                                                                                |
+| `?tab=history` or `?tab=progress` | History (Progress)                                                                                                                                                                               |
+| `?tab=next`                       | Up next preview. Start still requires a tap.                                                                                                                                                     |
+| `?session=42`                     | Session with `sessions.seq` 42, including spreadsheet imports. Use `sessions[].seq` from `trainer.ts context`. Keep using the UUID for `note --session`. Local-only sessions need to sync first. |
+| `?trainer=1`                      | Trainer notes on This Week                                                                                                                                                                       |
+| `?proposal=<uuid>`                | Pending plan revision by `pendingProposals[].id`                                                                                                                                                 |
+| `?question=<uuid>`                | Open question by `openQuestions[].id`                                                                                                                                                            |
+
+Plan approvals focus the existing decision card. Other questions and proposals show read-only text. A resumed workout takes priority. Missing targets return to This Week after the relevant reads settle. Offline links can use cached sessions, but trainer items require sign-in and a fresh feed.
+
 The trainer is a separate bot. It connects to the database as `bend_trainer` and writes only through `scripts/trainer.ts`. Snir reads what it writes, and answers its questions, through three app endpoints.
 
 **The CLI.** `bun scripts/trainer.ts <command> [flags]` connects with `BEND_TRAINER_DATABASE_URL`. It refuses a connection string for any other role unless you pass `--allow-role-mismatch`. Commands that take JSON read it from `--file <path>` or from stdin. Every command prints JSON. Exit code 2 means bad usage or input, and 1 means the database refused or failed. Every write is one `INSERT`. With `--dry-run`, a write command checks its input and prints what it would write, without connecting. The CLI refuses input the database cannot store: text with U+0000 or a lone surrogate, and a number too large to be finite, such as `1e400`.

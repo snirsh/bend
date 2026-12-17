@@ -22,6 +22,7 @@ export type Store = {
   /** Appends sessions that are not already stored. Duplicates in the same call are stored once. */
   addSessions(sessions: readonly LoggedSession[]): Promise<void>;
   /** The seq of the last server session this device has read, 0 before the first. */
+  loadSessionSeqs(): Promise<ReadonlyMap<string, number>>;
   loadHistoryCursor(): Promise<number>;
   /** The seq of every server row this device is done with, so a later read skips it. */
   loadReadSeqs(): Promise<ReadonlySet<number>>;
@@ -184,6 +185,11 @@ export const openStore = async (idb: IDBFactory = globalThis.indexedDB): Promise
           seen.add(key);
           await done(store.add(s));
         }
+      }),
+    loadSessionSeqs: () =>
+      transact(db, [STATE], "readonly", async (tx) => {
+        const rows: unknown = await done(tx.objectStore(STATE).get(SERVER_SEQS));
+        return new Map(isSeqs(rows) ? Object.entries(rows) : []);
       }),
     loadHistoryCursor: () =>
       transact(db, [STATE], "readonly", async (tx) => {
