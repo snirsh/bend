@@ -12,14 +12,19 @@ export type AnswerState = "open" | "sending" | "failed" | Verdict;
 export type ShownApproval = { readonly approval: PlanApproval; readonly state: AnswerState };
 
 /** `activePlan` is undefined until a read says, as parseFeedActivePlan reads it. */
-type Feed = { readonly notes: readonly TrainerNote[]; readonly approvals: readonly PlanApproval[]; readonly activePlan: ActivePlan | null | undefined };
+type Feed = {
+  readonly raw?: unknown;
+  readonly notes: readonly TrainerNote[];
+  readonly approvals: readonly PlanApproval[];
+  readonly activePlan: ActivePlan | null | undefined;
+};
 
 /** This sign-in's answers, one per question: the latest attempt. */
 type Answers = { readonly auth: Auth; readonly byQuestion: Readonly<Record<string, ShownApproval>> };
 
 const NONE: Feed = { notes: [], approvals: [], activePlan: undefined };
 
-const parseFeed = (body: unknown): Feed => ({ notes: parseFeedNotes(body), approvals: parsePlanApprovals(body), activePlan: parseFeedActivePlan(body) });
+const parseFeed = (body: unknown): Feed => ({ raw: body, notes: parseFeedNotes(body), approvals: parsePlanApprovals(body), activePlan: parseFeedActivePlan(body) });
 
 const isVerdict = (state: AnswerState): state is Verdict => state === "accept" || state === "reject";
 
@@ -34,6 +39,7 @@ const isVerdict = (state: AnswerState): state is Verdict => state === "accept" |
  * under this one calls `onSignedOut`.
  */
 export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
+  const [settled, setSettled] = useState<Auth | null>(null);
   const [state, setState] = useState<Landed<Feed> | null>(null);
   const [answers, setAnswers] = useState<Answers | null>(null);
   const reread = useRef(() => {});
@@ -47,9 +53,14 @@ export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
     let live = true;
     let reads = 0;
     const read = () => {
-      if (!navigator.onLine) return;
+      if (!navigator.onLine) return setSettled(auth);
       const mine = ++reads;
-      void fetchFeed().then((body) => live && setState((now) => land(now, auth, mine, body, parseFeed)));
+      void fetchFeed().then((body) => {
+        if (live) {
+          setState((now) => land(now, auth, mine, body, parseFeed));
+          setSettled(auth);
+        }
+      });
     };
     // Each time the app is shown again too: a plan the trainer activated while it sat in the background reaches it.
     const shown = () => document.visibilityState === "visible" && read();
@@ -86,5 +97,5 @@ export const useTrainerFeed = (auth: Auth, onSignedOut: () => void) => {
     .filter((a) => !answered.some((d) => d.approval.questionId === a.questionId))
     .map((approval) => ({ approval, state: mine[approval.questionId]?.state ?? "open" }));
   // `feed` is a new object on every read, so its plan can be acted on per read, the same answer read again included.
-  return { feed, notes: feed.notes, approvals: [...answered, ...open], answer };
+  return { ready: auth.kind !== "signed-in" || settled === auth, feed, notes: feed.notes, approvals: [...answered, ...open], answer };
 };

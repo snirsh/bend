@@ -1,4 +1,3 @@
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
@@ -6,7 +5,9 @@ import type { Screen } from "../auto-update.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
+import { readLink, replaceLink, trainerTarget, type Link } from "../links.ts";
 import type { Loop, LoopView } from "../loop/play.ts";
+import { sheetKey } from "../sessions.ts";
 import { nextPreview, nextTargets, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
@@ -197,7 +198,7 @@ const useDropCarriedTap = (screen: string) => {
 };
 
 type View =
-  | { readonly kind: "week"; readonly returnSlot?: number | undefined }
+  | { readonly kind: "week"; readonly target?: Link; readonly returnSlot?: number | undefined }
   | { readonly kind: "preview"; readonly letter: SessionLetter; readonly slot?: number }
   | { readonly kind: "progress"; readonly returnSession?: string }
   | { readonly kind: "session"; readonly key: string };
@@ -215,8 +216,9 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
   const base = useSession();
   const { auth, setAuth, signOut, signingOut, signOutError, expire, signingIn, defer, offerSignIn } = useAuth();
   const { synced, sync, status } = useSync(base.store, auth, () => expire(base.phase.kind === "week"), base.adoptHistory);
-  const { notes, approvals, answer, feed } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
-  const [view, setView] = useState<View>({ kind: "week" });
+  const { notes, approvals, answer, feed, ready } = useTrainerFeed(auth, () => expire(base.phase.kind === "week"));
+  const [view, show] = useState<View>({ kind: "week" });
+  const [link, resolve] = useState(() => readLink(new URLSearchParams(location.search)));
   const session: SessionApi = {
     ...base,
     signOut: auth.kind === "signed-in" ? { run: signOut, pending: signingOut, error: signOutError } : null,
@@ -271,7 +273,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
       : (screen === "progress" || screen === "session") && typeof screens === "string"
         ? `${screen} ${screens}`
         : screen;
-  useHeadingFocus(screenKey);
+  useHeadingFocus(link && phase.kind === "week" && !signInShown ? "loading" : screenKey);
   useDropCarriedTap(screenKey);
   // A way back focuses the control it came from once. Any screen in between, such as a workout or sign-in, drops it.
   useEffect(() => {
@@ -279,12 +281,93 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
     if ((view.kind === "week" && view.returnSlot !== undefined) || (view.kind === "progress" && view.returnSession !== undefined)) setView({ kind: view.kind });
   }, [screen, view]);
 
+  const tabs = phase.kind === "week" && !signInShown;
+  const next = tabs ? nextPreview(phase.history, session.plan, session.week, today()) : null;
+  const { store } = base;
+  const historyPending = auth.kind === "signed-in" && (status.kind === "idle" || status.kind === "loading");
+  const sheetsPending = !spreadsheet.cached || (auth.kind === "signed-in" && navigator.onLine && ["idle", "loading"].includes(spreadsheet.state));
+  const target = view.kind === "week" && view.target ? trainerTarget(feed.raw, view.target) : undefined;
+
+  // Resolve the launch once. Sign-in stays in this document. A restored workout consumes the link.
+  useLayoutEffect(() => {
+    if (!link || phase.kind === "loading" || signInShown) return;
+    const finish = (destination: View, clear = false) => {
+      if (clear) replaceLink("");
+      show(destination);
+      resolve(null);
+    };
+    const home = () => finish({ kind: "week" }, true);
+    if (phase.kind !== "week") return home();
+    if (auth.kind === "checking") return;
+    if (link.kind === "history") return finish({ kind: "progress" });
+    if (link.kind === "week") return finish({ kind: "week" });
+    if (link.kind === "session") {
+      if (!store || historyPending || sheetsPending) return;
+      let live = true;
+      void store.loadSessionSeqs().then(
+        (seqs) => {
+          if (!live) return;
+          const sheet = spreadsheet.sheets.find((s) => s.seq === link.seq);
+          const key = sheet ? sheetKey(sheet) : phase.history.map(sessionKey).find((k) => seqs.get(k) === link.seq);
+          if (key) finish({ kind: "session", key });
+          else home();
+        },
+        () => live && home(),
+      );
+      return () => {
+        live = false;
+      };
+    }
+    if (!ready) return;
+    if (link.kind === "next") {
+      if (historyPending || active?.id !== (feed.activePlan === undefined ? latest : feed.activePlan)?.id) return;
+      return next ? finish({ kind: "preview", ...next }) : home();
+    }
+    const item = trainerTarget(feed.raw, link);
+    if (!item || !(item.target === "notes" || item.target === "message" || approvals.some((a) => a.approval.questionId === item.target))) return home();
+    finish({ kind: "week", target: link });
+  }, [link, phase, signInShown, auth, store, historyPending, sheetsPending, spreadsheet.sheets, ready, active, latest, feed, next, approvals]);
+
+  const cardId = target?.target;
+  useLayoutEffect(() => {
+    if (!cardId || !tabs) return;
+    const card = Array.from(document.querySelectorAll<HTMLElement>("[data-trainer]")).find((el) => el.dataset.trainer === cardId);
+    if (card) {
+      card.tabIndex = -1;
+      card.focus();
+      card.scrollIntoView({ block: "center" });
+    }
+  }, [cardId, tabs]);
+
+  const setView = (destination: View) => {
+    show(destination);
+    const tab = tabOf(destination, next);
+    replaceLink(tab === "today" || !tab ? "" : "tab=" + tab);
+  };
+  // Local-only sessions have no shareable seq yet. Leave History in the URL until the lookup succeeds.
+  useEffect(() => {
+    if (view.kind !== "session" || !store) return;
+    let live = true;
+    void store
+      .loadSessionSeqs()
+      .then((seqs) => {
+        const seq = seqs.get(view.key) ?? spreadsheet.sheets.find((s) => sheetKey(s) === view.key)?.seq;
+        if (seq && live) replaceLink("session=" + seq);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [view, store, spreadsheet.sheets, status]);
+  useLayoutEffect(() => {
+    if (phase.kind === "active") replaceLink("");
+  }, [phase.kind]);
+
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
   // the real layout, so nothing shifts when the workout arrives.
   if (phase.kind === "loading") return null;
 
-  const tabs = phase.kind === "week" && !signInShown;
-  const next = tabs ? nextPreview(phase.history, session.plan, session.week, today()) : null;
+  if (link && tabs) return <main role="status">Loading…</main>;
   const select = (tab: Tab) => {
     // A tab opens its screen at the top, where its heading takes focus.
     window.scrollTo(0, 0);
@@ -302,6 +385,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
         <>
           {phase.kind === "week" && view.kind === "week" && (
             <Week
+              message={target && "text" in target && target.text ? { title: target.title, text: target.text } : undefined}
               history={phase.history}
               session={session}
               notes={notes}
@@ -748,9 +832,18 @@ const RoughNight = ({ checked, onChange }: { checked: boolean; onChange: (on: bo
           This session won’t count as a stall
         </div>
       </div>
-      <Switch id={id} className="switch" checked={checked} onCheckedChange={onChange} aria-describedby={`${id}-hint`}>
-        <SwitchThumb className="switch-thumb" />
-      </Switch>
+      <button
+        type="button"
+        role="switch"
+        id={id}
+        className="switch"
+        aria-checked={checked}
+        data-checked={checked ? "" : undefined}
+        onClick={() => onChange(!checked)}
+        aria-describedby={`${id}-hint`}
+      >
+        <span className="switch-thumb" data-checked={checked ? "" : undefined} />
+      </button>
     </div>
   );
 };
