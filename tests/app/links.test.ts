@@ -19,8 +19,19 @@ test("a pending revision points to its own open approval", () => {
       { id: "a", questionId: "first" },
       { id: "b", questionId: "second" },
     ],
-    openQuestions: [{ id: "second", kind: "plan-approval" }],
+    openQuestions: [{ id: "second", kind: "plan-approval", proposalId: "b" }],
   };
   for (const query of ["proposal=b", "question=second"]) expect(trainerTarget(feed, parse(query)!)).toEqual({ target: "second" });
   for (const query of ["proposal=second", "question=b"]) expect(trainerTarget(feed, parse(query)!)).toBeUndefined();
+});
+
+test("a new approval opens even when the proposal's previous verdict was accept", () => {
+  const link = parse("proposal=p")!;
+  const pendingProposals = [{ id: "p", questionId: "q2", verdict: "accept", reason: "Rest more" }];
+  const openQuestions = [
+    { id: "q2", kind: "plan-approval", proposalId: "p" },
+    { id: "other", kind: "plan-approval", proposalId: "another" },
+  ];
+  expect(trainerTarget({ pendingProposals, openQuestions }, link)).toEqual({ target: "q2" });
+  expect(trainerTarget({ pendingProposals, openQuestions: [] }, link)).toEqual({ target: "message", title: "Plan proposal", text: "Rest more" });
 });

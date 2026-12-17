@@ -320,13 +320,30 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
     }
     if (!ready) return;
     if (link.kind === "next") {
-      if (historyPending || active?.id !== (feed.activePlan === undefined ? latest : feed.activePlan)?.id) return;
+      if (historyPending || sheetsPending || base.sheets !== spreadsheet.answer || active?.id !== (feed.activePlan === undefined ? latest : feed.activePlan)?.id) return;
       return next ? finish({ kind: "preview", ...next }) : home();
     }
     const item = trainerTarget(feed.raw, link);
     if (!item || !(item.target === "notes" || item.target === "message" || approvals.some((a) => a.approval.questionId === item.target))) return home();
     finish({ kind: "week", target: link });
-  }, [link, phase, signInShown, auth, store, historyPending, sheetsPending, spreadsheet.sheets, ready, active, latest, feed, next, approvals]);
+  }, [
+    link,
+    phase,
+    signInShown,
+    auth,
+    store,
+    historyPending,
+    sheetsPending,
+    base.sheets,
+    spreadsheet.answer,
+    spreadsheet.sheets,
+    ready,
+    active,
+    latest,
+    feed,
+    next,
+    approvals,
+  ]);
 
   const cardId = target?.target;
   useLayoutEffect(() => {

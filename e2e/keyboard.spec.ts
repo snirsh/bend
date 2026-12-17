@@ -234,3 +234,17 @@ test("a screen change by keyboard lands focus on the new screen, never on the pa
   await page.keyboard.press("Enter");
   await expect(weekHeading(page)).toBeFocused();
 });
+
+test("Rough night toggles with Space and Enter and keeps its focus ring", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY);
+  await openWorkout(page);
+  const toggle = page.getByRole("switch", { name: "Rough night" });
+  await toggle.focus();
+  await expect(toggle).not.toBeChecked();
+  for (const key of ["Space", "Enter"]) {
+    await toggle.press(key);
+    await expect(toggle).toBeChecked({ checked: key === "Space" });
+    await expect(toggle).toBeFocused();
+    await expectVisibleFocus(page);
+  }
+});

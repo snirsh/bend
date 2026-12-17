@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mockServer, tab, weekHeading, planApprovalFeed, PLAN_QUESTION_ID, openWorkout, logPrefilled, savedWorkout, fakePasskey } from "./helpers.ts";
-import { serverSessions, syncedSession, sheetSession } from "./server-history.ts";
+import { serverSessions, syncedSession, sheetSession, savedCursor } from "./server-history.ts";
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-01-04T12:00:00"));
@@ -147,4 +147,24 @@ test("Up next waits for the last workout before choosing a letter", async ({ pag
   release();
   await expect(page.locator("h1")).toHaveText("Session B");
   expect(await savedWorkout(page)).toBeNull();
+});
+
+test("Up next waits for spreadsheet start weights before showing the preview", async ({ page }) => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await serverSessions(page, [sheetSession(1, "2026-01-02", "A", ["smith-squat", "Smith squat", [["80", 8]]])]);
+  await page.route("**/api/sessions/spreadsheet", async (route) => {
+    await wait;
+    await route.fallback();
+  });
+  const requested = page.waitForRequest("**/api/sessions/spreadsheet");
+  await page.goto("/?tab=next");
+  await requested;
+  await expect.poll(() => savedCursor(page)).toBe(1);
+  await expect(page.getByRole("status")).toHaveText("Loading…");
+  release();
+  const squat = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Smith squat" }) });
+  await expect(squat.locator(".target")).toHaveText("80 kg");
 });

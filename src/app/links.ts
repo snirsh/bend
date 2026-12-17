@@ -33,7 +33,13 @@ export const trainerTarget = (body: unknown, link: Link) => {
   const row: unknown = rows.find((r: unknown) => isRecord(r) && r.id === link.id);
   if (!isRecord(row)) return;
   if (!proposal && row.kind === "plan-approval") return { target: link.id };
-  if (proposal && typeof row.questionId === "string" && row.verdict == null) return { target: row.questionId };
+  if (proposal && Array.isArray(body.openQuestions)) {
+    const approval: unknown = body.openQuestions
+      .slice()
+      .reverse()
+      .find((q: unknown) => isRecord(q) && q.kind === "plan-approval" && q.proposalId === link.id);
+    if (isRecord(approval) && typeof approval.id === "string") return { target: approval.id };
+  }
   const text = proposal ? row.reason : row.body;
   if (typeof text === "string" && text.trim()) return { target: "message", title: proposal ? "Plan proposal" : "Trainer question", text };
 };
