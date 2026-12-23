@@ -5,9 +5,10 @@ import { previewDay, type DayPreview, type PreviewExercise } from "../preview.ts
 import { today } from "../today.ts";
 import type { TrainerNote } from "../trainer-notes.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
-import { Cues } from "./Cues.tsx";
+import { Cues, CueText } from "./Cues.tsx";
 import { Dose } from "./Dose.tsx";
 import { kg, plural } from "./format.ts";
+import { MoveVisual } from "./MoveVisual.tsx";
 import { TrainerNotes } from "./Week.tsx";
 
 type Props = {
@@ -102,6 +103,15 @@ const Planned = ({ exercise }: { exercise: PreviewExercise }) => {
       ) : (
         target
       )}
+      <MoveVisual exercise={exercise}>
+        {cue ? (
+          <CueText cue={cue} />
+        ) : (
+          <div className="cue-text">
+            <p>No cue for this move yet.</p>
+          </div>
+        )}
+      </MoveVisual>
     </li>
   );
 };

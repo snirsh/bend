@@ -30,7 +30,7 @@ const screens: Record<string, (page: Page) => Promise<void>> = {
   "preview-cues-open": async (page) => {
     await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
     await openPreview(page, "Session B, Next");
-    await page.getByRole("button", { name: "Cues" }).first().click();
+    await page.getByRole("button", { name: "Smith squat cues", exact: true }).click();
   },
   "preview-not-next": async (page) => {
     await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
@@ -106,7 +106,7 @@ test("video: This Week, a slot's preview, back, Progress, Sessions, a session, b
   await page.waitForTimeout(1500);
   await openPreview(page, "Session C, Next");
   await page.waitForTimeout(1500);
-  await page.getByRole("button", { name: "Cues" }).first().click();
+  await page.getByRole("button", { name: "Smith squat cues", exact: true }).click();
   await page.waitForTimeout(1500);
   await page.getByRole("button", { name: "This week", exact: true }).click();
   await page.waitForTimeout(1000);

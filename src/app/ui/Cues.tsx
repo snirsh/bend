@@ -4,7 +4,7 @@ import type { MovementCue } from "../cues.ts";
 
 const EQUIPMENT: Record<EquipmentKind, string> = { barbell: "Barbell", smith: "Smith machine", dumbbell: "Dumbbells", cable: "Cable", machine: "Machine" };
 
-const CueText = ({ cue, ...rest }: { readonly cue: MovementCue } & HTMLAttributes<HTMLDivElement>) => (
+export const CueText = ({ cue, ...rest }: { readonly cue: MovementCue } & HTMLAttributes<HTMLDivElement>) => (
   <div className="cue-text" {...rest}>
     <h3 className="kicker">Setup</h3>
     <p>{cue.setup}</p>

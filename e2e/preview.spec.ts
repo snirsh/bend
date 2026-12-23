@@ -1,11 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
+import { movementCues } from "../src/app/cues.ts";
 import {
   dayTitle,
+  expectMovePhoto,
   expectVisibleFocus,
   finishEarly,
   mockServer,
   openPreview,
   openWeek,
+  planRevision,
   PREVIEW_DAY,
   PREVIEW_SESSIONS,
   savedHistory,
@@ -32,6 +35,45 @@ test("each slot opens its session's preview with focus on its heading, and the w
     await expect(weekHeading(page)).toBeVisible();
     await expect(slot(page, name)).toBeFocused();
   }
+});
+
+test("A, B and C show a loaded photo button for every planned move", async ({ page }) => {
+  await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+  const moves = ["smith-squat", "chest-supported-row", "bench-press"];
+  for (const session of SLOTS) {
+    await openPreview(page, session);
+    await expect(exercises(page)).toHaveCount(moves.length);
+    for (const [i, id] of moves.entries()) {
+      const row = exercises(page).nth(i);
+      const heading = row.getByRole("heading", { level: 2 });
+      const name = await heading.innerText();
+      const thumb = row.getByRole("button", { name: `Cues & Form · ${name}`, exact: true });
+      await expect(thumb).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(heading.or(thumb).first()).toHaveRole("heading");
+      await expectMovePhoto(thumb.getByRole("img"), id);
+      const box = await thumb.boundingBox();
+      expect(box?.width).toBeGreaterThanOrEqual(44);
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await back(page).click();
+  }
+});
+
+test("a custom move can show a related photo without cues, or an initial without a photo", async ({ page }) => {
+  await mockServer(page, "signed-in", { ...trainerFeed(), activePlan: planRevision("custom", "Goblet squat", "Synthetic move") });
+  await openWeek(page, PREVIEW_DAY);
+  await expect(page.getByText("Goblet squat", { exact: true })).toBeVisible();
+  await openPreview(page, "Session A, Next");
+  const fallback = exercises(page).last();
+  await expect(fallback.locator(".move-thumb")).toHaveText("S");
+  await expect(fallback.getByRole("button")).toHaveCount(0);
+  const name = "Cues & Form · Goblet squat";
+  await page.getByRole("button", { name }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await expectMovePhoto(dialog.getByRole("img"), "smith-squat");
+  await expect(dialog).toContainText("Related exercise shown: smith squat");
+  await expect(dialog).toContainText("No cue for this move yet.");
 });
 
 test("every tile state opens its preview, and the way back focuses that tile: done, next and open midweek, missed and optional on Friday", async ({ page }) => {
@@ -84,7 +126,7 @@ test("the preview lists the moves the workout will prescribe today: sets × rep 
   await expect(exercises(page).locator(".last .sr")).toHaveText(["3 sets of 5 to 10 reps", "3 sets of 8 to 10 reps", "3 sets of 8 to 10 reps"]);
   await expect(exercises(page).locator(".target")).toHaveText(["80 kg", "60 kg", "60 kg"]);
   const squat = exercises(page).first();
-  await squat.getByRole("button", { name: "Cues" }).click();
+  await squat.getByRole("button", { name: / cues$/ }).click();
   await expect(squat.getByRole("heading", { level: 3, name: "Common mistake" })).toBeVisible();
 });
 
@@ -215,7 +257,7 @@ test("at 320 px the preview, its cues open, fits the width", async ({ page }) =>
   await page.setViewportSize({ width: 320, height: 700 });
   await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
   await openPreview(page, "Session B, Next");
-  for (const cues of await page.getByRole("button", { name: "Cues" }).all()) await cues.click();
+  for (const cues of await page.getByRole("button", { name: / cues$/ }).all()) await cues.click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
@@ -269,6 +311,42 @@ test("a double tap on the edge of Start this workout, over where the weight step
 
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true });
+
+  test("the photo opens structured cues and returns focus after Close, Escape and a backdrop tap", async ({ page }) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const name = "Cues & Form · Smith squat";
+    const thumb = page.getByRole("button", { name });
+    const dialog = page.getByRole("dialog", { name });
+    await thumb.tap();
+    const photo = dialog.getByRole("img");
+    await expectMovePhoto(photo, "smith-squat");
+    const box = await photo.boundingBox();
+    if (!box) throw new Error("Missing dialog photo");
+    expect(box.width).toBeGreaterThanOrEqual(320);
+    expect(box.height).toBeCloseTo(box.width, 0);
+    const cue = movementCues.get("smith-squat");
+    if (!cue) throw new Error("Missing Smith squat cue");
+    await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Setup", "Key points", "Common mistake"]);
+    await expect(dialog).toContainText(cue.setup);
+    await expect(dialog.getByRole("listitem")).toHaveText([...cue.points]);
+    await expect(dialog).toContainText(cue.mistake);
+    const close = dialog.getByRole("button", { name: "Close" });
+    await expect(close).toBeFocused();
+    await close.tap();
+    await expect(dialog).toBeHidden();
+    await expect(thumb).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(thumb).toBeFocused();
+    await thumb.tap();
+    await expect(dialog).toBeVisible();
+    await page.touchscreen.tap(4, 4);
+    await expect(dialog).toBeHidden();
+    await expect(thumb).toBeFocused();
+  });
 
   test("two quick taps on the edge of Start this workout leave the weight as prescribed", async ({ page }) => {
     await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);

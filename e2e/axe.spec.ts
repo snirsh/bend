@@ -322,11 +322,18 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await openPreview(page, "Session B, Next");
     await expect(page.getByRole("button", { name: "Start this workout" })).toBeVisible();
   },
+  "preview-photo-dialog": async (page) => {
+    await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
+    await openPreview(page, "Session B, Next");
+    const name = "Cues & Form · Smith squat";
+    await page.getByRole("button", { name }).click();
+    await expectMovePhoto(page.getByRole("dialog", { name }).getByRole("img"), "smith-squat");
+  },
   "preview-cues-open-with-notes": async (page) => {
     await mockServer(page, "signed-in", trainerFeed(trainerNote("b", "2026-01-06", "Pause the row at the ribs.", { letter: "B" })));
     await openWeek(page, PREVIEW_DAY, PREVIEW_SESSIONS);
     await openPreview(page, "Session B, Next");
-    await page.getByRole("button", { name: "Cues" }).first().click();
+    await page.getByRole("button", { name: "Smith squat cues", exact: true }).click();
     await expect(page.getByRole("heading", { level: 3, name: "Common mistake" })).toBeVisible();
     await expect(page.locator(".notes li")).toHaveCount(1);
   },
