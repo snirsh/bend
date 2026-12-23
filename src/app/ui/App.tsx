@@ -1,7 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ExerciseId, LoggedSession, LoggedSet, PrescribedExercise, SessionLetter } from "../../engine/types.ts";
-import { resolveMoveVisual } from "../../moves/visuals.ts";
 import type { Screen } from "../auto-update.ts";
 import { sessionKey } from "../backup.ts";
 import { movementCues } from "../cues.ts";
@@ -15,10 +14,10 @@ import { notesFor, type TrainerNote } from "../trainer-notes.ts";
 import { showsLatest } from "../trainer-plan.ts";
 import { dayMoves, upNext, type InProgress, type SetSlot } from "../workout.ts";
 import { AppBar, type SessionApi } from "./AppBar.tsx";
-import { CueDialog } from "./Cues.tsx";
 import { Target } from "./Dose.tsx";
 import { kg } from "./format.ts";
 import { Dots } from "./Menu.tsx";
+import { MoveVisual } from "./MoveVisual.tsx";
 import { Preview } from "./Preview.tsx";
 import { SetStage } from "./SetStage.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -643,70 +642,39 @@ const Active = ({
   );
 };
 
-const MoveVisual = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue }) => {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const { id, src, exact } = resolveMoveVisual(exercise.exerciseId);
-  if (id === null)
-    return (
-      <span className="move-thumb" aria-hidden="true">
-        {exercise.name.slice(0, 1)}
-      </span>
-    );
-
+const MoveAndCue = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue }) => {
   const hint = cue.hint || movementCues.get(exercise.exerciseId)?.setup;
-  const photo = exact ? exercise.name : id.replaceAll("-", " ");
-  const title = `Cues & Form · ${exercise.name}`;
   return (
-    <>
-      <button
-        className="move-thumb"
-        type="button"
-        aria-label={title}
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus();
-          dialog.current?.showModal();
-        }}
-      >
-        <img src={src} alt={photo} width={88} height={88} decoding="async" />
-      </button>
-      <CueDialog dialog={dialog} name={title}>
-        <img className="move-photo" src={src} alt={photo} width={360} height={360} decoding="async" />
-        {!exact && <p className="sheet-sub">Related exercise shown: {photo}</p>}
+    <div className="move-row">
+      <MoveVisual exercise={exercise}>
         <div className="cue-text">
           <p>{cue.cue || "No cue for this move yet."}</p>
           {hint && <p>{hint}</p>}
         </div>
-      </CueDialog>
-    </>
+      </MoveVisual>
+      <div className="cue">
+        <div className="cue-head">
+          <span className="card-head">Cue · {cue.label.toLowerCase()}</span>
+          {import.meta.env.DEV && cue.hint && (
+            <Tooltip toggleable delay={300}>
+              <TooltipTrigger className="info-btn" aria-label={`More about the ${exercise.name.toLowerCase()} cue`}>
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M8 7.2V11.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  <circle cx="8" cy="4.9" r="0.9" fill="currentColor" />
+                </svg>
+              </TooltipTrigger>
+              <TooltipContent className="tooltip" side="bottom" align="end" sideOffset={4} collisionPadding={12}>
+                {cue.hint}
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+        <p>{cue.cue || "No cue for this move yet."}</p>
+      </div>
+    </div>
   );
 };
-
-const MoveAndCue = ({ exercise, cue }: { exercise: PrescribedExercise; cue: Cue }) => (
-  <div className="move-row">
-    <MoveVisual exercise={exercise} cue={cue} />
-    <div className="cue">
-      <div className="cue-head">
-        <span className="card-head">Cue · {cue.label.toLowerCase()}</span>
-        {import.meta.env.DEV && cue.hint && (
-          <Tooltip toggleable delay={300}>
-            <TooltipTrigger className="info-btn" aria-label={`More about the ${exercise.name.toLowerCase()} cue`}>
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.3" />
-                <path d="M8 7.2V11.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                <circle cx="8" cy="4.9" r="0.9" fill="currentColor" />
-              </svg>
-            </TooltipTrigger>
-            <TooltipContent className="tooltip" side="bottom" align="end" sideOffset={4} collisionPadding={12}>
-              {cue.hint}
-            </TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-      <p>{cue.cue || "No cue for this move yet."}</p>
-    </div>
-  </div>
-);
 
 /** Every move of the day with its target, its sets logged so far as hit or miss, and the set up next. Each has a "more" button. */
 const DayList = ({ workout, onMore }: { workout: InProgress; onMore: (id: ExerciseId) => void }) => {
