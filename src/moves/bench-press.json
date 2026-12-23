@@ -1,7 +1,7 @@
 {
   "id": "bench-press",
   "view": "side",
-  "camera": { "yaw": -8, "elevation": 14 },
+  "camera": { "yaw": -43, "elevation": 23 },
   "implement": "barbell",
   "durationMs": 3600,
   "keyPose": 0,
@@ -30,6 +30,7 @@
   "steps": [
     { "keyframe": 0, "label": "lockout" },
     { "keyframe": 3, "label": "lowering" },
-    { "keyframe": 6, "label": "chest" }
+    { "keyframe": 6, "label": "chest" },
+    { "keyframe": 8, "label": "press" }
   ]
 }
