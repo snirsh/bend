@@ -1,7 +1,7 @@
 {
   "id": "smith-squat",
   "view": "side",
-  "camera": { "yaw": 46, "elevation": 12 },
+  "camera": { "yaw": -25, "elevation": 8 },
   "implement": "barbell",
   "durationMs": 3600,
   "keyPose": 6,
@@ -28,7 +28,6 @@
   "steps": [
     { "keyframe": 0, "label": "top" },
     { "keyframe": 3, "label": "lowering" },
-    { "keyframe": 6, "label": "bottom" },
-    { "keyframe": 8, "label": "rise" }
+    { "keyframe": 6, "label": "bottom" }
   ]
 }

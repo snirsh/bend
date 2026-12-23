@@ -7,7 +7,7 @@ import {
   expectVisibleFocus,
   holdWrites,
   importBackup,
-  resumeOn,
+  localDate,
   logPrefilled,
   logSetButton,
   mockupHistory,
@@ -118,6 +118,49 @@ test("Tab inside the open dialog never focuses anything outside it", async ({ pa
     expect(outside, `after ${key}`).toBeNull();
   }
 });
+
+/**
+ * Opens the app with a workout in progress today on one exercise, or a superset with `pair`, one set logged, so a load
+ * resumes it on the next set.
+ */
+const resumeOn = async (page: Page, id: string, name: string, pair?: { id: string; name: string }) => {
+  const moves = pair ? [{ id, name }, pair] : [{ id, name }];
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const workout = {
+    version: 1,
+    prescription: {
+      date: localDate(),
+      letter: "A",
+      mode: "normal",
+      exercises: moves.map((m) => ({ exerciseId: m.id, name: m.name, targetSets: 2, repRange: { min: 8, max: 12 }, targetReps: 8, weight: 40 })),
+    },
+    order: [0, 1].flatMap((setIndex) => moves.map((m) => ({ exerciseId: m.id, setIndex, block: 0 }))),
+    logged: [{ weight: 40, reps: 8, rir: 2 }],
+    tags: [],
+  };
+  await page.evaluate(
+    (workout) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("bend");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("state", "readwrite");
+          tx.objectStore("state").put(workout, "inProgress");
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    workout,
+  );
+  await page.reload();
+  const heading = page.getByRole("heading", { level: 2, name: pair ? `${pair.name} · set 1 of 2` : `${name} · set 2 of 2`, exact: true });
+  await expect(heading).toBeVisible();
+  return heading;
+};
 
 test("an exercise with no cue entry shows no Cues, no name button and no dialog, and logs no error", async ({ page }) => {
   const errors: string[] = [];

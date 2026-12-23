@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 
 const DIST = "dist";
 const KB = 1024;
-const CAPS = { js: 90.5 * KB, lazyJs: 18 * KB, scene: 146 * KB, css: 8 * KB, fonts: 60 * KB, sw: 3 * KB };
+const CAPS = { js: 90.5 * KB, lazyJs: 18 * KB, css: 8 * KB, fonts: 60 * KB, sw: 3 * KB };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -19,18 +19,14 @@ const all = files(DIST);
 const html = readFileSync(join(DIST, "index.html"), "utf8");
 // Initial JS: every script and modulepreload the HTML references.
 const initialJs = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((m) => join(DIST, m[1]!));
-// Only the dedicated scene entry gets the WebGL allowance. Move data counts against ordinary lazy JS.
+// Lazy JS: every other chunk, i.e. the loop code and one chunk per move.
 const lazyJs = all.filter((p) => p.endsWith(".js") && p.startsWith(join(DIST, "assets")) && !initialJs.includes(p));
-const scene = lazyJs.filter((p) => /\/figurine3d-[\w-]+\.js$/.test(p));
-if (scene.length !== 1) throw new Error("Expected one lazy figurine3d chunk");
-if (!readFileSync(join(DIST, "sw.js"), "utf8").includes(scene[0]!.slice(DIST.length))) throw new Error("3D chunk missing from precache");
 const css = all.filter((p) => p.endsWith(".css"));
 const fonts = all.filter((p) => p.endsWith(".woff2"));
 
 const rows = [
   { name: "initial JS (gzip)", bytes: initialJs.reduce((n, p) => n + gzip(p), 0), cap: CAPS.js },
-  { name: "lazy non-3D JS (gzip)", bytes: lazyJs.filter((p) => !scene.includes(p)).reduce((n, p) => n + gzip(p), 0), cap: CAPS.lazyJs },
-  { name: "lazy 3D JS (gzip)", bytes: gzip(scene[0]!), cap: CAPS.scene },
+  { name: "lazy JS (gzip)", bytes: lazyJs.reduce((n, p) => n + gzip(p), 0), cap: CAPS.lazyJs },
   { name: "CSS (gzip)", bytes: css.reduce((n, p) => n + gzip(p), 0), cap: CAPS.css },
   { name: "fonts (woff2)", bytes: fonts.reduce((n, p) => n + statSync(p).size, 0), cap: CAPS.fonts },
   { name: "service worker (gzip)", bytes: gzip(join(DIST, "sw.js")), cap: CAPS.sw },
@@ -41,7 +37,7 @@ let failed = false;
 for (const { name, bytes, cap } of rows) {
   const over = bytes > cap;
   failed ||= over;
-  console.log(`${over ? "FAIL" : "ok  "} ${name.padEnd(22)} ${(bytes / KB).toFixed(1).padStart(6)} KB / ${cap / KB} KB (${bytes} bytes)`);
+  console.log(`${over ? "FAIL" : "ok  "} ${name.padEnd(22)} ${(bytes / KB).toFixed(1).padStart(6)} KB / ${(cap / KB).toFixed(0)} KB`);
 }
 
 // Production builds must not ship the dev fixture (cues, chip, or plan labels).

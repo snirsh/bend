@@ -13,7 +13,7 @@ export type Frame = ReturnType<typeof sampleLoop>[number];
 
 /**
  * Surface points of the mesh in the torso's frame (`along` the spine from the pelvis, `front`
- * of its axis), in centimetres: the deepest point of the glutes, the most forward point of
+ * of its axis), read off figure.ts: the deepest point of the glutes, the most forward point of
  * the chest, the back at the shoulder blades.
  */
 export const GLUTES = { along: 4, front: -11.19 };

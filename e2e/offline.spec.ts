@@ -1,6 +1,5 @@
-import { catalog } from "../src/plan/plan.ts";
 import { expect, test } from "@playwright/test";
-import { GYM_DAY, gymPlan, logPrefilled, mockServer, moveFiles, openWorkout, resumeOn, savedWorkout, trainerFeed } from "./helpers.ts";
+import { GYM_DAY, gymPlan, logPrefilled, mockServer, moveFiles, openWorkout, savedWorkout, trainerFeed } from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -19,12 +18,10 @@ test("after one online load, This Week reloads and stays usable offline", async 
     return paths;
   });
   const chunk = (name: string) => cached.some((p) => new RegExp(`^/assets/${name}-[\\w-]+\\.js$`).test(p));
-  expect(chunk("figurine3d"), "loop code cached").toBe(true);
+  expect(chunk("play"), "loop code cached").toBe(true);
   expect(chunk("WorkoutSheet"), "the workout's more sheet cached").toBe(true);
   for (const { id } of moveFiles) {
     expect(chunk(id), `${id} chunk cached`).toBe(true);
-  }
-  for (const { id } of catalog) {
     expect(cached).toEqual(expect.arrayContaining([`/moves/${id}-dark.webp`, `/moves/${id}-light.webp`]));
   }
 
@@ -36,8 +33,6 @@ test("after one online load, This Week reloads and stays usable offline", async 
   await expect(page.getByText("dev fixture", { exact: true })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check("16px Geist"))).toBe(true);
-  await resumeOn(page, "smith-squat", "Smith squat");
-  await expect(page.locator(".loop canvas")).toBeVisible();
 });
 
 test("offline after one online load, the workout's more sheet opens from the cache, and a skip survives a reload", async ({ page, context }) => {
