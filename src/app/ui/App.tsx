@@ -377,7 +377,10 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
     };
   }, [view, store, spreadsheet.sheets, status]);
   useLayoutEffect(() => {
-    if (phase.kind === "active") replaceLink("");
+    if (phase.kind === "active") {
+      window.scrollTo(0, 0);
+      replaceLink("");
+    }
   }, [phase.kind]);
 
   // Storage opens in milliseconds. Painting nothing until then keeps the first paint
