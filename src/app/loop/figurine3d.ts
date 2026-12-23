@@ -35,6 +35,7 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   let intent: Intent = "auto";
+  let stopped = false;
   let onScreen = false;
   let frame = 0;
   // Loop time advances only while playing, so a pause resumes where it left off.
@@ -42,6 +43,7 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   let last = 0;
   let shown: number | "playing" | undefined;
   const resize = () => {
+    if (stopped) return;
     const width = stage.clientWidth;
     if (width) {
       loop.resize(width);
@@ -63,6 +65,7 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   // A visual phase cue in the expanded view. Only deliberate steps use the live region.
   let caption = -1;
   const tick = (now: number) => {
+    if (stopped) return;
     if (last) phase = (phase + (now - last) / move.durationMs) % 1;
     last = now;
     const step = stepAt(phase);
@@ -74,6 +77,7 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
     frame = requestAnimationFrame(tick);
   };
   const update = () => {
+    if (stopped) return;
     const run = moving() && onScreen && !document.hidden;
     if (run && !frame) {
       last = 0;
@@ -86,17 +90,20 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
     emit();
   };
   const motionSetting = () => {
+    if (stopped) return;
     // A press of play was an answer to the old setting; a pause stands.
     if (intent === "playing") intent = "auto";
     if (reduce.matches && intent === "auto") loop.draw((phase = keyT));
     update();
   };
   const retheme = () => {
+    if (stopped) return;
     loop.retheme();
     loop.draw(phase);
   };
 
   const seen = new IntersectionObserver(([entry]) => {
+    if (stopped) return;
     onScreen = entry?.isIntersecting ?? false;
     update();
   });
@@ -106,22 +113,25 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   scheme.addEventListener("change", retheme);
   update();
 
-  let stopped = false;
   const lost = () => {
+    if (stopped) return;
     controls.stop();
     onView(null);
   };
   canvas.addEventListener("webglcontextlost", lost);
   const controls: Loop = {
     pause: () => {
+      if (stopped) return;
       intent = "paused";
       update();
     },
     resume: () => {
+      if (stopped) return;
       intent = "playing";
       update();
     },
     step: (by) => {
+      if (stopped) return;
       phase = stepTs[(stepAt(phase) + by + stepTs.length) % stepTs.length]!;
       loop.draw(phase);
       emit();
