@@ -1,7 +1,7 @@
 {
   "id": "chest-supported-row",
   "view": "side",
-  "camera": { "yaw": 0, "elevation": 12 },
+  "camera": { "yaw": -26, "elevation": 17 },
   "implement": "handles",
   "lever": { "pivot": [27.3, 69], "length": 35.1 },
   "durationMs": 3600,
@@ -33,6 +33,7 @@
   "steps": [
     { "keyframe": 0, "label": "reach" },
     { "keyframe": 3, "label": "pull" },
-    { "keyframe": 5, "label": "squeeze" }
+    { "keyframe": 5, "label": "squeeze" },
+    { "keyframe": 8, "label": "return" }
   ]
 }

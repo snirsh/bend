@@ -32,6 +32,7 @@ export const SetStage = ({ next, plan, label, mode, onLog }: Props) => {
   const { last } = next;
   const missing = weight === null ? "a weight" : reps === null ? "reps" : rir === null ? "RIR" : null;
   const cue = movementCues.get(next.exercise.exerciseId);
+  const [expanded, setExpanded] = useState(false);
   const detail = useRef<HTMLDialogElement>(null);
   const lastLine = <div className="last">{last ? `last ${formatKg(last.weight)} × ${last.reps}` : "first time"}</div>;
   const name = cue ? (
@@ -42,6 +43,7 @@ export const SetStage = ({ next, plan, label, mode, onLog }: Props) => {
       onClick={(e) => {
         // Safari leaves a tapped button unfocused. Focused before opening, the name is where the dialog returns focus on every close.
         e.currentTarget.focus();
+        setExpanded(true);
         detail.current?.showModal();
       }}
     >
@@ -114,7 +116,17 @@ export const SetStage = ({ next, plan, label, mode, onLog }: Props) => {
           </p>
         )}
       </form>
-      {cue && <CueDetail cue={cue} name={next.exercise.name} equipment={exercise?.equipment} repRange={next.exercise.repRange} dialog={detail} />}
+      {cue && (
+        <CueDetail
+          onClose={() => setExpanded(false)}
+          move={expanded ? next.exercise.exerciseId : undefined}
+          cue={cue}
+          name={next.exercise.name}
+          equipment={exercise?.equipment}
+          repRange={next.exercise.repRange}
+          dialog={detail}
+        />
+      )}
     </section>
   );
 };

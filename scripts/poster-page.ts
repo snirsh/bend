@@ -1,17 +1,24 @@
 // Browser side of scripts/posters.ts: draws one move's key pose with the real projector.
-import type { Move } from "../src/moves/sample.ts";
+import { movement } from "../src/app/loop/movement.ts";
 import { mountLoop } from "../src/app/loop/render.ts";
 
 declare global {
   interface Window {
-    poster: (move: Move, size: number) => void;
+    poster: (id: string, raw: unknown, size: number) => void;
   }
 }
 
-window.poster = (move, size) => {
+let previous: ReturnType<typeof mountLoop>;
+window.poster = (id, raw, size) => {
+  previous?.dispose();
   document.body.replaceChildren();
   const canvas = document.createElement("canvas");
   canvas.style.cssText = `display:block;width:${size}px;height:${size}px`;
   document.body.append(canvas);
-  mountLoop(canvas, move, { x: 0, y: 0, w: size, h: size }).draw(move.keyframes[move.keyPose]!.t);
+  const clip = movement(id, raw);
+  if (!clip) throw new Error(`Missing movement for ${id}`);
+  previous = mountLoop(canvas, clip);
+  if (!previous) throw new Error("Poster generation requires WebGL 2");
+  previous.resize(size);
+  previous.draw(clip.keyT);
 };

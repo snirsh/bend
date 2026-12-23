@@ -1,10 +1,4 @@
-/**
- * The movement loop in the cue card's slot. Loaded with dynamic import() once the screen is
- * idle, so neither this code nor the move data is in the critical JS. The slot already shows
- * the move's poster (the key pose, rendered at build time by the same projector), so the
- * canvas takes over with no visible change and no layout shift.
- */
-import { parseMove } from "../../moves/validate.ts";
+import { movement } from "./movement.ts";
 import { mountLoop } from "./render.ts";
 
 /** What the slot shows: the loop moving, or a still at one of the move's labelled steps. */
@@ -21,21 +15,17 @@ export type Loop = {
 /** Whether the loop moves: the motion setting decides ("auto"), unless the lifter paused or pressed play. */
 type Intent = "auto" | "paused" | "playing";
 
-/**
- * Plays the move file `raw` (the parsed JSON of `<id>.json`) in `stage` while it is on screen,
- * the page is visible and motion is welcome. Throws a MoveError, before touching the DOM, when
- * the file is not a valid move. `onView` hears every change of what the slot shows, never per frame.
- */
-export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView) => void): Loop => {
-  const move = parseMove(raw, id);
+export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView | null) => void): Loop | undefined => {
+  const move = movement(id, raw);
+  if (!move) return;
   const canvas = document.createElement("canvas");
   canvas.className = "loop-canvas";
   canvas.setAttribute("aria-hidden", "true");
+  const loop = mountLoop(canvas, move);
+  if (!loop) return;
   stage.append(canvas);
-  const { width, height } = canvas.getBoundingClientRect();
-  const loop = mountLoop(canvas, move, { x: 0, y: 0, w: width, h: height });
-  const keyT = move.keyframes[move.keyPose]!.t;
-  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
+  const keyT = move.keyT;
+  const stepTs = move.steps.map((s) => s.t);
   /** The step a loop time belongs to: the last one at or before it, wrapping round the loop. */
   const stepAt = (t: number) => {
     for (let i = stepTs.length - 1; i >= 0; i--) if (stepTs[i]! <= t) return i;
@@ -51,7 +41,16 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   let phase = keyT;
   let last = 0;
   let shown: number | "playing" | undefined;
-  loop.draw(phase);
+  const resize = () => {
+    const width = stage.clientWidth;
+    if (width) {
+      loop.resize(width);
+      loop.draw(phase);
+    }
+  };
+  const sizing = new ResizeObserver(resize);
+  sizing.observe(stage);
+  resize();
 
   const moving = () => intent === "playing" || (intent === "auto" && !reduce.matches);
   const emit = () => {
@@ -61,9 +60,16 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
     shown = key;
     onView(key === "playing" ? { kind: "playing" } : { kind: "still", step, steps: stepTs.length, label: move.steps[step]!.label });
   };
+  // A visual phase cue in the expanded view. Only deliberate steps use the live region.
+  let caption = -1;
   const tick = (now: number) => {
     if (last) phase = (phase + (now - last) / move.durationMs) % 1;
     last = now;
+    const step = stepAt(phase);
+    if (caption !== step) {
+      caption = step;
+      stage.dataset.phase = move.steps[step]!.label;
+    }
     loop.draw(phase);
     frame = requestAnimationFrame(tick);
   };
@@ -100,7 +106,13 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   scheme.addEventListener("change", retheme);
   update();
 
-  return {
+  let stopped = false;
+  const lost = () => {
+    controls.stop();
+    onView(null);
+  };
+  canvas.addEventListener("webglcontextlost", lost);
+  const controls: Loop = {
     pause: () => {
       intent = "paused";
       update();
@@ -115,13 +127,20 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
       emit();
     },
     stop: () => {
+      if (stopped) return;
+      stopped = true;
       cancelAnimationFrame(frame);
       seen.disconnect();
       document.removeEventListener("visibilitychange", update);
       reduce.removeEventListener("change", motionSetting);
       scheme.removeEventListener("change", retheme);
+      sizing.disconnect();
+      canvas.removeEventListener("webglcontextlost", lost);
+      loop.dispose();
       canvas.remove();
       delete stage.dataset.loop;
+      delete stage.dataset.phase;
     },
   };
+  return controls;
 };

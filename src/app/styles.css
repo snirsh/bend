@@ -254,8 +254,32 @@ button:disabled {
   height: 100%;
 }
 /* Once the canvas has drawn, it owns the slot; the poster underneath would ghost through. */
-.loop-stage[data-loop] picture {
+.loop-stage[data-loop] > :is(picture, svg) {
   visibility: hidden;
+}
+.sheet .loop {
+  width: min(100%, 32vh, 300px);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.sheet .loop-stage[data-loop="playing"]::after {
+  content: attr(data-phase);
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  font-size: var(--text-sm);
+  padding: 2px 5px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+.sheet .loop-status {
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  max-width: none;
+}
+body:has(dialog[open]) .loop-row .loop-stage {
+  display: none;
 }
 /* Loop controls: a small disc in a corner, the 44 px hit area around it reaching the slot's edge. */
 .loop-btn {
