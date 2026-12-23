@@ -35,7 +35,7 @@ Scheme-free tokens:
 
 Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
 
-The move posters in `public/moves` are drawn with `--fg`, `--muted`, `--line` and `--surface`. After a change to any of them, run `bun run posters`, or the loop's first frame stops matching its poster.
+Movement photos use a #0b0b0b studio background in both themes. Frame each photo with `--line` and keep the muscle colors unchanged.
 
 ## Patterns
 
@@ -73,7 +73,7 @@ Up next is the session Start opens. When the engine refuses the history, it is t
 
 **Focus and targets.** Every control is at least 44 × 44 px (`--touch`). Focus shows a 2 px `--ring` outline. A control flush with its container's edge insets the outline (`outline-offset: -2px`). A heading that takes focus after a screen change shows no outline: it is a landing point, not a control. Hover styles sit under `@media (hover: hover)`, and reduced motion turns off every transition. In forced colors the dots, the current tab's underline, the switch thumb and the week bars draw in `CanvasText`, a checked RIR, the checked switch and a checked lift fill with `Highlight`, and the primary pill keeps a border.
 
-**Workout.** `Active` in `src/app/ui/App.tsx`, top to bottom: the title, the loop and cue, the set card, the day list, Rough night, the timer cards, then the note card. The title, `.title`, is an h1 at `--text-lg`, or 24 px below 360 px so a two-line title leaves Log set on screen, weight 400, with `--muted` lines under it at `--text-sm`. The loop and the cue are two cards side by side. The cue's heading is a `.card-head` in `--muted`.
+**Workout.** `Active` in `src/app/ui/App.tsx`, top to bottom: the title, the photo and cue, the set card, the day list, Rough night, the timer cards, then the note card. The title, `.title`, is an h1 at `--text-lg`, or 24 px below 360 px so a two-line title leaves Log set on screen, weight 400, with `--muted` lines under it at `--text-sm`. The photo and the cue are two cards side by side. The cue's heading is a `.card-head` in `--muted`.
 
 **Set card.** `SetStage` (`src/app/ui/SetStage.tsx`) is a `.card.set-card`. Its head is Up next with an `--accent` dot, and, outside normal mode, the mode badge: a mono pill in `--lime`. The exercise is an h2 at 24 px, weight 500. Weight and reps are `--bg` wells with `--radius-card` corners, a centered Geist Mono number and round 44 px steppers in `--fg`. The field to fill first, and a focused field, take an `--accent` border. RIR is six 44 px pills, and the checked one fills with `--accent`. Log set is the primary button. Its labels and numbers sit in fixed line boxes, so the swap to Geist does not resize its rows. At 320 × 640 Log set stays on screen with the longest catalog name, and below 360 px the card's sides and the RIR gaps narrow so every pill keeps 44 px.
 

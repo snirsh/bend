@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CHECKINS,
+  expectMovePhoto,
   finishEarly,
   GYM_DAY,
   gymPlan,
@@ -138,19 +139,12 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     for (let i = 0; i < 9; i++) await logPrefilled(page);
     await expect(page.getByRole("button", { name: "Finish session" })).toBeVisible();
   },
-  "loop-playing": async (page) => {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+  "cues-and-form": async (page) => {
     await page.goto("/");
     await openWorkout(page);
-    await expect(page.locator(".loop canvas")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Pause squat loop" })).toBeVisible();
-  },
-  "loop-step-through": async (page) => {
-    await page.goto("/");
-    await openWorkout(page);
-    await expect(page.locator(".loop canvas")).toBeVisible();
-    await page.getByRole("button", { name: "Next step" }).click();
-    await expect(page.getByRole("group", { name: "Squat movement loop" }).getByRole("status")).toHaveText(/ of /);
+    const name = "Cues & Form · Smith squat";
+    await page.getByRole("button", { name }).click();
+    await expectMovePhoto(page.getByRole("dialog", { name }).getByRole("img"), "smith-squat");
   },
   "workout-cues-open": async (page) => {
     await page.goto("/");

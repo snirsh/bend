@@ -173,12 +173,13 @@ for (const viewport of [
 ]) {
   test(`every control is at least 44 × 44 px at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    // Reduced motion shows every loop control: play and the step buttons.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     await importBackup(page, mockupHistory());
     await openWorkout(page);
-    await expect(page.getByRole("button", { name: "Next step" })).toBeVisible();
+    expect(await smallControls(page, 11)).toEqual([]);
+    await page.getByRole("button", { name: /Cues & Form/ }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
     expect(await smallControls(page, 11)).toEqual([]);
   });
 

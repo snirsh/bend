@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { importBackup, logPrefilled, mockupHistory, openWorkout } from "./helpers.ts";
+import { expectMovePhoto, importBackup, logPrefilled, mockupHistory, openWorkout } from "./helpers.ts";
 
 const HOME = process.env.HOME ?? ".";
 const OUT = process.env.PROOF_OUT ?? join(HOME, "code/bend-logging-notes/proof");
@@ -32,9 +32,18 @@ for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 390, height: 844 });
     await reachMockupState(page);
+    const photo = page.getByRole("button", { name: /Cues & Form/ });
+    await expectMovePhoto(photo.getByRole("img"), "chest-supported-row");
     const built = join(OUT, `after-390x844-${scheme}.png`);
     await page.screenshot({ path: built });
     await page.screenshot({ path: join(OUT, `after-390-${scheme}-full.png`), fullPage: true });
+
+    await photo.click();
+    const dialog = page.getByRole("dialog", { name: /Cues & Form/ });
+    await expectMovePhoto(dialog.getByRole("img"), "chest-supported-row");
+    await page.screenshot({ path: join(OUT, `cues-form-390-${scheme}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(photo).toBeFocused();
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.screenshot({ path: join(OUT, `after-1280x800-${scheme}.png`) });

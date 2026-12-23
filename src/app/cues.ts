@@ -4,9 +4,24 @@ export type MovementCue = {
   readonly mistake: string;
 };
 
-export const EXTRA_CUE_IDS = ["leg-press", "hip-thrust"] as const;
+export const EXTRA_CUE_IDS = [
+  "leg-press",
+  "hip-thrust",
+  "cable-fly",
+  "cable-lateral-raise",
+  "cable-triceps-pressdown",
+  "incline-dumbbell-press",
+  "machine-chest-press",
+  "seated-cable-row",
+] as const;
 
 const HIP = "Reduce depth or range if you feel hip discomfort.";
+
+const cableFly: MovementCue = {
+  setup: "Set both pulleys at shoulder height. Stand between them with one foot in front of the other, a handle in each hand.",
+  points: ["Keep a soft bend in your elbows.", "Bring your hands together in front of your chest in a wide arc.", "Let your arms open slowly until you feel a stretch."],
+  mistake: "Bending and straightening your elbows so the fly becomes a press.",
+};
 
 export const movementCues: ReadonlyMap<string, MovementCue> = new Map<string, MovementCue>([
   [
@@ -146,18 +161,8 @@ export const movementCues: ReadonlyMap<string, MovementCue> = new Map<string, Mo
       mistake: "Rocking your body back and forth to move the weight.",
     },
   ],
-  [
-    "cable-flies",
-    {
-      setup: "Set both pulleys at shoulder height. Stand between them with one foot in front of the other, a handle in each hand.",
-      points: [
-        "Keep a soft bend in your elbows.",
-        "Bring your hands together in front of your chest in a wide arc.",
-        "Let your arms open slowly until you feel a stretch.",
-      ],
-      mistake: "Bending and straightening your elbows so the fly becomes a press.",
-    },
-  ],
+  ["cable-flies", cableFly],
+  ["cable-fly", cableFly],
   [
     "shrugs",
     {
@@ -201,6 +206,46 @@ export const movementCues: ReadonlyMap<string, MovementCue> = new Map<string, Mo
       setup: "Sit with your upper back against a bench and the bar over your hips. Plant your feet hip width apart.",
       points: ["Tuck your chin and keep your ribs down.", "Push through your heels to lift your hips.", "Squeeze at the top, then lower with control.", HIP],
       mistake: "Arching your lower back instead of moving from the hips.",
+    },
+  ],
+  [
+    "cable-lateral-raise",
+    {
+      setup: "Stand sideways to a low pulley. Hold the handle in the hand farther from the pulley.",
+      points: ["Lead with your elbow as you raise your arm out to the side.", "Pause at shoulder height and lower slowly."],
+      mistake: "Leaning away to swing the handle up.",
+    },
+  ],
+  [
+    "cable-triceps-pressdown",
+    {
+      setup: "Face a high pulley with your elbows bent and tucked against your sides.",
+      points: ["Keep your upper arms still as you straighten your elbows.", "Let the handle rise slowly."],
+      mistake: "Leaning over the handle to press it down.",
+    },
+  ],
+  [
+    "incline-dumbbell-press",
+    {
+      setup: "Lie back on an incline bench with your feet planted and a dumbbell beside each shoulder.",
+      points: ["Press the dumbbells up over your upper chest.", "Keep your wrists over your elbows as you lower."],
+      mistake: "Lifting your hips off the bench.",
+    },
+  ],
+  [
+    "machine-chest-press",
+    {
+      setup: "Adjust the seat so the handles line up with the middle of your chest. Rest your back against the pad.",
+      points: ["Press the handles forward with straight wrists.", "Return slowly until your elbows are beside your body."],
+      mistake: "Letting your shoulders roll forward as you press.",
+    },
+  ],
+  [
+    "seated-cable-row",
+    {
+      setup: "Sit tall with your feet braced and knees slightly bent. Reach for the handle with both hands.",
+      points: ["Pull your elbows back toward your hips.", "Let your arms straighten slowly on the return."],
+      mistake: "Rocking your torso to start the pull.",
     },
   ],
 ]);
