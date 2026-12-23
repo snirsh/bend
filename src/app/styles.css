@@ -1065,6 +1065,7 @@ html:has(.app[data-tabs]) {
   padding: 12px 0;
 }
 .planned > .move-thumb {
+  grid-column: 1;
   grid-row: 1 / 3;
   width: 72px;
   height: 72px;

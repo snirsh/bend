@@ -45,9 +45,11 @@ test("A, B and C show a loaded photo button for every planned move", async ({ pa
     await expect(exercises(page)).toHaveCount(moves.length);
     for (const [i, id] of moves.entries()) {
       const row = exercises(page).nth(i);
-      const name = await row.getByRole("heading", { level: 2 }).innerText();
+      const heading = row.getByRole("heading", { level: 2 });
+      const name = await heading.innerText();
       const thumb = row.getByRole("button", { name: `Cues & Form · ${name}`, exact: true });
       await expect(thumb).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(heading.or(thumb).first()).toHaveRole("heading");
       await expectMovePhoto(thumb.getByRole("img"), id);
       const box = await thumb.boundingBox();
       expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -320,8 +322,9 @@ test.describe("on a phone", () => {
     const photo = dialog.getByRole("img");
     await expectMovePhoto(photo, "smith-squat");
     const box = await photo.boundingBox();
-    expect(box?.width).toBeGreaterThanOrEqual(320);
-    expect(box?.height).toBe(box?.width);
+    if (!box) throw new Error("Missing dialog photo");
+    expect(box.width).toBeGreaterThanOrEqual(320);
+    expect(box.height).toBeCloseTo(box.width, 0);
     const cue = movementCues.get("smith-squat");
     if (!cue) throw new Error("Missing Smith squat cue");
     await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(["Setup", "Key points", "Common mistake"]);

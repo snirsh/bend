@@ -92,15 +92,6 @@ const Planned = ({ exercise }: { exercise: PreviewExercise }) => {
     );
   return (
     <li className="planned">
-      <MoveVisual exercise={exercise}>
-        {cue ? (
-          <CueText cue={cue} />
-        ) : (
-          <div className="cue-text">
-            <p>No cue for this move yet.</p>
-          </div>
-        )}
-      </MoveVisual>
       <div className="planned-head">
         <h2>{exercise.name}</h2>
         <Dose exercise={exercise} />
@@ -112,6 +103,15 @@ const Planned = ({ exercise }: { exercise: PreviewExercise }) => {
       ) : (
         target
       )}
+      <MoveVisual exercise={exercise}>
+        {cue ? (
+          <CueText cue={cue} />
+        ) : (
+          <div className="cue-text">
+            <p>No cue for this move yet.</p>
+          </div>
+        )}
+      </MoveVisual>
     </li>
   );
 };
