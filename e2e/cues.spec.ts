@@ -172,7 +172,19 @@ test("an exercise with no cue entry shows no Cues, no name button and no dialog,
   await expect(cuesToggle(page)).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Synthetic move", includeHidden: true })).toHaveCount(0);
   await expect(page.locator(".cue p")).toHaveText("No cue for this move yet.");
+  await expect(page.locator(".move-thumb")).toHaveText("S");
+  await expect(page.locator(".move-row img, .move-row svg, .move-row canvas")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("a related photo is labelled and keeps the prescribed exercise cues", async ({ page }) => {
+  await resumeOn(page, "shrugs", "Shrugs");
+  await page.getByRole("button", { name: "Cues & Form · Shrugs" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cues & Form · Shrugs" });
+  await expect(dialog.getByRole("img")).toHaveAttribute("src", "/moves/seated-cable-row.webp");
+  await expect(dialog).toContainText("Related exercise shown: seated cable row");
+  await expect(dialog).toContainText(cueOf("shrugs").setup);
+  await expect(dialog).toContainText(cueOf("shrugs").points[0]);
 });
 
 test("a move with a cue entry but no fixture cue shows its first key point on the cue card", async ({ page }) => {

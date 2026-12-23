@@ -19,7 +19,7 @@ const all = files(DIST);
 const html = readFileSync(join(DIST, "index.html"), "utf8");
 // Initial JS: every script and modulepreload the HTML references.
 const initialJs = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((m) => join(DIST, m[1]!));
-// Lazy JS: every other chunk, i.e. the loop code and one chunk per move.
+// Lazy JS: every other JS chunk.
 const lazyJs = all.filter((p) => p.endsWith(".js") && p.startsWith(join(DIST, "assets")) && !initialJs.includes(p));
 const css = all.filter((p) => p.endsWith(".css"));
 const fonts = all.filter((p) => p.endsWith(".woff2"));

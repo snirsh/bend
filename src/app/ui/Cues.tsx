@@ -54,6 +54,26 @@ type DetailProps = {
 };
 
 export const CueDetail = ({ cue, name, equipment, repRange, dialog }: DetailProps) => {
+  return (
+    <CueDialog dialog={dialog} name={name}>
+      <dl>
+        {equipment && (
+          <>
+            <dt>Equipment</dt>
+            <dd>{EQUIPMENT[equipment]}</dd>
+          </>
+        )}
+        <dt>Rep range</dt>
+        <dd>
+          {repRange.min}–{repRange.max}
+        </dd>
+      </dl>
+      <CueText cue={cue} />
+    </CueDialog>
+  );
+};
+
+export const CueDialog = ({ dialog, name, children }: { dialog: RefObject<HTMLDialogElement | null>; name: string; children: ReactNode }) => {
   const title = useId();
   const pressedBackdrop = useRef(false);
   return (
@@ -74,19 +94,7 @@ export const CueDetail = ({ cue, name, equipment, repRange, dialog }: DetailProp
             </svg>
           </button>
         </div>
-        <dl>
-          {equipment && (
-            <>
-              <dt>Equipment</dt>
-              <dd>{EQUIPMENT[equipment]}</dd>
-            </>
-          )}
-          <dt>Rep range</dt>
-          <dd>
-            {repRange.min}–{repRange.max}
-          </dd>
-        </dl>
-        <CueText cue={cue} />
+        {children}
       </div>
     </dialog>
   );

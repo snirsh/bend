@@ -1,5 +1,18 @@
 import { expect, test } from "@playwright/test";
-import { GYM_DAY, gymPlan, logPrefilled, mockServer, moveFiles, openWorkout, savedWorkout, trainerFeed } from "./helpers.ts";
+import { MOVE_VISUAL_IDS } from "../src/moves/visuals.ts";
+import {
+  expectMovePhoto,
+  GYM_DAY,
+  gymPlan,
+  logPrefilled,
+  mockServer,
+  openWorkout,
+  planRevision,
+  savedHistory,
+  savedPlanId,
+  savedWorkout,
+  trainerFeed,
+} from "./helpers.ts";
 
 test.use({ serviceWorkers: "allow" });
 
@@ -18,13 +31,8 @@ test("after one online load, This Week reloads and stays usable offline", async 
     return paths;
   });
   const chunk = (name: string) => cached.some((p) => new RegExp(`^/assets/${name}-[\\w-]+\\.js$`).test(p));
-  expect(chunk("play"), "loop code cached").toBe(true);
   expect(chunk("WorkoutSheet"), "the workout's more sheet cached").toBe(true);
-  for (const { id } of moveFiles) {
-    expect(chunk(id), `${id} chunk cached`).toBe(true);
-    expect(cached).toEqual(expect.arrayContaining([`/moves/${id}-dark.webp`, `/moves/${id}-light.webp`]));
-  }
-
+  expect(cached.filter((path) => path.startsWith("/moves/")).sort()).toEqual(MOVE_VISUAL_IDS.map((id) => `/moves/${id}.webp`).sort());
   expect(cached.some((p) => p.endsWith(".woff2"))).toBe(true);
 
   await context.setOffline(true);
@@ -73,4 +81,38 @@ test("a cached navigation and reload keep the History query", async ({ page, con
   await page.reload();
   await expect(page.locator("h1")).toHaveText("Progress");
   await expect(page).toHaveURL(/\?tab=history&from=coach$/);
+});
+
+test("a full offline workout loads every move photo and saves every set", async ({ page, context }) => {
+  const activePlan = planRevision("rev-photos", ...MOVE_VISUAL_IDS.map((id) => id.replaceAll("-", " ")));
+  for (const move of activePlan.plan.catalog) move.sets = 1;
+  await page.clock.setFixedTime(GYM_DAY);
+  await mockServer(page, "signed-in", { ...trainerFeed(), activePlan });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Start workout/ })).toBeVisible();
+  await expect.poll(() => savedPlanId(page)).toBe(activePlan.id);
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated");
+  await page.route("**/api/**", (route) => route.abort("internetdisconnected"));
+  await context.setOffline(true);
+  await page.reload();
+  await openWorkout(page);
+  for (const id of MOVE_VISUAL_IDS) {
+    const photo = page.getByRole("button", { name: /Cues & Form/ });
+    await expectMovePhoto(photo.getByRole("img"), id);
+    await photo.click();
+    const dialog = page.getByRole("dialog", { name: /Cues & Form/ });
+    await expectMovePhoto(dialog.getByRole("img"), id);
+    const guidance = dialog.locator(".cue-text p");
+    await expect(guidance).toHaveCount(2);
+    await expect(guidance.first()).not.toBeEmpty();
+    await expect(guidance.last()).not.toBeEmpty();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await logPrefilled(page);
+  }
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await expect(page.getByRole("heading", { name: /saved/ })).toBeVisible();
+  await page.reload();
+  const history = await savedHistory(page);
+  expect(history).toHaveLength(1);
+  expect(history[0]?.exercises.map((e) => e.exerciseId)).toEqual([...MOVE_VISUAL_IDS]);
 });

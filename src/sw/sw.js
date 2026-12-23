@@ -17,7 +17,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       // Keep the previous build's cache one more version: a page opened on it may still
-      // lazy-load its movement loop from there. Caches list in creation order.
+      // load its workout sheet from there. Caches list in creation order.
       .then((keys) =>
         Promise.all(
           keys
