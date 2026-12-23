@@ -1,4 +1,10 @@
-import { movement } from "./movement.ts";
+/**
+ * The movement loop in the cue card's slot. Loaded with dynamic import() once the screen is
+ * idle, so neither this code nor the move data is in the critical JS. The slot already shows
+ * the move's poster (the key pose, rendered at build time by the same projector), so the
+ * canvas takes over with no visible change and no layout shift.
+ */
+import { parseMove } from "../../moves/validate.ts";
 import { mountLoop } from "./render.ts";
 
 /** What the slot shows: the loop moving, or a still at one of the move's labelled steps. */
@@ -15,17 +21,21 @@ export type Loop = {
 /** Whether the loop moves: the motion setting decides ("auto"), unless the lifter paused or pressed play. */
 type Intent = "auto" | "paused" | "playing";
 
-export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView | null) => void): Loop | undefined => {
-  const move = movement(id, raw);
-  if (!move) return;
+/**
+ * Plays the move file `raw` (the parsed JSON of `<id>.json`) in `stage` while it is on screen,
+ * the page is visible and motion is welcome. Throws a MoveError, before touching the DOM, when
+ * the file is not a valid move. `onView` hears every change of what the slot shows, never per frame.
+ */
+export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view: LoopView) => void): Loop => {
+  const move = parseMove(raw, id);
   const canvas = document.createElement("canvas");
   canvas.className = "loop-canvas";
   canvas.setAttribute("aria-hidden", "true");
-  const loop = mountLoop(canvas, move);
-  if (!loop) return;
   stage.append(canvas);
-  const keyT = move.keyT;
-  const stepTs = move.steps.map((s) => s.t);
+  const { width, height } = canvas.getBoundingClientRect();
+  const loop = mountLoop(canvas, move, { x: 0, y: 0, w: width, h: height });
+  const keyT = move.keyframes[move.keyPose]!.t;
+  const stepTs = move.steps.map((s) => move.keyframes[s.keyframe]!.t);
   /** The step a loop time belongs to: the last one at or before it, wrapping round the loop. */
   const stepAt = (t: number) => {
     for (let i = stepTs.length - 1; i >= 0; i--) if (stepTs[i]! <= t) return i;
@@ -35,24 +45,13 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   let intent: Intent = "auto";
-  let stopped = false;
   let onScreen = false;
   let frame = 0;
   // Loop time advances only while playing, so a pause resumes where it left off.
   let phase = keyT;
   let last = 0;
   let shown: number | "playing" | undefined;
-  const resize = () => {
-    if (stopped) return;
-    const width = stage.clientWidth;
-    if (width) {
-      loop.resize(width);
-      loop.draw(phase);
-    }
-  };
-  const sizing = new ResizeObserver(resize);
-  sizing.observe(stage);
-  resize();
+  loop.draw(phase);
 
   const moving = () => intent === "playing" || (intent === "auto" && !reduce.matches);
   const emit = () => {
@@ -62,22 +61,13 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
     shown = key;
     onView(key === "playing" ? { kind: "playing" } : { kind: "still", step, steps: stepTs.length, label: move.steps[step]!.label });
   };
-  // A visual phase cue in the expanded view. Only deliberate steps use the live region.
-  let caption = -1;
   const tick = (now: number) => {
-    if (stopped) return;
     if (last) phase = (phase + (now - last) / move.durationMs) % 1;
     last = now;
-    const step = stepAt(phase);
-    if (caption !== step) {
-      caption = step;
-      stage.dataset.phase = move.steps[step]!.label;
-    }
     loop.draw(phase);
     frame = requestAnimationFrame(tick);
   };
   const update = () => {
-    if (stopped) return;
     const run = moving() && onScreen && !document.hidden;
     if (run && !frame) {
       last = 0;
@@ -90,20 +80,17 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
     emit();
   };
   const motionSetting = () => {
-    if (stopped) return;
     // A press of play was an answer to the old setting; a pause stands.
     if (intent === "playing") intent = "auto";
     if (reduce.matches && intent === "auto") loop.draw((phase = keyT));
     update();
   };
   const retheme = () => {
-    if (stopped) return;
     loop.retheme();
     loop.draw(phase);
   };
 
   const seen = new IntersectionObserver(([entry]) => {
-    if (stopped) return;
     onScreen = entry?.isIntersecting ?? false;
     update();
   });
@@ -113,44 +100,28 @@ export const play = (stage: HTMLElement, raw: unknown, id: string, onView: (view
   scheme.addEventListener("change", retheme);
   update();
 
-  const lost = () => {
-    if (stopped) return;
-    controls.stop();
-    onView(null);
-  };
-  canvas.addEventListener("webglcontextlost", lost);
-  const controls: Loop = {
+  return {
     pause: () => {
-      if (stopped) return;
       intent = "paused";
       update();
     },
     resume: () => {
-      if (stopped) return;
       intent = "playing";
       update();
     },
     step: (by) => {
-      if (stopped) return;
       phase = stepTs[(stepAt(phase) + by + stepTs.length) % stepTs.length]!;
       loop.draw(phase);
       emit();
     },
     stop: () => {
-      if (stopped) return;
-      stopped = true;
       cancelAnimationFrame(frame);
       seen.disconnect();
       document.removeEventListener("visibilitychange", update);
       reduce.removeEventListener("change", motionSetting);
       scheme.removeEventListener("change", retheme);
-      sizing.disconnect();
-      canvas.removeEventListener("webglcontextlost", lost);
-      loop.dispose();
       canvas.remove();
       delete stage.dataset.loop;
-      delete stage.dataset.phase;
     },
   };
-  return controls;
 };

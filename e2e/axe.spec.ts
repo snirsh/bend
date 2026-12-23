@@ -162,7 +162,7 @@ const states: Record<string, (page: Page) => Promise<void>> = {
     await page.goto("/");
     await openWorkout(page);
     await page.getByRole("heading", { level: 2 }).getByRole("button", { name: "Squat", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "Smith squat" }).locator("canvas")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Smith squat" })).toBeVisible();
   },
   "workout-more-open": async (page) => {
     await gymWorkout(page);

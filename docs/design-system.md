@@ -35,7 +35,7 @@ Scheme-free tokens:
 
 Geist is subset to weights 400 to 700, so a light title is weight 400 at a large size. Dimmed text uses `--dim`, never opacity, so it keeps its contrast.
 
-Run `bun run posters` after changing the figurine, equipment, camera, or palette. The script renders each catalog move’s key pose in both color schemes into `public/moves`. The logging slot shows this still while the WebGL scene loads and if it cannot play.
+The move posters in `public/moves` are drawn with `--fg`, `--muted`, `--line` and `--surface`. After a change to any of them, run `bun run posters`, or the loop's first frame stops matching its poster.
 
 ## Patterns
 

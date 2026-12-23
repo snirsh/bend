@@ -1,6 +1,5 @@
 import { useId, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject } from "react";
-import type { EquipmentKind, ExerciseId, RepRange } from "../../engine/types.ts";
-import { LoopSlot } from "./LoopSlot.tsx";
+import type { EquipmentKind, RepRange } from "../../engine/types.ts";
 import type { MovementCue } from "../cues.ts";
 
 const EQUIPMENT: Record<EquipmentKind, string> = { barbell: "Barbell", smith: "Smith machine", dumbbell: "Dumbbells", cable: "Cable", machine: "Machine" };
@@ -47,8 +46,6 @@ export const Cues = ({ cue, name, children }: { readonly cue: MovementCue; reado
 };
 
 type DetailProps = {
-  readonly move: ExerciseId | undefined;
-  readonly onClose: () => void;
   readonly cue: MovementCue;
   readonly name: string;
   readonly equipment: EquipmentKind | undefined;
@@ -56,7 +53,7 @@ type DetailProps = {
   readonly dialog: RefObject<HTMLDialogElement | null>;
 };
 
-export const CueDetail = ({ cue, name, equipment, repRange, dialog, move, onClose }: DetailProps) => {
+export const CueDetail = ({ cue, name, equipment, repRange, dialog }: DetailProps) => {
   const title = useId();
   const pressedBackdrop = useRef(false);
   return (
@@ -64,7 +61,6 @@ export const CueDetail = ({ cue, name, equipment, repRange, dialog, move, onClos
     <dialog
       className="sheet"
       ref={dialog}
-      onClose={onClose}
       aria-labelledby={title}
       onPointerDown={(e) => (pressedBackdrop.current = e.target === e.currentTarget)}
       onClick={(e) => pressedBackdrop.current && e.target === e.currentTarget && e.currentTarget.close()}
@@ -78,7 +74,6 @@ export const CueDetail = ({ cue, name, equipment, repRange, dialog, move, onClos
             </svg>
           </button>
         </div>
-        {move && <LoopSlot key={move} id={move} label={name} />}
         <dl>
           {equipment && (
             <>
