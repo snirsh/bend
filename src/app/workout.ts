@@ -18,6 +18,7 @@ export type Dropped =
 /** The workout in progress. Saved after every change, so a reload resumes it. */
 export type InProgress = {
   readonly version: 2;
+  readonly startedAt?: number;
   /** From `nextSession` when the workout starts. A move swapped in later joins it with its own prescription. */
   readonly prescription: Prescription;
   /**
@@ -53,7 +54,7 @@ const ROUGH_NIGHT: SessionTag = "rough-night";
 /** The highest RIR the app logs, shown as "5+": progression only asks whether RIR is at most 2. Imports keep the engine's 0-10. */
 export const MAX_LOGGED_RIR = 5;
 
-export const startWorkout = (prescription: Prescription, plan: Plan): InProgress => {
+export const startWorkout = (prescription: Prescription, plan: Plan, startedAt = Date.now()): InProgress => {
   const blocks = plan.days[prescription.letter].blocks
     .map((b) =>
       (b.kind === "superset" ? b.exercises : [b.exercise]).flatMap((id) => prescription.exercises.filter((e) => e.exerciseId === id || e.substitutedFrom === id)),
@@ -64,7 +65,7 @@ export const startWorkout = (prescription: Prescription, plan: Plan): InProgress
       exercises.filter((e) => setIndex < e.targetSets).map((e) => ({ exerciseId: e.exerciseId, setIndex, block })),
     ).flat(),
   );
-  return { version: 2, prescription, plan, order, logged: [], tags: [], dropped: [] };
+  return { version: 2, startedAt, prescription, plan, order, logged: [], tags: [], dropped: [] };
 };
 
 /** Throws a RangeError for a set the engine would reject, or an RIR above `MAX_LOGGED_RIR`. */

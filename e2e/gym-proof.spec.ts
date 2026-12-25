@@ -428,6 +428,15 @@ test("a workout saved by the version 1 app resumes with every set, its plan and 
   await page.getByRole("button", { name: "Finish early" }).click();
   await page.getByRole("button", { name: /^Tap again to save/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Session B saved" })).toBeVisible();
+  const sync = page.getByRole("link", { name: "Sync to Apple Health", exact: true });
+  await expect(sync).toBeVisible();
+  const url = new URL(await sync.evaluate((link: HTMLAnchorElement) => link.href));
+  expect(JSON.parse(url.searchParams.get("text") ?? "null")).toMatchObject({
+    letter: "B",
+    startedAt: new Date(GYM_DAY.getTime() - 45 * 60_000).toISOString(),
+    durationMinutes: 45,
+    sets: 4,
+  });
   const today = (await savedHistory(page)).find((s) => s.date === "2026-01-07");
   expect(today).toEqual({
     date: "2026-01-07",

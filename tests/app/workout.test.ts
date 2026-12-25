@@ -268,6 +268,20 @@ describe("save versions", () => {
     expect(readInProgress({ ...v1(), logged: [] })?.logged).toEqual([]);
   });
 
+  test("the start time survives logging and resume, while older workouts resume without it", () => {
+    const startedAt = Date.parse("2026-01-05T10:00:00Z");
+    const workout = startWorkout(nextSession([], fixturePlan, day(0)), fixturePlan, startedAt);
+    const saved = logSet(workout, set(60, 8, 2));
+    expect(readInProgress(saved)?.startedAt).toBe(startedAt);
+    const { startedAt: _, ...old } = saved;
+    expect(readInProgress(old)).toEqual(old);
+  });
+
+  test.each([NaN, Infinity, Number.MAX_VALUE, 0, -1, "1", null])("resumes without an invalid start time (%s) and keeps the sets", (startedAt) => {
+    const { startedAt: _, ...saved } = logSet(start([], 0), set(60, 8, 2));
+    expect(readInProgress({ ...saved, startedAt })).toEqual(saved);
+  });
+
   test("a version 2 workout reads back as saved, and no record is no workout", () => {
     const s = logSet(start([], 0), set(60, 8, 2));
     expect(readInProgress(structuredClone(s))).toEqual(s);
