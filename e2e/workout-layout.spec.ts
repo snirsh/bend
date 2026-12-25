@@ -44,7 +44,7 @@ for (const [state, { reach, controls }] of Object.entries(states)) {
     await page.setViewportSize({ width: 320, height: 640 });
     await reach(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    for (const control of controls(page)) {
+    for (const control of [...controls(page), page.getByRole("main").getByRole("link", { name: /^(Gym mode|Sync to Apple Health)/ })]) {
       const boxes = await control.evaluateAll((els) =>
         els.map((el) => ({ name: el.getAttribute("aria-label") ?? el.textContent ?? "", ...el.getBoundingClientRect().toJSON() })),
       );

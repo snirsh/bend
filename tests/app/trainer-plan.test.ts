@@ -202,6 +202,7 @@ describe("the plan stored on the device", () => {
 describe("startPhase", () => {
   const finished = (plan: ActivePlan): Phase => ({
     kind: "finished",
+    finishedAt: 1000,
     history: [],
     session: { date: today(), letter: "A", exercises: [], tags: [] },
     plan: plan.plan,

@@ -623,7 +623,7 @@ describe("withPulledHistory", () => {
 
   test.each<[string, Phase, Phase]>([
     ["This Week", { kind: "week", history: [a] }, { kind: "week", history }],
-    ["the finished screen", { kind: "finished", history: [a], session: a }, { kind: "finished", history, session: a }],
+    ["the finished screen", { kind: "finished", finishedAt: 1000, history: [a], session: a }, { kind: "finished", finishedAt: 1000, history, session: a }],
   ])("%s shows the pulled history", (_, phase, shown) => {
     expect(withPulledHistory(phase, history)).toEqual(shown);
   });
@@ -649,8 +649,8 @@ describe("withPulledHistory", () => {
 
   test("a session on screen that the read lacks is kept after the read's history", () => {
     const finished = session(day(6), "A", [ex(ids.bench, same(1, 62.5, 8, 2))]);
-    const phase: Phase = { kind: "finished", history: [finished], session: finished };
-    expect(withPulledHistory(phase, [a, b])).toEqual({ kind: "finished", history: [a, b, finished], session: finished });
+    const phase: Phase = { kind: "finished", finishedAt: 1000, history: [finished], session: finished };
+    expect(withPulledHistory(phase, [a, b])).toEqual({ kind: "finished", finishedAt: 1000, history: [a, b, finished], session: finished });
   });
 });
 
@@ -830,10 +830,14 @@ describe("a device that skipped history it could not read (2026-12-14)", () => {
   });
 
   test("a workout started as A before the read landed, with nothing logged, becomes C once the read lands", () => {
-    const stale = startWorkout(nextSession([], fixturePlan, today()), fixturePlan);
+    const stale = startWorkout(nextSession([], fixturePlan, today()), fixturePlan, 1000);
     const phase = withPulledHistory({ kind: "active", history: [], workout: stale }, [sessionA, sessionB]);
+    expect(phase.kind === "active" && phase.workout.startedAt).toBe(1000);
     expect(phase.kind === "active" && phase.workout.prescription.letter).toBe("C");
     expect(phase.kind === "active" && phase.history).toEqual([sessionA, sessionB]);
+    const { startedAt: _, ...legacy } = stale;
+    const resumed = withPulledHistory({ kind: "active", history: [], workout: legacy }, [sessionA, sessionB]);
+    expect(resumed.kind === "active" && resumed.workout.startedAt).toBeUndefined();
   });
 
   test("a workout with nothing changed is prescribed again when history keeps its session next but changes its weights", () => {

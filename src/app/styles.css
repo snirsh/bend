@@ -580,6 +580,17 @@ button.move-thumb {
   min-height: var(--touch);
   padding: 0 2px;
 }
+a.switch-row .name {
+  color: var(--lime);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.shortcut-hint {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
 .switch-copy .name {
   font-size: 14px;
   font-weight: 550;

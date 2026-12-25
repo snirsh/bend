@@ -74,5 +74,7 @@ export const readInProgress = (v: unknown): InProgress | null => {
   }
   // Checked above as far as a stored session, the set card and the day list read it.
   const workout = { ...(v as unknown as InProgress), ...(plan ? { plan } : {}) };
+  const { startedAt } = workout;
+  if (typeof startedAt !== "number" || startedAt <= 0 || !Number.isFinite(new Date(startedAt).getTime())) delete workout.startedAt;
   return version === 1 ? { ...workout, version: 2, dropped: [] } : workout;
 };

@@ -78,7 +78,14 @@ export type Phase =
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "week"; readonly history: readonly LoggedSession[] }
   | { readonly kind: "active"; readonly history: readonly LoggedSession[]; readonly workout: InProgress }
-  | { readonly kind: "finished"; readonly history: readonly LoggedSession[]; readonly session: LoggedSession; readonly plan?: Plan | undefined };
+  | {
+      readonly kind: "finished";
+      readonly history: readonly LoggedSession[];
+      readonly session: LoggedSession;
+      readonly plan?: Plan | undefined;
+      readonly startedAt?: number | undefined;
+      readonly finishedAt: number;
+    };
 
 /**
  * Stores the session, only while storage still holds `expected` when given (StaleWorkout otherwise), then reloads history.
@@ -158,9 +165,9 @@ export const withPulledHistory = (now: Phase, history: readonly LoggedSession[],
  */
 const prescribeAgain = (now: Phase & { kind: "active" }, history: readonly LoggedSession[], sheets: Spreadsheet): Phase => {
   try {
-    const workout = fresh(history, now.workout.plan ?? fallbackPlan, sheets);
+    const { prescription, order } = fresh(history, now.workout.plan ?? fallbackPlan, sheets);
     // The same prescription keeps the workout on screen, with the newest history for what comes after it.
-    if (JSON.stringify(workout.prescription) !== JSON.stringify(now.workout.prescription)) return { kind: "active", history, workout };
+    if (JSON.stringify(prescription) !== JSON.stringify(now.workout.prescription)) return { ...now, history, workout: { ...now.workout, prescription, order } };
     return history === now.history ? now : { ...now, history };
   } catch {
     return { kind: "week", history };
@@ -319,6 +326,7 @@ export const useSession = () => {
     if (!store || phase.kind !== "active" || saving || savingNow.current) return false;
     const session = toLoggedSession(phase.workout);
     if (!session) return false;
+    const finished = { kind: "finished", session, plan: phase.workout.plan, startedAt: phase.workout.startedAt, finishedAt: Date.now() } as const;
     // Mark this finish pending before the first await, so a Rough-night toggle (or any
     // other update) cannot write the workout back after finishSession has deleted it.
     setSaving(true);
@@ -329,7 +337,7 @@ export const useSession = () => {
     if (result.ok || result.committed) seen.current = null;
     if (result.ok) {
       setSaveError(null);
-      setPhase({ kind: "finished", history: result.history, session, plan: phase.workout.plan });
+      setPhase({ ...finished, history: result.history });
       return true;
     }
     if (result.committed) {
@@ -339,7 +347,7 @@ export const useSession = () => {
       setPhase((now) => {
         // A read that landed during the workout is in `pulled`, so the next session and an export still see it.
         const history = mergePulled(now.kind === "loading" || now.kind === "failed" ? [] : now.history, pulled.current);
-        return { kind: "finished", history: historyWithSession(history, session), session, plan: phase.workout.plan };
+        return { ...finished, history: historyWithSession(history, session) };
       });
       return true;
     }

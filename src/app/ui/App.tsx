@@ -7,6 +7,7 @@ import { movementCues } from "../cues.ts";
 import { devFixtureCues, type Cue } from "../dev-fixture.ts";
 import { readLink, replaceLink, trainerTarget, type Link } from "../links.ts";
 import { sheetKey } from "../sessions.ts";
+import { elapsedMinutes, finishShortcutUrl, startShortcutUrl } from "../shortcuts.ts";
 import { nextPreview, nextTargets, type NextPreview } from "../preview.ts";
 import { COOLDOWN_MS, REST_MS, pause, resume, skip, start, type TimerView } from "../timer.ts";
 import { today } from "../today.ts";
@@ -24,7 +25,7 @@ import { SignIn } from "./SignIn.tsx";
 import { TabBar, type Tab } from "./TabBar.tsx";
 import { useAuth } from "./useAuth.ts";
 import { useProgress } from "./useProgress.ts";
-import { useSession } from "./useSession.ts";
+import { useSession, type Phase } from "./useSession.ts";
 import { useSpreadsheet } from "./useSpreadsheet.ts";
 import { useSync } from "./useSync.ts";
 import { useTimers, type TimerAction } from "./useTimers.ts";
@@ -480,9 +481,7 @@ export const App = ({ onScreen }: { readonly onScreen: (screen: Screen) => void 
               {session.saveError}
             </p>
           )}
-          {phase.kind === "finished" && (
-            <Finished logged={phase.session} history={phase.history} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />
-          )}
+          {phase.kind === "finished" && <Finished phase={phase} synced={synced.has(sessionKey(phase.session))} session={session} timers={timers} />}
           {phase.kind === "failed" && (
             <>
               <AppBar meta="could not open storage" session={session} />
@@ -634,6 +633,12 @@ const Active = ({
           </p>
         )}
         <RoughNight checked={workout.tags.includes("rough-night")} onChange={session.roughNight} />
+        <a className="switch-row" href={startShortcutUrl(letter)}>
+          <div className="switch-copy">
+            <div className="name">Gym mode</div>
+            <div className="hint">Run the Bend Start shortcut for Gym Focus</div>
+          </div>
+        </a>
         <TimerCards timers={timers} />
         {/* Last, so notes that arrive late shift nothing above them: the set and Log set stay put. */}
         {forToday.length > 0 && <TrainerNotes notes={forToday} />}
@@ -845,19 +850,9 @@ const TimerCard = ({ name, total, view, act }: { name: string; total: number; vi
   );
 };
 
-const Finished = ({
-  logged,
-  history,
-  synced,
-  session,
-  timers,
-}: {
-  logged: LoggedSession;
-  history: readonly LoggedSession[];
-  synced: boolean;
-  session: SessionApi;
-  timers: TimersApi;
-}) => {
+const Finished = ({ phase, synced, session, timers }: { phase: Extract<Phase, { kind: "finished" }>; synced: boolean; session: SessionApi; timers: TimersApi }) => {
+  const { session: logged, history, startedAt, finishedAt } = phase;
+  const minutes = elapsedMinutes(startedAt, finishedAt);
   const sets = logged.exercises.reduce((n, e) => n + e.sets.length, 0);
   const next = nextTargets(history, session.nextPlan, logged, today());
   return (
@@ -899,6 +894,12 @@ const Finished = ({
           <button className="btn btn-secondary" type="button" onClick={session.home}>
             Back to this week
           </button>
+          <a className="btn btn-secondary" href={finishShortcutUrl({ letter: logged.letter, startedAt, finishedAt, sets })} aria-describedby="health-hint">
+            Sync to Apple Health{minutes === null ? "" : ` · ${minutes} min`}
+          </a>
+          <p className="shortcut-hint" id="health-hint">
+            Runs the Bend Finish iOS Shortcut.
+          </p>
         </section>
         <TimerCards timers={timers} />
       </main>
