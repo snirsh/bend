@@ -23,11 +23,12 @@ export const finishShortcutUrl = ({
   sets: number;
 }): string => {
   const durationMinutes = elapsedMinutes(startedAt, finishedAt) ?? 45;
+  const start = startedAt !== undefined && startedAt <= finishedAt ? startedAt : finishedAt - durationMinutes * 60_000;
   return shortcutUrl(FINISH_SHORTCUT, {
     action: "finish",
     letter,
     workoutType: "Traditional Strength Training",
-    startedAt: new Date(startedAt ?? finishedAt - durationMinutes * 60_000).toISOString(),
+    startedAt: new Date(start).toISOString(),
     endedAt: new Date(finishedAt).toISOString(),
     durationMinutes,
     sets,
